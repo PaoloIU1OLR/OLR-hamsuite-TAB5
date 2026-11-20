@@ -18,6 +18,39 @@
 // in config.h) esattamente come la Cardputer usa qmx:: anche per
 // RT_TRUSDX, non solo per RT_QMX.
 //
+// *** Verifica incrociata (20/11/2026), nessun codice copiato ***: i FATTI
+// di protocollo sotto sono presi dal manuale CAT ufficiale QRP Labs
+// (qrp-labs.com/images/qmx/manuals/cat_1_04_003.pdf, pubblico) e confermati
+// indipendentemente leggendo (non copiando - quel progetto e' GPLv3 dal
+// 9/10/2026, il nostro qmx.h e' invece codice nostro portato dal Cardputer)
+// il progetto open-source "QMX+ Panadapter" di Steffen Lav OZ1LAV
+// (github.com/SteffenLav/qmx-panadapter, file main/cat/cat.c):
+//  - Identita' USB della QMX/QMX+: VID 0x0483 / PID 0xA34C (vedi
+//    QMX_KNOWN_VID/PID sotto - usata solo per un'etichetta diagnostica più
+//    precisa, MAI come filtro: il RedCorner/uSDX+ ha quasi certamente un
+//    VID/PID diverso - probabile chip USB-seriale generico CH340/CP210x -
+//    e la scelta di quale radio e' "attiva" resta quella dell'utente in
+//    Settaggi, non un'esclusione automatica).
+//  - Baud CAT atteso dal manuale/da quel progetto: 38400, non 115200 come
+//    impostiamo sotto in usbTask() (lc[] in LINE_CODING). Probabilmente
+//    irrilevante: su una UART virtuale CDC-ACM il baud configurato spesso
+//    non viene nemmeno letto dal firmware del dispositivo (e' quel che
+//    succede su molti microcontrollori con CDC nativo) - ma e' un punto
+//    preciso da riverificare al primo collegamento vero (vedi "Prossimi
+//    passi" nel piano di progetto: se FA;/MD; non arrivano, provare prima
+//    a cambiare qui 0xC2,0x01 che e' 115200 in LE, in 0x00,0x96 che e' 38400).
+//  - La QMX espone IN REALTA' due interfacce CDC sulla stessa connessione
+//    USB (porta CAT principale all'interfaccia 0, una seconda porta seriale
+//    a partire dall'interfaccia 5) - usbFindCdc() sotto prende la PRIMA
+//    trovata, che e' quella giusta per il CAT; nota qui solo per non
+//    sorprendersi se in futuro serve la seconda porta.
+//  - Comando non ancora usato qui ma utile per un futuro panadapter (fuori
+//    scope ora, vedi piano di progetto): "Q9 1;" abilita l'uscita I/Q grezza
+//    sulla scheda audio USB della QMX (classe UAC, 48kHz) al posto
+//    dell'audio demodulato - andrebbe verificato con un riscontro "Q9n;"
+//    prima di fidarsi (scrittura USB riuscita non garantisce che il
+//    comando sia stato accettato).
+//
 // *** ATTENZIONE (stessa regola "static vs inline" di v0.82/v0.83) ***:
 // questo modulo usa variabili `static` (non `inline`) - va incluso SOLO
 // da file che finiscono nella stessa translation unit del .ino (qui:
@@ -33,6 +66,13 @@
 #include "esp_intr_alloc.h"
 
 namespace qmx {
+
+// Identita' USB nota della QRP Labs QMX/QMX+ (fonte: manuale CAT QRP Labs,
+// vedi nota a inizio file) - solo per l'etichetta diagnostica in
+// g_radioName, non un filtro: non escludere mai un CDC con VID/PID diverso,
+// potrebbe essere il RedCorner/uSDX+ dell'utente.
+static const uint16_t QMX_KNOWN_VID = 0x0483;
+static const uint16_t QMX_KNOWN_PID = 0xA34C;
 
 enum State { ST_IDLE = 0, ST_WIFI, ST_READY, ST_ERROR };
 enum Err { E_NONE = 0, E_USB, E_USB_INSTALL, E_USB_NODEV, E_USB_NOTCDC, E_USB_SETUP, E_LOST };
@@ -241,7 +281,16 @@ static void usbTask(void*) {
             if (usb_host_get_device_descriptor(h, &dd) == ESP_OK &&
                 usb_host_get_active_config_descriptor(h, &cd) == ESP_OK && usbFindCdc(cd)) {
                 s_usbDev = h;
-                strcpy(g_radioName, "QMX");
+                // Etichetta diagnostica (novità v0.96): VID/PID noto della
+                // QMX/QMX+ -> "QMX", altro CDC -> probabile RedCorner/uSDX+
+                // (chip USB-seriale generico) - vedi nota a inizio file.
+                // Non cambia la logica di collegamento, solo cosa si vede
+                // in Settaggi/log quando qualcosa non va (es. cavo
+                // sbagliato, o radio diversa da quella selezionata).
+                if (dd->idVendor == QMX_KNOWN_VID && dd->idProduct == QMX_KNOWN_PID)
+                    strcpy(g_radioName, "QMX");
+                else
+                    strcpy(g_radioName, "QMX/RedCorner (CDC generico)");
                 ok = true;
             } else usb_host_device_close(s_usbClient, h);
         }

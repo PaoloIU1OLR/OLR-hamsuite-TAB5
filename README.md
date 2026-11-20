@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.95
+# OLR Suite Tab5 — v0.96
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -114,6 +114,20 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   comandi CI-V per split/VFO/toni — stessa limitazione della Cardputer,
   non un gap introdotto qui). Gli Xiegu G90/X6100 della Cardputer **non**
   sono stati portati: l'utente non li possiede.
+  - **Etichetta diagnostica per VID/PID** (novità v0.96): `qmx.h` distingue
+    ora "QMX" (VID 0x0483/PID 0xA34C, dal manuale CAT QRP Labs) da
+    "QMX/RedCorner (CDC generico)" quando il dispositivo USB trovato ha
+    un'identità diversa — solo per il log/Settaggi, non cambia a quale
+    radio ci si collega (resta la scelta dell'utente in `radioType`).
+    Verifica incrociata (non copia di codice, quel progetto è GPLv3) col
+    progetto open-source "QMX+ Panadapter" di Steffen Lav OZ1LAV
+    (github.com/SteffenLav/qmx-panadapter) e col manuale CAT QRP Labs:
+    confermano anche che la QMX espone due interfacce CDC sulla stessa USB
+    (nota ora in `qmx.h`, non ancora usata) e che il comando `Q9 1;`
+    abilita l'uscita I/Q grezza a 48kHz sulla scheda audio USB — utile se
+    in futuro vorremo un panadapter nostro, non implementato ora. Baud CAT
+    attuale (115200) da riverificare al primo collegamento vero contro il
+    38400 indicato dal manuale/da quel progetto (vedi commento in `qmx.h`).
 - **Calendario contest WA7BNM** (novità v0.95) — nuovo pannello
   "Contest": lista/dettaglio dei prossimi contest (mode dedotto dal
   titolo, finestra oraria, periodicità, link alla pagina WA7BNM) con
@@ -275,3 +289,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 11. Modo Contest del Log (v0.95): primo QSO vero in gara, verificare che
     scambio+progressivo si salvino bene in ADIF (SRX_STRING/STX) e che
     il progressivo riparta giusto dopo un riavvio a metà gara.
+12. QMX/RedCorner (v0.96): al primo collegamento vero, se FA;/MD; non
+    arrivano provare il baud 38400 invece di 115200 (vedi commento in
+    `qmx.h`); verificare anche che l'etichetta diagnostica VID/PID
+    distingua davvero QMX da RedCorner con l'hardware reale.
+13. Idea futura, deliberatamente NON affrontata ora (su richiesta
+    esplicita dell'utente, 20/11/2026): un panadapter/waterfall nostro per
+    la QMX via audio I/Q USB (classe UAC, comando `Q9 1;`), citando come
+    riferimento di protocollo il manuale CAT QRP Labs e, solo come fatti
+    verificati indipendentemente mai come codice, il progetto "QMX+
+    Panadapter" di Steffen Lav OZ1LAV (GPLv3 — da reimplementare da zero,
+    non portare).
