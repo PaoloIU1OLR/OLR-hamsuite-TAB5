@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.90
+// OLR Suite Tab5 - v0.95
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -104,6 +104,19 @@
 // split/VFO/toni - stessa limitazione della Cardputer). Sezione Radio in
 // Settaggi riorganizzata: tipo radio in cima, campi WiFi-specifici
 // dell'IC-705 nascosti quando e' attivo QMX/RedCorner (solo USB).
+// Novita' v0.95: calendario contest WA7BNM, nuovo pannello "Contest"
+// (contestcal.h PORTATO identico dalla Cardputer - parsing del feed RSS,
+// puro C++ senza Arduino; contest_core.h nuovo, ADATTATO: stesso schema
+// HTTPClient/WiFiClientSecure gia' usato per i TLE in sat_core.h invece
+// del download auto-contenuto della Cardputer, e WifiMgr al posto del suo
+// connetti/scollega interno). Lista/dettaglio dei prossimi contest, cache
+// su SD (/OLR_TAB5/CONTEST/cache.txt, aggiornata manualmente - un feed
+// all'ora e' sufficiente, copre comunque solo ~8 giorni), tabella
+// "tipica" hardcoded come fallback se non si e' mai scaricato nulla
+// (stessa lista della Cardputer, scambio compreso - il feed non lo da').
+// Modo "Contest" nel Light QRP Log (panel_log.h): scambio ricevuto +
+// progressivo inviato, salvati in ADIF come SRX_STRING/STX (stessi tag
+// della Cardputer).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -128,6 +141,7 @@
 #include "radio_icom705_link.h"
 #include "qmx.h"
 #include "radio_qmx_link.h"
+#include "contest_core.h"
 #include "espnow_loop_rotor.h"
 
 // Dichiarata qui (definita piu' sotto, dopo radioLink/qmxRadioLink) cosi'
@@ -142,6 +156,7 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_loop.h"
 #include "panels/panel_rotor.h"
 #include "panels/panel_sat.h"
+#include "panels/panel_contest.h"
 
 static M5Canvas canvas(&M5.Display);
 static Dashboard dashboard;
@@ -184,9 +199,10 @@ CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
 RotorPanel rotorPanel;
 SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluster/CW Assist
+ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
@@ -197,6 +213,7 @@ const SidebarItem sidebarItems[] = {
   {"Rotore (manuale)", 4},
   {"Satelliti",        5},
   {"Settaggi",         6},
+  {"Contest",          7},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 

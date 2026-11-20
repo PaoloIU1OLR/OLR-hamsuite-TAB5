@@ -52,6 +52,8 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "UTCOFFMIN") cfg.utcOffsetMin = (int16_t) constrain(val.toInt(), -12 * 60, 14 * 60);
   else if (key == "BTENABLED") cfg.btEnabled = val.toInt() != 0;
   else if (key == "QTHALT") cfg.stationAltM = (int16_t) constrain(val.toInt(), -500, 9000);
+  else if (key == "CONTEST") cfg.logContest = val.toInt() != 0;
+  else if (key == "CONTESTSER") cfg.contestSerial = (int) constrain(val.toInt(), 1, 999);
   else if (key == "CLHOST") cfg.clusterHost = val;
   else if (key == "CLPORT") cfg.clusterPort = (uint16_t) constrain(val.toInt(), 1, 65535);
   else if (key == "LOOPMAC") { uint8_t m[6]; if (strToMac(val.c_str(), m)) { memcpy(cfg.loopMac, m, 6); cfg.loopPaired = true; } }
@@ -130,6 +132,8 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("UTCOFFMIN=%d\n", cfg.utcOffsetMin);
   f.printf("BTENABLED=%d\n", cfg.btEnabled ? 1 : 0);
   f.printf("QTHALT=%d\n", cfg.stationAltM);
+  f.printf("CONTEST=%d\n", cfg.logContest ? 1 : 0);
+  f.printf("CONTESTSER=%d\n", cfg.contestSerial);
   f.printf("CLHOST=%s\n", cfg.clusterHost.c_str());
   f.printf("CLPORT=%u\n", cfg.clusterPort);
   if (cfg.loopPaired) f.printf("LOOPMAC=%s\n", macToStr(cfg.loopMac).c_str());

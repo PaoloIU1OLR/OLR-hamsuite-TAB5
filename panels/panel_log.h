@@ -8,6 +8,13 @@
 // v0.40: rilegge il file ADIF del giorno da SD al primo onEnter() (cosi' i
 // QSO di oggi restano visibili anche dopo un riavvio), e precompila banda/
 // modo dall'ultimo QSO per velocizzare il logging POTA in sequenza.
+// v0.95: modo "Contest" (cfg.logContest, tasto in alto) - PORTATO dalla
+// Cardputer (stessi tag ADIF SRX_STRING/STX): quando attivo il modulo
+// aggiunge due campi, scambio ricevuto dall'altra stazione (testo libero)
+// e progressivo inviato (precompilato da cfg.contestSerial, che si
+// incrementa da solo ad ogni QSO salvato in questo modo - editabile a
+// mano come gli altri campi, non con tasti +/- dedicati come sulla
+// Cardputer: qui ogni campo si edita allo stesso modo, touch+tastiera).
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
@@ -28,6 +35,8 @@ struct QsoEntry {
   String locator;
   String pota;      // codice parco POTA (es. IT-1234), vuoto se non attivazione
   String notes;
+  String exchR;     // scambio ricevuto (solo modo Contest) - ADIF SRX_STRING
+  String serial;    // progressivo inviato (solo modo Contest) - ADIF STX
 };
 
 class LogPanel : public Panel {
@@ -60,11 +69,17 @@ public:
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(formOpen_ ? "Chiudi" : "Nuovo QSO", btnNewX_ + 16, btnNewY_ + 12);
 
+    canvas.fillRoundRect(btnContestX_, btnContestY_, btnContestW_, btnH_, 8,
+                         cfg_.logContest ? Theme::COL_OK : Theme::COL_PANEL_BG);
+    canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
+
     if (dupeWarning_) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString("Possibile DUPE: stesso nominativo/banda/modo gia' loggato oggi.",
-                         btnNewX_ + btnW_ + 20, btnNewY_ + 14);
+                         btnContestX_ + btnContestW_ + 20, btnNewY_ + 14);
     }
 
     if (formOpen_) drawForm(canvas); else drawList(canvas);
@@ -78,12 +93,16 @@ public:
       if (!formOpen_) dupeWarning_ = false;
       return;
     }
+    if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
+      if (!formOpen_) { cfg_.logContest = !cfg_.logContest; configSave(cfg_); }
+      return;
+    }
 
     if (!formOpen_) return;
     if (editingField_ >= 0) { commitFieldEdit(); return; }
 
     int row = (y - formY_) / rowH_;
-    if (row >= 0 && row < kFieldCount) startFieldEdit(row);
+    if (row >= 0 && row < fieldCount()) startFieldEdit(row);
   }
 
   void onKey(const KeyEvent &ev) override {
@@ -108,7 +127,8 @@ private:
   bool formOpen_ = false;
   bool dupeWarning_ = false;
 
-  static constexpr int kFieldCount = 8;
+  static constexpr int kFieldCountBase = 8;
+  static constexpr int kFieldCountContest = 10;   // +Scambio ricevuto, +Progressivo (v0.95)
   int editingField_ = -1;
   String buf_;
   QsoEntry draft_;
@@ -117,6 +137,9 @@ private:
   static constexpr int formX_ = 20;
   static constexpr int formY_ = 140;
   static constexpr int btnNewX_ = 20, btnNewY_ = 80, btnW_ = 160, btnH_ = 44;
+  static constexpr int btnContestX_ = 200, btnContestY_ = 80, btnContestW_ = 150;
+
+  int fieldCount() const { return cfg_.logContest ? kFieldCountContest : kFieldCountBase; }
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -132,13 +155,16 @@ private:
       case 5: return &draft_.locator;
       case 6: return &draft_.pota;
       case 7: return &draft_.notes;
+      case 8: return &draft_.exchR;    // solo se cfg_.logContest (v0.95)
+      case 9: return &draft_.serial;
     }
     return nullptr;
   }
 
   const char *fieldLabel(int row) {
-    static const char *labels[kFieldCount] = {
-      "Nominativo", "Banda", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note"
+    static const char *labels[kFieldCountContest] = {
+      "Nominativo", "Banda", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note",
+      "Scambio ricevuto", "Progressivo (S/N)"
     };
     return labels[row];
   }
@@ -160,7 +186,7 @@ private:
     editingField_ = -1;
     TextInput::setTextEntryMode(false);
 
-    if (finished == kFieldCount - 1) {
+    if (finished == fieldCount() - 1) {
       saveDraft();
     } else {
       startFieldEdit(finished + 1);
@@ -174,7 +200,7 @@ private:
 
   void drawForm(M5Canvas &canvas) {
     int y = formY_;
-    for (int i = 0; i < kFieldCount; i++) {
+    for (int i = 0; i < fieldCount(); i++) {
       bool editing = (editingField_ == i);
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -194,13 +220,16 @@ private:
     int y = 140;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Ora    Nominativo  Banda Modo  RST       POTA", formX_, y);
+    String header = "Ora    Nominativo  Banda Modo  RST       POTA";
+    if (cfg_.logContest) header += "   S/N   Scambio";
+    canvas.drawString(header, formX_, y);
     y += 30;
     int shown = 0;
     for (int i = (int) entries_.size() - 1; i >= 0 && shown < 10; i--, shown++) {
       const QsoEntry &e = entries_[i];
       String line = e.timeUtc + "  " + pad(e.call, 10) + pad(e.band, 6) + pad(e.mode, 5) +
-                    pad(e.rstTx + "/" + e.rstRx, 10) + e.pota;
+                    pad(e.rstTx + "/" + e.rstRx, 10) + (cfg_.logContest ? pad(e.pota, 6) : e.pota);
+      if (cfg_.logContest) line += pad(e.serial, 5) + e.exchR;
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(line, formX_, y);
       y += 28;
@@ -253,6 +282,7 @@ private:
 
     entries_.push_back(draft_);
     appendToFile(draft_);
+    if (cfg_.logContest) { cfg_.contestSerial++; configSave(cfg_); }   // progressivo: avanti di uno ad ogni QSO contest (v0.95)
     draft_ = QsoEntry();
     prefillFromLast(); // banda/modo dell'ultimo QSO: in POTA si resta quasi sempre sullo stesso
     startFieldEdit(0); // pronto per il prossimo QSO (logging rapido in POTA)
@@ -261,6 +291,7 @@ private:
   // Precompila banda e modo del prossimo QSO con quelli dell'ultimo loggato
   // (da SD o in questa sessione), solo se il modulo e' ancora vuoto.
   void prefillFromLast() {
+    if (cfg_.logContest && draft_.serial.length() == 0) draft_.serial = String(cfg_.contestSerial);   // v0.95
     if (entries_.empty()) return;
     if (draft_.band.length() == 0) draft_.band = entries_.back().band;
     if (draft_.mode.length() == 0) draft_.mode = entries_.back().mode;
@@ -316,6 +347,8 @@ private:
       else if (tag == "RST_RCVD") cur.rstRx = val;
       else if (tag == "GRIDSQUARE") cur.locator = val;
       else if (tag == "MY_SIG_INFO") cur.pota = val;
+      else if (tag == "STX") cur.serial = val;         // v0.95
+      else if (tag == "SRX_STRING") cur.exchR = val;   // v0.95
       else if (tag == "COMMENT") cur.notes = val;
     }
   }
@@ -338,6 +371,8 @@ private:
              e.rstTx.length(), e.rstTx.c_str(), e.rstRx.length(), e.rstRx.c_str());
     if (e.locator.length()) f.printf(" <GRIDSQUARE:%d>%s", e.locator.length(), e.locator.c_str());
     if (e.pota.length()) f.printf(" <MY_SIG:4>POTA <MY_SIG_INFO:%d>%s", e.pota.length(), e.pota.c_str());
+    if (e.serial.length()) f.printf(" <STX:%d>%s", e.serial.length(), e.serial.c_str());       // progressivo inviato (v0.95)
+    if (e.exchR.length()) f.printf(" <SRX_STRING:%d>%s", e.exchR.length(), e.exchR.c_str());    // scambio ricevuto (v0.95)
     if (e.notes.length()) f.printf(" <COMMENT:%d>%s", e.notes.length(), e.notes.c_str());
     f.printf(" <EOR>\n");
     f.close();

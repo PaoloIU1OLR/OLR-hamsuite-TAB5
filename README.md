@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.90
+# OLR Suite Tab5 — v0.95
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -114,6 +114,23 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   comandi CI-V per split/VFO/toni — stessa limitazione della Cardputer,
   non un gap introdotto qui). Gli Xiegu G90/X6100 della Cardputer **non**
   sono stati portati: l'utente non li possiede.
+- **Calendario contest WA7BNM** (novità v0.95) — nuovo pannello
+  "Contest": lista/dettaglio dei prossimi contest (mode dedotto dal
+  titolo, finestra oraria, periodicità, link alla pagina WA7BNM) con
+  aggiornamento manuale dal feed RSS di contestcalendar.com e cache su SD
+  (`/OLR_TAB5/CONTEST/cache.txt`). `contestcal.h` **PORTATO identico**
+  dal file omonimo della Cardputer (parsing del feed, puro C++ senza
+  Arduino); `contest_core.h` nuovo, **ADATTATO**: stesso schema
+  HTTPClient/WiFiClientSecure già usato per i TLE dei satelliti
+  (`sat_core.h`) al posto del download auto-contenuto della Cardputer, e
+  WifiMgr (non bloccante) al posto del suo connetti/scollega interno.
+  Tabella "tipica" hardcoded (19 contest principali, scambio compreso —
+  il feed RSS non lo dà) usata come fallback finché non si è mai
+  scaricato nulla, esattamente come sulla Cardputer. Modo **"Contest"**
+  nel Light QRP Log (pulsante dedicato): aggiunge scambio ricevuto e
+  progressivo inviato, salvati in ADIF come `SRX_STRING`/`STX` (stessi
+  tag della Cardputer) — il progressivo si autoincrementa e persiste su
+  SD tra un riavvio e l'altro.
 - **Loop Magnetica** (novità v0.60) e **Rotore az/el, controllo manuale**
   (novità v0.60) — `espnow_loop_rotor.h` + `OLR_LoopProto.h` +
   `RotorProto.h`, **PORTATI dal client ESP-NOW della OLR Suite Cardputer
@@ -206,9 +223,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Collegamento QRP Labs QMX/RedCorner **verificato su hardware vero**:
   fatto in v0.90 con la stessa infrastruttura USB Host dell'IC-705, ma
   mai provato con la QMX/il RedCorner reali.
-- Calendario contest WA7BNM (`contestcal.h` sulla Cardputer: feed RSS,
-  lista/dettaglio, modo Contest nel Log con scambio+progressivo): non
-  ancora portato sul Tab5.
+- Calendario contest WA7BNM **verificato su hardware vero**: fatto in
+  v0.95 (feed RSS, cache SD, modo Contest nel Log), ma il download HTTP
+  vero e il parsing del feed reale non sono mai stati provati su un
+  Tab5 fisico.
 - Bluetooth **vero** (novità v0.83: solo uno stato persistito/mostrato in
   barra, nessuna radio BT realmente accesa - da capire se/come il Tab5 lo
   espone tramite il coprocessore ESP32-C6 prima di collegare un controllo
@@ -250,7 +268,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 9. Collegamento QMX/RedCorner (v0.90): primo collegamento USB vero,
    verifica che FA;/MD; arrivino e che "Vai in QRG" dal Cluster funzioni
    con queste radio come con l'IC-705.
-10. Calendario contest WA7BNM (`contestcal.h` della Cardputer: feed RSS,
-    lista/dettaglio, modo Contest nel Log con scambio+progressivo): da
-    portare - prossimo passo deciso con l'utente (20/11/2026), dopo
-    QMX/RedCorner.
+10. Calendario contest WA7BNM (v0.95): primo download vero del feed RSS
+    (contestcalendar.com), verificare che il parsing delle finestre
+    orarie regga sul formato reale (non solo sugli esempi della
+    Cardputer) e che la cache SD funzioni tra un riavvio e l'altro.
+11. Modo Contest del Log (v0.95): primo QSO vero in gara, verificare che
+    scambio+progressivo si salvino bene in ADIF (SRX_STRING/STX) e che
+    il progressivo riparta giusto dopo un riavvio a metà gara.

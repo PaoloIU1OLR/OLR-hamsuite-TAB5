@@ -80,6 +80,16 @@ struct OlrConfig {
   // novità di questo progetto.
   int16_t stationAltM = 0;
 
+  // Modo "Contest" del Light QRP Log (novità v0.95), PORTATO dalla
+  // Cardputer (chiavi SD CONTEST/CONTESTSER identiche): quando attivo,
+  // il modulo di log aggiunge due campi - scambio ricevuto dall'altra
+  // stazione (es. zona/provincia/RST, testo libero) e il progressivo
+  // (serial) che si e' inviato - salvati in ADIF come SRX_STRING/STX.
+  // contestSerial si incrementa da solo dopo ogni QSO salvato in questo
+  // modo (persistito per non ripartire da 1 ad ogni riavvio a meta' gara).
+  bool logContest = false;
+  int contestSerial = 1;
+
   // Pairing ESP-NOW di Loop/Rotore (novità v0.81) e calibrazione
   // meccanica del Rotore: stesse chiavi SD della Cardputer (LOOPMAC/
   // ROTORMAC/ROTORTRIM/ROTORELTRIM/ROTORAZREV) - caricate in
