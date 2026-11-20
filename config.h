@@ -1,0 +1,62 @@
+// config.h - configurazione condivisa su SD, compatibile con il formato
+// usato da OLR Suite QRP / 705-Sat sul Cardputer ADV (stesso config.txt,
+// cosi' le due famiglie di firmware possono leggere la stessa SD).
+//
+// Formato: righe "CHIAVE=VALORE", righe sconosciute vengono conservate e
+// riscritte intatte (come gia' deciso per l'unione OLR Suite / 705-Sat).
+#pragma once
+#include <Arduino.h>
+#include <vector>
+
+struct WifiSlot {
+  String ssid;
+  String pass;
+};
+
+struct OlrConfig {
+  // Identita' stazione
+  String callsign;
+  String locator;
+
+  // Reti WiFi note (stesso schema multi-slot del Cardputer: auto-connessione
+  // alla piu' forte visibile tra quelle note, fallback alle altre)
+  static const int MAX_WIFI_SLOTS = 4;
+  WifiSlot wifi[MAX_WIFI_SLOTS];
+
+  // IC-705: stessi campi e stesse chiavi su SD della OLR Suite Cardputer
+  // (icom705::Config in radio_icom705.h), cosi' la SD resta intercambiabile.
+  // radioMode: 0=AP del 705, 1=Rete di casa/hotspot, 2=USB (cavo, CI-V diretto)
+  uint8_t radioMode = 0;
+  String radioSsid;     // rete creata dal 705 in modo AP
+  String radioWpass;
+  String radioIp;       // IP della radio (modo Rete; vuoto = automatico in AP)
+  String radioUser;     // Network User1 del 705 (Remote Settings)
+  String radioPass;
+  uint8_t radioCivAddr = 0xA4; // indirizzo CI-V del 705
+
+  // DX Cluster (telnet) per il pannello Cluster/POTA-SOTA
+  String clusterHost;
+  uint16_t clusterPort = 7300; // porta telnet tipica (DXSpider/AR-Cluster variano)
+
+  // Schermo
+  uint8_t brightness = 180; // 0-255
+  uint16_t standbySeconds = 120;
+
+  // Rotazione: 0 = Automatica (segue l'IMU/accelerometro del Tab5),
+  // 1 = Orizzontale bloccata, 2 = Verticale bloccata.
+  uint8_t rotationMode = 0;
+
+  // Righe non riconosciute: conservate per riscrittura fedele
+  std::vector<String> unknownLines;
+
+  bool loadedOk = false;
+};
+
+// Carica da /OLR_TAB5/config.txt (fallback: /config.txt in radice SD, come
+// sul Cardputer, per poter riusare la stessa SD senza doverla riorganizzare)
+bool configLoad(OlrConfig &cfg);
+
+// Salva su SD mantenendo le righe sconosciute (mai sovrascrivere dati di cui
+// questo firmware non conosce il significato: potrebbero servire al 705-Sat
+// o alla OLR Suite Cardputer se la SD viene scambiata tra i due dispositivi)
+bool configSave(const OlrConfig &cfg);

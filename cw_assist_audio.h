@@ -1,0 +1,201 @@
+// cw_assist_audio.h - sorgenti audio per CW Assist, PORTATE dalla OLR
+// Suite Cardputer v2.8 (cwassist.h, sezione "AUDIO"): un anello comune a
+// 8 kHz riempito o dall'audio di rete dell'IC-705 (WiFi, 48 kHz) o dal
+// microfono del Tab5, poi letto dal decoder (cw_decoder.h).
+//
+// *** Cosa e' stato portato pari pari (indipendente dall'hardware) ***
+// - L'anello (ring buffer) e la logica di riduzione a 8 kHz (Decim6, da
+//   cw_decoder.h) per l'audio IC-705: identica all'originale, usa
+//   icom705::setAudioSink() (vedi radio_icom705.h) esattamente come sul
+//   Cardputer.
+// - L'auto-selezione del canale stereo del microfono (quello con piu'
+//   energia): utile a prescindere dal codec audio reale, quindi portata.
+//
+// *** Cosa NON e' stato portato (specifico del Cardputer ADV) ***
+// Il Cardputer ADV ha un codec ES8311 pilotato a registri via I2C interno
+// (indirizzo 0x18) con un piedino GPIO46 dedicato per il microfono: quel
+// codice (micGainApply/codecW/micDiag, righe su GPIO46) e' hardware
+// specifico e NON ha senso portarlo sul Tab5, che quasi certamente ha un
+// codec/microfono diverso. Qui si usa solo l'API generica M5Unified
+// (M5.Mic.config/begin/record), senza toccare registri - il guadagno
+// resta quello di fabbrica finche' non si verifica sul Tab5 reale se va
+// corretto (e con quale API/registro, da scoprire quando arriva).
+#pragma once
+#include <M5Unified.h>
+#include "cw_decoder.h"
+#include "radio_icom705.h"
+
+namespace cwassist {
+
+enum Source { SRC_WIFI = 0, SRC_MIC = 1 };
+
+// ---------------------------------------------------------------------------
+//  Anello a 8 kHz (come sul Cardputer: ~0.5 s di margine)
+// ---------------------------------------------------------------------------
+static const int RING = 4096;
+static int16_t ring[RING];
+static volatile uint32_t ringW = 0;
+static uint32_t ringR = 0;
+static uint32_t ringOver = 0;
+
+static void ringPush(const int16_t *s, int n) {
+  uint32_t w = ringW;
+  for (int i = 0; i < n; i++) ring[(w + i) & (RING - 1)] = s[i];
+  __sync_synchronize();
+  ringW = w + n;
+}
+
+static int ringPop(int16_t *d, int maxN) {
+  uint32_t w = ringW;
+  __sync_synchronize();
+  uint32_t avail = w - ringR;
+  if (avail > (uint32_t) (RING - 512)) { ringR = w - 2048; avail = 2048; ringOver++; }
+  int n = avail < (uint32_t) maxN ? (int) avail : maxN;
+  for (int i = 0; i < n; i++) d[i] = ring[(ringR + i) & (RING - 1)];
+  ringR += n;
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+//  Sorgente 1: audio di rete dell'IC-705 (WiFi, 48 kHz PCM da icom705::)
+// ---------------------------------------------------------------------------
+static cwdec::Decim6 dec48;
+static volatile bool wifiSinkOn = false;
+
+static void wifiAudioSink(const int16_t *p, int n) { // chiamata dal compito di rete (48 kHz)
+  if (!wifiSinkOn) return;
+  int16_t o[96];
+  while (n > 0) {
+    int c = n > 480 ? 480 : n;
+    int m = dec48.process(p, c, o);
+    ringPush(o, m);
+    p += c; n -= c;
+  }
+}
+
+static void wifiStart() {
+  dec48.begin(6, 48000.0f);
+  wifiSinkOn = true;
+  icom705::setAudioSink(wifiAudioSink);
+}
+static void wifiStop() { wifiSinkOn = false; }
+
+// ---------------------------------------------------------------------------
+//  Sorgente 2: microfono del Tab5 (API generica M5Unified - *** DA
+//  VERIFICARE sul hardware reale: frequenza/canali supportati e livello
+//  di guadagno di fabbrica, vedi nota in alto ***)
+// ---------------------------------------------------------------------------
+// NOTA SULLE UNITA': qui si segue esattamente la stessa convenzione del
+// codice Cardputer gia' verificato (non si ridefinisce da zero): "len" nel
+// callback di rilascio e l'"array_size" passato a M5.Mic.record() sono
+// conteggiati in CAMPIONI int16 totali nel buffer (se stereo, L+R
+// interlacciati assieme), non in byte - esattamente come MIC_N qui sotto,
+// usato sia per dimensionare i buffer sia per il primo record().
+static const int MIC_N = 512;
+static int16_t micBuf[2][MIC_N];
+static volatile bool micOn = false;
+static bool micStarted = false;
+static volatile uint32_t micBlocks = 0;
+static cwdec::Decim6 decMic;
+static int micRateUsed = 16000;
+static bool micStereo = true;
+static volatile float micPowL = 0, micPowR = 0;
+static volatile int micChan = -1; // -1 non deciso, 0 sinistro, 1 destro (solo se stereo)
+
+static void micRelease(void *, void *data, size_t len) {
+  if (!micOn) return;
+  micBlocks = micBlocks + 1;
+  const int16_t *d = (const int16_t *) data;
+  if (micStereo) {
+    int pairs = (int) len / 2; // 2 campioni int16 per coppia L/R
+    if (pairs <= 0) { M5.Mic.record((int16_t *) data, len, micRateUsed, true); return; }
+    if (pairs > MIC_N / 2) pairs = MIC_N / 2;
+    float mL = 0, mR = 0;
+    for (int i = 0; i < pairs; i++) { mL += d[2 * i]; mR += d[2 * i + 1]; }
+    mL /= pairs; mR /= pairs;
+    float pL = 0, pR = 0;
+    for (int i = 0; i < pairs; i++) { float a = d[2 * i] - mL, b = d[2 * i + 1] - mR; pL += a * a; pR += b * b; }
+    pL /= pairs; pR /= pairs;
+    micPowL = micPowL * 0.9f + pL * 0.1f;
+    micPowR = micPowR * 0.9f + pR * 0.1f;
+    int ch = micChan;
+    if (ch < 0 || (ch == 0 && micPowR > 4 * micPowL) || (ch == 1 && micPowL > 4 * micPowR))
+      micChan = ch = (micPowR > micPowL ? 1 : 0);
+    static int16_t mono[MIC_N / 2];
+    for (int i = 0; i < pairs; i++) mono[i] = d[2 * i + ch];
+    int16_t o[MIC_N / 2 + 2];
+    int m = decMic.process(mono, pairs, o);
+    ringPush(o, m);
+  } else {
+    int n = (int) len;
+    if (n > MIC_N) n = MIC_N;
+    int16_t o[MIC_N / 2 + 2];
+    int m = decMic.process(d, n, o);
+    ringPush(o, m);
+  }
+  M5.Mic.record((int16_t *) data, len, micRateUsed, true);
+}
+
+// true se l'avvio e' riuscito (M5.Mic.begin() ha accettato la configurazione).
+// *** Da verificare sul Tab5: se il microfono di bordo non e' supportato da
+// M5Unified per questa scheda, begin() torna false e si resta su SRC_WIFI. ***
+static bool micStart() {
+  if (micStarted) return true;
+  auto mc = M5.Mic.config();
+  micRateUsed = (int) mc.sample_rate; // si parte dal valore di fabbrica del driver
+  if (micRateUsed < 8000) micRateUsed = 16000;
+  micStereo = (mc.input_channel == m5::input_channel_t::input_stereo);
+  // fattore di riduzione verso 8 kHz, dal valore reale (16000->2, 48000->6, altrimenti arrotondato)
+  int m = (int) ((micRateUsed + 4000) / 8000);
+  if (m < 1) m = 1;
+  if (m > 8) m = 8;
+  decMic.begin(m, (float) micRateUsed);
+  M5.Mic.setBufferReleaseCallback(nullptr, micRelease);
+  micChan = -1; micPowL = micPowR = 0; micBlocks = 0;
+  if (!M5.Mic.begin()) return false;
+  micOn = true;
+  micStarted = true;
+  M5.Mic.record(micBuf[0], MIC_N, micRateUsed, true);
+  M5.Mic.record(micBuf[1], MIC_N, micRateUsed, true);
+  return true;
+}
+
+static void micStop() {
+  if (!micStarted) return;
+  micOn = false;
+  M5.Mic.end();
+  micStarted = false;
+}
+
+// ---------------------------------------------------------------------------
+//  Interfaccia per il pannello
+// ---------------------------------------------------------------------------
+static Source curSource = SRC_WIFI;
+static bool running = false;
+
+// Cambia solo la sorgente scelta per il prossimo start(), senza toccare
+// l'hardware (mic/WiFi) se il decoder non e' in esecuzione in questo momento.
+static void setSource(Source src) { curSource = src; }
+
+static bool start(Source src) {
+  curSource = src;
+  if (src == SRC_WIFI) { micStop(); wifiStart(); running = true; return true; }
+  wifiStop();
+  running = micStart();
+  return running;
+}
+
+static void stop() {
+  wifiStop();
+  micStop();
+  running = false;
+}
+
+static bool isRunning() { return running; }
+static Source source() { return curSource; }
+
+// Quanti campioni a 8 kHz sono pronti, tirati dall'anello (il chiamante li
+// passa subito a cwdec::Decoder::process()).
+static int pull(int16_t *out, int maxN) { return ringPop(out, maxN); }
+
+} // namespace cwassist

@@ -1,0 +1,28 @@
+// panel_base.h - interfaccia comune a tutti i moduli (Log, Cluster/POTA-SOTA,
+// CW Trainer/Assist, Loop, Satelliti/Rotore, Settaggi). Ogni modulo diventa
+// un pannello che puo' girare a schermo intero o, in futuro, in una delle
+// "celle" della dashboard multi-pannello.
+#pragma once
+#include <M5GFX.h>
+#include "keyboard.h"
+
+class Panel {
+public:
+  virtual ~Panel() {}
+  virtual const char *name() const = 0;
+
+  // Chiamato una volta quando il pannello diventa attivo
+  virtual void onEnter() {}
+  // Chiamato quando si esce (torna alla dashboard o si cambia pannello)
+  virtual void onExit() {}
+
+  // Disegna nel canvas passato (area completa sotto la topbar)
+  virtual void draw(M5Canvas &canvas) = 0;
+
+  // Tocco in coordinate locali all'area del pannello (già tolta la sidebar)
+  virtual void onTouch(int x, int y) {}
+
+  // Tasto proveniente dalla tastiera A164 (modalita' Normal per i comandi,
+  // Character quando un campo e' in editing - vedi keyboard.h)
+  virtual void onKey(const KeyEvent &ev) {}
+};

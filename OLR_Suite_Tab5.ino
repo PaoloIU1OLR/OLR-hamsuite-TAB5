@@ -1,0 +1,356 @@
+// OLR Suite Tab5 - v0.60
+// Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
+// della OLR Suite QRP nata per il Cardputer ADV.
+//
+// Novita' v0.20: tastiera touch a schermo (fallback se la A164 non e'
+// collegata), rotazione schermo, doppio pannello, Light QRP Log (primo
+// modulo reale).
+// Novita' v0.21: rotazione automatica via IMU (BMI270) con blocco
+// Orizzontale/Verticale - segno/asse accelerometro DA VERIFICARE, scritto
+// senza hardware sotto mano.
+// Novita' v0.30: Cluster DX/POTA-SOTA (telnet) e CW Trainer (metodo Koch)
+// portati come moduli reali; abbozzata l'interfaccia RadioLink per l'IC-705.
+// Novita' v0.40: collegamento IC-705 reale, PORTATO dal codice gia'
+// funzionante della OLR Suite Cardputer v2.8 dell'utente (icom705.h) - sia
+// WiFi (protocollo di rete Icom, login/token, porte 50001/50002/50003) sia
+// USB (Host CDC-ACM nativo del Tab5/ESP32-P4, CI-V diretto senza login).
+// Vedi radio_icom705.h (motore) + radio_icom705_link.h (adattatore
+// RadioLink) + sezione "Radio IC-705" in Settaggi. Chiavi di config.txt
+// allineate a quelle della Cardputer (CALL/LOC/RMODE/RSSID/.../CLHOST/
+// CLPORT) per SD davvero condivisibile tra i due firmware.
+// Novita' v0.50: CW Assist reale (decodifica CW dall'audio, PORTATA dalla
+// Cardputer: cw_decoder.h = cwdecoder.h identico, cw_assist_audio.h =
+// sorgenti audio WiFi 705/microfono Tab5, senza la taratura del codec
+// ES8311 specifica dell'ADV). Light QRP Log: rilegge l'ADIF del giorno da
+// SD all'ingresso e precompila banda/modo dall'ultimo QSO.
+// Novita' v0.60: Loop Magnetica e Rotore az/el (controllo MANUALE), PORTATI
+// dal client ESP-NOW della Cardputer v2.8 (OLR_LoopProto.h/RotorProto.h
+// identici, motore pairing/heartbeat in espnow_loop_rotor.h). Il calcolo
+// satellitare automatico (SGP4/TLE/calibrazione/Doppler, invio di un intero
+// passaggio al rotore) NON e' stato portato: resta disponibile dall'app web
+// che il rotore stesso serve su http://192.168.4.1/app (vedi
+// ESPNOW_Rotore_HTTP.ino), usabile da telefono indipendentemente dal Tab5.
+//
+// Librerie richieste (Arduino IDE, scheda "M5Tab5"):
+//   - M5Unified  >= 0.2.23
+//   - M5GFX      >= 0.2.30
+//   - M5Unit-KEYBOARD + M5UnitUnified + M5Utility + M5HAL (driver tastiera A164)
+// La SD condivisa con OLR Suite Cardputer / 705-Sat usa lo stesso formato
+// di config.txt (vedi config.h/.cpp).
+
+#include <M5Unified.h>
+#include <SD.h>
+#include <math.h>
+#include "theme.h"
+#include "config.h"
+#include "wifi_mgr.h"
+#include "text_input.h"
+#include "dashboard.h"
+#include "panel_base.h"
+#include "radio_link.h"
+#include "radio_icom705.h"
+#include "radio_icom705_link.h"
+#include "espnow_loop_rotor.h"
+#include "panels/panel_settings.h"
+#include "panels/panel_log.h"
+#include "panels/panel_cluster.h"
+#include "panels/panel_cw.h"
+#include "panels/panel_loop.h"
+#include "panels/panel_rotor.h"
+
+static M5Canvas canvas(&M5.Display);
+static Dashboard dashboard;
+static OlrConfig config;
+
+// -1 = slot vuoto, altrimenti indice in panels[]. Due slot per la
+// modalita' "doppio pannello" (dashboard.splitMode()).
+static int activePanel[2] = {-1, -1};
+static int focusedSlot = 0; // quale slot riceve gli eventi tastiera
+static uint8_t lastRotation = 255; // forza applyRotation() al primo giro
+
+// Collegamento IC-705 (WiFi o USB, vedi radio_icom705.h/.h_link). Un solo
+// link condiviso da tutti i moduli (Cluster, poi Log/Rotore): si collega/
+// scollega dal pannello Settaggi (sezione "Radio IC-705").
+static Icom705Link radioLink;
+static RadioLink *radio705 = &radioLink;
+
+SettingsPanel settingsPanel(config, &radioLink);
+LogPanel logPanel(config);
+ClusterPanel clusterPanel(config, radio705);
+CwPanel cwPanel(&radioLink);
+LoopPanel loopPanel;
+RotorPanel satPanel;  // nome variabile storico (slot sidebar "Satelliti/Rotore"); qui solo
+                      // il controllo manuale del Rotore - vedi panel_rotor.h per cosa manca
+
+Panel *panels[] = {
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &satPanel, &settingsPanel
+};
+const SidebarItem sidebarItems[] = {
+  {"Log / Cluster",    0},
+  {"POTA / SOTA",      1},
+  {"CW Trainer/Assist", 2},
+  {"Loop Magnetica",   3},
+  {"Rotore (manuale)", 4},
+  {"Settaggi",         5},
+};
+const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
+
+void applyRotation(uint8_t rot) {
+  M5.Display.setRotation(rot);
+  canvas.deleteSprite();
+  canvas.createSprite(M5.Display.width(), M5.Display.height());
+  lastRotation = rot;
+}
+
+// Calcola la rotazione desiderata (0/1/2/3 = 0/90/180/270 gradi).
+// In modalita' bloccata (Orizzontale/Verticale) e' immediata. In
+// Automatica legge l'IMU (BMI270) del Tab5 e segue l'asse dominante
+// della gravita'.
+//
+// *** DA VERIFICARE SUL TAB5 REALE ***
+// Scritto senza hardware sotto mano: la corrispondenza segno/asse
+// accelerometro -> numero di rotazione M5.Display.setRotation() e'
+// la mia miglior ipotesi (basata sull'orientamento "naturale" dichiarato
+// da M5Stack), ma va confermata/aggiustata al primo test fisico - se la
+// Automatica ruota nel verso sbagliato o scambia orizzontale/verticale,
+// e' questa funzione il punto da correggere (basta invertire i segni o
+// scambiare ax/ay).
+uint8_t computeRotation(uint8_t current) {
+  if (config.rotationMode == 1) return 0; // Orizzontale bloccata
+  if (config.rotationMode == 2) return 1; // Verticale bloccata
+
+  if (!M5.Imu.isEnabled()) return current; // nessun IMU: resta dov'e'
+
+  M5.Imu.update();
+  auto d = M5.Imu.getImuData();
+  float ax = d.accel.x, ay = d.accel.y;
+
+  const float kThreshold = 0.5f; // evita scatti quando il tablet e' quasi piatto
+  if (fabs(ax) < kThreshold && fabs(ay) < kThreshold) return current;
+
+  if (fabs(ax) > fabs(ay)) {
+    return (ax > 0) ? 2 : 0; // orizzontale, dritto o capovolto
+  }
+  return (ay > 0) ? 1 : 3;   // verticale, un lato o l'altro
+}
+
+// Isteresi: in Automatica richiede che la nuova rotazione sia stabile
+// per qualche ciclo prima di applicarla, per non "sfarfallare" mentre il
+// tablet viene maneggiato o appoggiato quasi in piano.
+uint8_t stableRotation(uint8_t candidate, uint8_t current) {
+  static uint8_t pending = 255;
+  static int pendingCount = 0;
+  if (candidate == current) { pendingCount = 0; return current; }
+  if (candidate == pending) {
+    pendingCount++;
+  } else {
+    pending = candidate;
+    pendingCount = 1;
+  }
+  return (pendingCount >= 5) ? candidate : current; // ~100ms a 20ms/ciclo
+}
+
+void drawTopBar() {
+  int sw = Theme::screenW();
+  int sh = Theme::screenH();
+  canvas.fillRect(0, sh - Theme::TOPBAR_H, sw, Theme::TOPBAR_H, Theme::COL_SIDEBAR_BG);
+  canvas.setTextColor(Theme::COL_TEXT_DIM);
+  canvas.setTextSize(Theme::TXT_SMALL);
+  String status = WifiMgr::isConnected() ? ("WiFi: " + WifiMgr::currentSsid()) : "WiFi: non connesso";
+  canvas.drawString(status, 20, sh - Theme::TOPBAR_H + 18);
+
+  String call = config.callsign.length() ? config.callsign : "(nominativo non impostato)";
+  canvas.drawRightString(call, sw - 20, sh - Theme::TOPBAR_H + 18);
+}
+
+// Gestisce il tap su una voce della sidebar, in modalita' singola o doppia.
+void selectPanel(int idx) {
+  if (!dashboard.splitMode()) {
+    if (activePanel[0] == idx) {
+      panels[idx]->onExit();
+      activePanel[0] = -1;
+    } else {
+      if (activePanel[0] >= 0) panels[activePanel[0]]->onExit();
+      activePanel[0] = idx;
+      panels[idx]->onEnter();
+      focusedSlot = 0;
+    }
+    activePanel[1] = -1;
+    return;
+  }
+
+  // Modalita' doppio pannello: tap su un pannello gia' attivo lo chiude.
+  if (activePanel[0] == idx) {
+    panels[idx]->onExit();
+    activePanel[0] = activePanel[1];
+    activePanel[1] = -1;
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[1] == idx) {
+    panels[idx]->onExit();
+    activePanel[1] = -1;
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[0] < 0) {
+    activePanel[0] = idx;
+    panels[idx]->onEnter();
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[1] < 0) {
+    activePanel[1] = idx;
+    panels[idx]->onEnter();
+    focusedSlot = 1;
+    return;
+  }
+  // Entrambi gli slot occupati: il nuovo tap sostituisce il piu' recente (B)
+  panels[activePanel[1]]->onExit();
+  activePanel[1] = idx;
+  panels[idx]->onEnter();
+  focusedSlot = 1;
+}
+
+void handleTouch() {
+  auto t = M5.Touch.getDetail();
+  if (!t.wasPressed()) return;
+
+  int sw = Theme::screenW();
+  int sh = Theme::screenH();
+
+  // La tastiera virtuale (se visibile) ha priorita' su tutto il resto.
+  if (TextInput::onTouch(t.x, t.y, sw, sh)) return;
+
+  int footerHit = dashboard.hitTestFooter(t.x, t.y);
+  if (footerHit == 0) { // Rotazione: Auto -> Orizzontale -> Verticale -> Auto
+    config.rotationMode = (config.rotationMode + 1) % 3;
+    configSave(config);
+    return; // l'applicazione vera (IMU/resize canvas) avviene in loop()
+  }
+  if (footerHit == 1) { // Doppio pannello on/off
+    dashboard.setSplitMode(!dashboard.splitMode());
+    if (!dashboard.splitMode() && activePanel[1] >= 0) {
+      panels[activePanel[1]]->onExit();
+      activePanel[1] = -1;
+    }
+    return;
+  }
+
+  int hit = dashboard.hitTestSidebar(t.x, t.y, sidebarCount);
+  if (hit >= 0) {
+    selectPanel(sidebarItems[hit].panelIndex);
+    return;
+  }
+
+  if (activePanel[0] < 0 && activePanel[1] < 0) return; // home: niente da toccare
+
+  int localX = t.x - Theme::SIDEBAR_W;
+  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
+    int halfW = (sw - Theme::SIDEBAR_W) / 2;
+    if (localX < halfW) {
+      focusedSlot = 0;
+      panels[activePanel[0]]->onTouch(localX, t.y);
+    } else {
+      focusedSlot = 1;
+      panels[activePanel[1]]->onTouch(localX - halfW, t.y);
+    }
+  } else if (activePanel[0] >= 0) {
+    focusedSlot = 0;
+    panels[activePanel[0]]->onTouch(localX, t.y);
+  } else if (activePanel[1] >= 0) {
+    focusedSlot = 1;
+    panels[activePanel[1]]->onTouch(localX, t.y);
+  }
+}
+
+void handleKeyboard() {
+  TextInput::update();
+  while (TextInput::hasEvent()) {
+    KeyEvent ev = TextInput::nextEvent();
+    int target = activePanel[focusedSlot];
+    if (target >= 0) panels[target]->onKey(ev);
+  }
+}
+
+void setup() {
+  auto cfgM5 = M5.config();
+  M5.begin(cfgM5);
+
+  if (!SD.begin()) {
+    // Niente SD: andiamo avanti comunque con config di default
+  }
+  configLoad(config);
+  M5.Display.setBrightness(config.brightness);
+  applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
+  radioLink.setCivAddr(config.radioCivAddr);
+
+  bool kbdOk = Keyboard5.begin();
+  (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
+
+  if (WifiMgr::connectBestKnown(config)) {
+    configTime(0, 0, "pool.ntp.org", "time.google.com"); // per data/ora UTC nel Log
+  }
+}
+
+void loop() {
+  M5.update();
+  radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
+
+  // Pairing/heartbeat di Loop e Rotore vanno avanti anche se il pannello non e'
+  // quello attivo in questo momento (stessa logica del Cardputer). ATTENZIONE
+  // (ereditata dal Cardputer, non e' un bug del porting): ESP-NOW qui condivide
+  // la radio WiFi con IC-705-WiFi/Cluster - agganciarsi a Loop o Rotore stacca
+  // da qualunque rete di casa, perche' il canale ESP-NOW deve restare fisso.
+  loopPanel.tick();
+  satPanel.tick();
+
+  uint8_t desiredRotation = computeRotation(lastRotation);
+  uint8_t toApply = stableRotation(desiredRotation, lastRotation);
+  if (toApply != lastRotation) applyRotation(toApply);
+
+  handleTouch();
+  handleKeyboard();
+
+  int sw = Theme::screenW();
+  int sh = Theme::screenH();
+
+  int selA = -1, selB = -1;
+  for (int i = 0; i < sidebarCount; i++) {
+    if (sidebarItems[i].panelIndex == activePanel[0]) selA = i;
+    if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
+  }
+  dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
+
+  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
+    int halfW = (sw - Theme::SIDEBAR_W) / 2;
+    int panelH = sh - Theme::TOPBAR_H;
+
+    M5Canvas pa(&canvas);
+    pa.createSprite(halfW, panelH);
+    panels[activePanel[0]]->draw(pa);
+    pa.pushSprite(Theme::SIDEBAR_W, 0);
+    pa.deleteSprite();
+
+    M5Canvas pb(&canvas);
+    pb.createSprite(sw - Theme::SIDEBAR_W - halfW, panelH);
+    panels[activePanel[1]]->draw(pb);
+    pb.pushSprite(Theme::SIDEBAR_W + halfW, 0);
+    pb.deleteSprite();
+
+    canvas.drawFastVLine(Theme::SIDEBAR_W + halfW, 0, panelH, Theme::COL_ACCENT_DIM);
+  } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
+    int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
+    M5Canvas p(&canvas);
+    p.createSprite(sw - Theme::SIDEBAR_W, sh - Theme::TOPBAR_H);
+    panels[idx]->draw(p);
+    p.pushSprite(Theme::SIDEBAR_W, 0);
+    p.deleteSprite();
+  }
+
+  drawTopBar();
+  TextInput::draw(canvas, sw, sh);
+  canvas.pushSprite(0, 0);
+
+  delay(20);
+}

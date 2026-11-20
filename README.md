@@ -1,0 +1,152 @@
+# OLR Suite Tab5 — v0.60
+
+Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
+**M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
+fisica A164 via I2C). Il Tab5 non e' ancora arrivato (previsto ~10 giorni
+dal 20/11/2026): tutto da v0.20 in poi e' scritto "alla cieca", senza test
+su hardware reale — solo la v0.1 era stata compilata live sul PC.
+
+## Cosa c'è già
+- Inizializzazione display/touch via M5Unified + M5GFX (doppio buffer con
+  `M5Canvas`).
+- Dashboard con **sidebar sempre visibile** + area pannello, dimensioni
+  sempre calcolate a runtime (`Theme::screenW()/screenH()`).
+- **Tastiera A164 fisica** (libreria M5Unit-KEYBOARD, confermata e
+  compilata con successo in v0.1) in modalita' HID.
+- **Tastiera virtuale touch** (`virtual_keyboard.h` + `text_input.h`): si
+  apre da sola quando entri in un campo di testo e la A164 NON e'
+  collegata.
+- **Rotazione schermo**: Automatica (IMU/BMI270, con isteresi — *segno/asse
+  da verificare sul hardware reale*, vedi `computeRotation()`), Orizzontale
+  bloccata, Verticale bloccata. Pulsante "Rotazione" in fondo alla
+  sidebar o campo in Settaggi.
+- **Doppio pannello**: pulsante "Doppio: ON/OFF" in fondo alla sidebar,
+  due moduli affiancati (es. Log + Cluster), tastiera indirizzata al
+  pannello toccato per ultimo.
+- Config su SD **condivisa** con OLR Suite Cardputer / 705-Sat: da v0.40
+  usa le stesse chiavi (`CALL`, `LOC`, `RMODE/RSSID/RWPASS/RIP/RUSER/
+  RPASS/RCIV`, `CLHOST/CLPORT`, `BRIGHT`, `SLEEP`, `WIFIn_SSID/PASS`) e lo
+  stesso file `/suite_config.txt` in radice SD — la stessa SD scheda puo'
+  passare da un dispositivo all'altro senza reimpostare nulla in comune
+  (fallback di lettura su `/OLR_TAB5/config.txt` per le versioni Tab5
+  precedenti alla v0.40).
+- Pannello **Settaggi**: nominativo, locatore, rotazione schermo, 4 SSID
+  WiFi, host/porta DX Cluster, **sezione Radio IC-705** (modo di
+  collegamento, rete/IP, utente/password, pulsante Collega/Scollega).
+- **Light QRP Log**: inserimento QSO (nominativo, banda, modo, RST TX/RX,
+  locatore, parco POTA, note), dupe-check in sessione, contatore QSO
+  POTA, salvataggio ADIF semplificato su
+  `/OLR_TAB5/LOG/log_YYYYMMDD.adi`. Da v0.50: **rilegge l'ADIF del giorno
+  da SD** all'ingresso nel pannello (i QSO di oggi restano visibili anche
+  dopo un riavvio) e **precompila banda/modo** dall'ultimo QSO loggato
+  (comodo per il logging rapido in sequenza durante un'attivazione POTA).
+- **Cluster DX / POTA-SOTA**: client telnet, lista spot filtrabile per
+  banda/modo, evidenziazione spot con "POTA"/"SOTA" nel commento,
+  pulsante "Vai in QRG" (attivo solo se la radio e' collegata via
+  `RadioLink`). *Login automatico e parsing scritti per il formato
+  DXSpider/AR-Cluster più comune — da verificare/aggiustare al primo
+  collegamento vero, vedi note in `panel_cluster.h`.*
+- **CW Trainer** (metodo Koch): genera e suona (via `M5.Speaker`)
+  sequenze di caratteri CW a velocità regolabile (WPM), l'utente scrive
+  cosa ha sentito, il livello sale dopo risposte corrette consecutive.
+- **CW Assist** (novità v0.50) — `cw_decoder.h` + `cw_assist_audio.h`,
+  **PORTATO dalla OLR Suite Cardputer v2.8** (il motore `cwdecoder.h` è
+  identico, nessuna dipendenza hardware: filtro Goertzel + soglia
+  adattiva + stima automatica del WPM): decodifica il CW in testo da due
+  sorgenti audio scelte a schermo, con avvia/ferma, modo tono (fisso/
+  vicino/automatico) e sensibilità regolabili:
+  - **Audio IC-705 via WiFi** (48 kHz, dalla sessione audio del
+    collegamento di rete — si attiva da sola quando la radio è connessa
+    in modo WiFi).
+  - **Microfono del Tab5** (API generica M5Unified, *** guadagno e
+    livelli NON ancora tarati: specifici del Cardputer ADV (codec
+    ES8311) non portati, da verificare/calibrare sul Tab5 reale ***).
+  - Non portati da `cwassist.h`: tasto CW/break-in via CI-V (keyer, non
+    "assistenza all'ascolto"), riconoscimento del contesto QSO
+    (`cwactx.h`) — lasciati per un secondo passo.
+- **Collegamento IC-705 reale** (novità v0.40) — `radio_icom705.h` +
+  `radio_icom705_link.h`, **PORTATO dal codice già funzionante della OLR
+  Suite Cardputer v2.8** dell'utente (file `icom705.h`), non riscritto da
+  zero:
+  - **WiFi** (modo AP del 705, o rete di casa/hotspot con IP + utente +
+    password "Network" impostati nei Remote Settings del 705): protocollo
+    di rete Icom completo — handshake, login, token, apertura canale
+    CI-V (porte UDP 50001/50002, più 50003 per l'audio se richiesto in
+    futuro per CW Assist).
+  - **USB** (cavo, nessun login): Host USB nativo via `usb/usb_host.h`
+    (ESP-IDF), ricerca automatica della porta seriale CDC-ACM del 705 e
+    frame CI-V diretti. Usa lo stesso stack USB Host confermato
+    funzionante sul Tab5/ESP32-P4 da altri progetti (es. OrcSDR, che lo
+    usa per un dongle RTL-SDR) — *non ancora testato con l'IC-705 vero*.
+    La sola parte NON portata è la diagnostica USB a basso livello sui
+    registri hardware (specifica dell'ESP32-S3 del Cardputer): resta
+    disattivata sul Tab5 finché non si verifica il nome/contenuto della
+    struct registri per il P4 (non serve per parlare con la radio, solo
+    per un eventuale schermo diagnostico).
+  - Un solo `Icom705Link` condiviso (in `OLR_Suite_Tab5.ino`), passato a
+    Cluster e ai futuri moduli (Log, Rotore) tramite l'interfaccia comune
+    `RadioLink`. Si collega/scollega dal pannello Settaggi.
+- **Loop Magnetica** (novità v0.60) e **Rotore az/el, controllo manuale**
+  (novità v0.60) — `espnow_loop_rotor.h` + `OLR_LoopProto.h` +
+  `RotorProto.h`, **PORTATI dal client ESP-NOW della OLR Suite Cardputer
+  v2.8** (protocolli identici, motore di pairing/heartbeat portato senza
+  modifiche concettuali):
+  - **Loop**: pairing, muovi a passi relativi (±1/10/50/200/1000),
+    azzera (calibrazione), STOP, le 8 memorie banda→posizione (vai/salva),
+    limiti min/max letti dalla ESP32 della Loop.
+  - **Rotore**: pairing, comando manuale AZ/EL in gradi SERVO (±5° per
+    tocco), VAI, PARK (centro 135°/135°), STOP.
+  - **NON portato** (deliberatamente): il calcolo automatico del
+    passaggio satellitare (SGP4, TLE, centro-arco, "flip", invio con
+    `RCMD_PASS_LOAD`) — è un sottosistema enorme della Cardputer (SGP4 +
+    ~2000 righe). L'utente ha già un percorso alternativo e completo per
+    questo, **indipendente dal Tab5**: l'app web satellitare che il
+    rotore stesso serve su `http://192.168.4.1/app` (TLE, calcolo del
+    passaggio, invio diretto a `/api/passload`), usabile da telefono
+    collegandosi al WiFi del rotore — vedi il firmware del rotore
+    `ESPNOW_Rotore_HTTP.ino` dell'utente. Possibile passo successivo se
+    si vuole anche dal Tab5.
+  - *** ATTENZIONE (ereditata dal Cardputer, non un bug del porting) ***:
+    Loop/Rotore via ESP-NOW condividono la radio WiFi con IC-705-WiFi e
+    Cluster — agganciarsi all'uno o all'altro stacca da qualunque rete
+    di casa, perché il canale ESP-NOW deve restare fisso. Non si possono
+    usare contemporaneamente.
+  - Pairing **non persiste su SD** in questa prima versione (si rifà ad
+    ogni riavvio con "Cerca ricevitore", richiede fino a 10s) — a
+    differenza del MAC dell'IC-705, non è ancora salvato in config.txt.
+
+## Cosa NON c'è ancora
+- Collegamento IC-705 **verificato su hardware vero** (il codice è lo
+  stesso già funzionante sul Cardputer, ma va comunque riconfermato sul
+  Tab5: USB Host reale, timing, eventuali differenze di stack WiFi).
+- CW Assist **verificato su un segnale CW vero** (il decoder è lo stesso
+  del Cardputer, ma il guadagno/livello del microfono del Tab5 non è
+  ancora tarato - vedi sopra).
+- Tasto CW/break-in via CI-V e riconoscimento del contesto QSO (presenti
+  nel CW Assist della Cardputer, non portati in questo passo).
+- Loop/Rotore **verificati con le ESP32 vere** (protocollo identico e già
+  funzionante sul Cardputer, ma il pairing/ESP-NOW va comunque riconfermato
+  sul Tab5/ESP32-P4).
+- Satelliti (calcolo automatico del passaggio, Doppler): non portato, vedi
+  sopra — disponibile dall'app web del rotore.
+- Pairing Loop/Rotore salvato su SD tra un riavvio e l'altro.
+
+## Compilazione
+- Arduino IDE 2.3.x, scheda **M5Tab5**
+- Librerie: `M5Unified` ≥ 0.2.23, `M5GFX` ≥ 0.2.30, `M5Unit-KEYBOARD` +
+  `M5UnitUnified` + `M5Utility` + `M5HAL` (driver tastiera A164)
+- **Non ancora compilata** da v0.20 in poi: nessun Arduino IDE/hardware
+  disponibile per testarla in questa finestra di lavoro.
+
+## Prossimi passi proposti
+1. Quando arriva il Tab5: compilare tutto, poi affrontare gli
+   immancabili aggiustamenti (verso rotazione IMU, geometrie touch,
+   parsing cluster, USB Host, microfono) con un ciclo rapido errore→fix.
+2. Primo collegamento vero con l'IC-705 (WiFi e USB) e verifica che il
+   frame CI-V/frequenza arrivi correttamente a Cluster ("Vai in QRG") e
+   che l'audio WiFi arrivi al CW Assist.
+3. Taratura del microfono del Tab5 per CW Assist (guadagno, frequenza,
+   canale) una volta ascoltato un segnale CW vero.
+4. Primo pairing vero con le ESP32 di Loop e Rotore.
+5. Se utile: portare anche il calcolo satellitare automatico (SGP4/TLE)
+   dal Tab5, oppure tenerlo solo sull'app web del rotore come oggi.

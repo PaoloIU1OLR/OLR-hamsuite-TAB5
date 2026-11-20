@@ -1,0 +1,115 @@
+#include "config.h"
+#include <SD.h>
+
+// File condiviso con la OLR Suite Cardputer / 705-Sat: stesso nome e stesse
+// chiavi comuni (CALL, LOC, RMODE/RSSID/RWPASS/RIP/RUSER/RPASS/RCIV,
+// CLHOST/CLPORT, BRIGHT, SLEEP, WIFIn_SSID/PASS), cosi' la stessa SD puo'
+// passare da un dispositivo all'altro senza reimpostare nulla in comune.
+// ROTATION_MODE e' una chiave solo del Tab5 (il Cardputer non ha rotazione
+// touch): viene conservata come riga "sconosciuta" dal Cardputer e letta
+// normalmente qui.
+static const char *CONFIG_PATH_PRIMARY  = "/suite_config.txt";
+static const char *CONFIG_PATH_FALLBACK = "/OLR_TAB5/config.txt"; // versioni Tab5 precedenti a v0.40
+
+static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
+  if (key == "CALL") cfg.callsign = val;
+  else if (key == "LOC") cfg.locator = val;
+  else if (key == "WIFI1_SSID") cfg.wifi[0].ssid = val;
+  else if (key == "WIFI1_PASS") cfg.wifi[0].pass = val;
+  else if (key == "WIFI2_SSID") cfg.wifi[1].ssid = val;
+  else if (key == "WIFI2_PASS") cfg.wifi[1].pass = val;
+  else if (key == "WIFI3_SSID") cfg.wifi[2].ssid = val;
+  else if (key == "WIFI3_PASS") cfg.wifi[2].pass = val;
+  else if (key == "WIFI4_SSID") cfg.wifi[3].ssid = val;
+  else if (key == "WIFI4_PASS") cfg.wifi[3].pass = val;
+  else if (key == "RMODE") cfg.radioMode = (uint8_t) constrain(val.toInt(), 0, 2);
+  else if (key == "RSSID") cfg.radioSsid = val;
+  else if (key == "RWPASS") cfg.radioWpass = val;
+  else if (key == "RIP") cfg.radioIp = val;
+  else if (key == "RUSER") cfg.radioUser = val;
+  else if (key == "RPASS") cfg.radioPass = val;
+  else if (key == "RCIV") { long a = strtol(val.c_str(), nullptr, 16); if (a > 0 && a < 0xE0) cfg.radioCivAddr = (uint8_t) a; }
+  else if (key == "BRIGHT") cfg.brightness = (uint8_t) constrain(val.toInt(), 10, 255);
+  else if (key == "SLEEP") cfg.standbySeconds = (uint16_t) max(0L, val.toInt());
+  else if (key == "ROTATION_MODE") cfg.rotationMode = (uint8_t) constrain(val.toInt(), 0, 2);
+  else if (key == "CLHOST") cfg.clusterHost = val;
+  else if (key == "CLPORT") cfg.clusterPort = (uint16_t) constrain(val.toInt(), 1, 65535);
+  else {
+    // chiave non riconosciuta da questo firmware (es. specifica della
+    // Cardputer/705-Sat, o di un modulo Tab5 non ancora arrivato qui):
+    // la conserviamo pari pari per non perdere dati dell'altro firmware.
+    cfg.unknownLines.push_back(key + "=" + val);
+  }
+}
+
+static bool loadFrom(const char *path, OlrConfig &cfg) {
+  if (!SD.exists(path)) return false;
+  File f = SD.open(path, FILE_READ);
+  if (!f) return false;
+
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0 || line.startsWith("#")) continue;
+    int eq = line.indexOf('=');
+    if (eq < 0) { cfg.unknownLines.push_back(line); continue; }
+    String key = line.substring(0, eq);
+    String val = line.substring(eq + 1);
+    key.trim();
+    val.trim();
+    applyKV(cfg, key, val);
+  }
+  f.close();
+  cfg.loadedOk = true;
+  return true;
+}
+
+bool configLoad(OlrConfig &cfg) {
+  cfg = OlrConfig(); // reset
+  if (loadFrom(CONFIG_PATH_PRIMARY, cfg)) return true;
+  if (loadFrom(CONFIG_PATH_FALLBACK, cfg)) return true;
+  // Nessun file: prima installazione. Nominativo/locator vuoti come da
+  // convenzione OLR Suite (va dato vuoto a chi riceve il firmware).
+  return false;
+}
+
+bool configSave(const OlrConfig &cfg) {
+  // Non tocchiamo le chiavi che appartengono solo alla Cardputer/705-Sat
+  // (CONTEST, KOCH, TXWPM, ecc.): se il file esiste già, le rileggiamo e le
+  // riscriviamo intatte insieme alle righe sconosciute accumulate.
+  String keep = "";
+  for (auto &line : cfg.unknownLines) { keep += line; keep += '\n'; }
+
+  const char *tmp = "/suite_config.tmp";
+  SD.remove(tmp);
+  File f = SD.open(tmp, FILE_WRITE);
+  if (!f) return false;
+
+  f.printf("CALL=%s\n", cfg.callsign.c_str());
+  f.printf("LOC=%s\n", cfg.locator.c_str());
+  for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
+    f.printf("WIFI%d_SSID=%s\n", i + 1, cfg.wifi[i].ssid.c_str());
+    f.printf("WIFI%d_PASS=%s\n", i + 1, cfg.wifi[i].pass.c_str());
+  }
+  f.printf("RMODE=%u\n", cfg.radioMode);
+  f.printf("RSSID=%s\n", cfg.radioSsid.c_str());
+  f.printf("RWPASS=%s\n", cfg.radioWpass.c_str());
+  f.printf("RIP=%s\n", cfg.radioIp.c_str());
+  f.printf("RUSER=%s\n", cfg.radioUser.c_str());
+  f.printf("RPASS=%s\n", cfg.radioPass.c_str());
+  f.printf("RCIV=%02X\n", cfg.radioCivAddr);
+  f.printf("BRIGHT=%u\n", cfg.brightness);
+  f.printf("SLEEP=%u\n", cfg.standbySeconds);
+  f.printf("ROTATION_MODE=%u\n", cfg.rotationMode);
+  f.printf("CLHOST=%s\n", cfg.clusterHost.c_str());
+  f.printf("CLPORT=%u\n", cfg.clusterPort);
+
+  // Righe non riconosciute (chiavi di altri firmware/moduli): riscritte
+  // intatte, cosi' la SD resta compatibile anche con l'altro dispositivo.
+  f.print(keep);
+
+  f.close();
+  SD.remove(CONFIG_PATH_PRIMARY);
+  SD.rename(tmp, CONFIG_PATH_PRIMARY);
+  return true;
+}

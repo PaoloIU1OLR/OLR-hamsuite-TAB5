@@ -1,0 +1,339 @@
+// espnow_loop_rotor.h - client ESP-NOW per Loop Magnetica e Rotore az/el, per Tab5
+// PORTATO dalla OLR Suite Cardputer v2.8 (sezioni "ESP-NOW per Loop" e "ESP-NOW per Rotore
+// az/el" nel .ino principale, righe ~565-1050): la logica (protocollo, pairing, heartbeat,
+// dispatcher unico) e' pura Arduino-ESP32 (WiFi.h/esp_now.h/esp_wifi.h), nessuna dipendenza
+// da M5Stack/Cardputer, quindi portata senza modifiche concettuali - solo riorganizzata in un
+// unico header con due namespace (loopnow::/rotornow::) invece di stare sparsa nel .ino, e con
+// due differenze pratiche rispetto all'originale:
+//   1) "onScreen()" (che decideva se mandare l'heartbeat solo quando il pannello Loop/Rotore
+//      era a schermo) diventa setScreenActive(bool), che i pannelli Tab5 chiamano da
+//      onEnter()/onExit() - stesso scopo, ma senza dipendere dall'enum AppState del Cardputer.
+//   2) "loopCfgDirty"/salvataggio su SD: qui si limita a esporre un flag configDirty() che il
+//      .ino controlla per richiamare config.save() (stesso schema usato altrove nel progetto
+//      Tab5), invece di chiamare saveConfigToSD()/loadConfigFromSD() del Cardputer.
+//
+// NOTA IMPORTANTE: questo file copre SOLO il controllo manuale (muovi/vai a/pair/park/stop) di
+// Loop e Rotore. Il calcolo satellitare automatico del passaggio (SGP4, TLE, calibrazione del
+// centro-arco, invio di un intero passaggio al rotore con RCMD_PASS_LOAD) e' un sottosistema
+// molto piu' grande della Cardputer (gps.h/sgp4lite.h + ~2000 righe di logica satelliti nel
+// .ino), lasciato deliberatamente FUORI da questo porting: per quello, l'utente ha gia' un
+// percorso alternativo e indipendente dal Tab5, l'app web del rotore stesso
+// (http://192.168.4.1/app, invia direttamente a /api/passload - vedi ESPNOW_Rotore_HTTP.ino).
+#pragma once
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <string.h>
+#include "OLR_LoopProto.h"
+#include "RotorProto.h"
+
+namespace espnow_shared {
+
+constexpr int CHANNEL = 1;   // canale WiFi comune a Loop e Rotore (deve combaciare con AP_CHANNEL dei loro firmware)
+
+inline bool &initedFlag() { static bool v = false; return v; }
+inline int  &initErr()    { static int v = 0; return v; }
+
+// Dichiarazioni anticipate: il dispatcher unico deve poter chiamare i due onRecv namespaced
+void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int len);
+
+inline void addPeer(const uint8_t *mac) {
+    esp_now_peer_info_t p = {};
+    memcpy(p.peer_addr, mac, 6);
+    p.channel = CHANNEL; p.encrypt = false;
+    esp_now_del_peer(mac);
+    esp_now_add_peer(&p);
+}
+
+// Porta esplicitamente il driver WiFi in modalita' STA, senza connettersi - IDENTICO a
+// loopWifiBringUp() del Cardputer.
+inline bool wifiBringUp() {
+    WiFi.persistent(false);
+    WiFi.disconnect(true, true);
+    delay(50);
+    WiFi.mode(WIFI_STA);
+    delay(50);
+    esp_wifi_start();
+    delay(50);
+    wifi_mode_t actual = WIFI_MODE_NULL;
+    esp_wifi_get_mode(&actual);
+    esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+    return (actual == WIFI_MODE_STA || actual == WIFI_MODE_APSTA);
+}
+
+} // namespace espnow_shared
+
+// Forward declaration: definita in fondo al file (usa loopnow::/rotornow::), ma serve gia'
+// dentro startPairing() di entrambi i namespace qui sotto.
+inline bool espnow_loop_rotor_init();
+
+// ===================== LOOP MAGNETICA =====================
+namespace loopnow {
+
+inline uint8_t  &mac()            { static uint8_t v[6] = {0,0,0,0,0,0}; return *v; }
+inline bool     &paired()         { static bool v = false; return v; }
+inline bool     &pairing()        { static bool v = false; return v; }
+inline unsigned long &lastRecv()  { static unsigned long v = 0; return v; }
+inline unsigned long &pairStart() { static unsigned long v = 0; return v; }
+inline unsigned long &pairLast()  { static unsigned long v = 0; return v; }
+inline uint32_t &seq()            { static uint32_t v = 0; return v; }
+inline bool     &cfgDirty()       { static bool v = false; return v; }
+inline bool     &screenActive()   { static bool v = false; return v; }
+inline int32_t  &remotePos()      { static int32_t v = 0; return v; }
+inline int32_t  &remoteMin()      { static int32_t v = 0; return v; }
+inline int32_t  &remoteMax()      { static int32_t v = 10000; return v; }
+inline bool     &remoteMoving()   { static bool v = false; return v; }
+inline unsigned long &heartbeatMs() { static unsigned long v = 0; return v; }
+
+struct MemEntry { char name[LOOP_NAME_LEN]; int32_t position; };
+inline MemEntry *memories() { static MemEntry v[LOOP_MEM_N] = {}; return v; }
+
+inline void addPeer(const uint8_t *m) { espnow_shared::addPeer(m); }
+
+inline void setScreenActive(bool v) { screenActive() = v; }
+inline bool isPaired() { return paired(); }
+inline bool isLinked() { return paired() && (millis() - lastRecv() < 3000); }
+
+inline void onRecv(const esp_now_recv_info *info, const uint8_t *data, int len) {
+    if (len < 4) return;
+    if (data[0] != LOOP_MAGIC) return;
+    uint8_t type = data[1];
+    const uint8_t *m = info->src_addr;
+    if (pairing() && (type == LRSP_STATUS || type == LRSP_MEMLIST)) {
+        memcpy(mac(), m, 6);
+        paired() = true;
+        pairing() = false;
+        addPeer(mac());
+        cfgDirty() = true;
+    }
+    if (type == LRSP_MEMLIST) {
+        if (len != (int)sizeof(LoopMemList)) return;
+        if (!paired() || memcmp(m, mac(), 6) != 0) return;
+        const LoopMemList *ml = (const LoopMemList *)data;
+        int n = ml->count; if (n > LOOP_MEM_N) n = LOOP_MEM_N;
+        for (int i = 0; i < n; i++) {
+            strncpy(memories()[i].name, ml->mem[i].name, LOOP_NAME_LEN - 1);
+            memories()[i].name[LOOP_NAME_LEN - 1] = '\0';
+            memories()[i].position = ml->mem[i].position;
+        }
+        lastRecv() = millis();
+        cfgDirty() = true;
+        return;
+    }
+    if (type != LRSP_STATUS) return;
+    if (len != (int)sizeof(LoopStatus)) return;
+    if (!paired() || memcmp(m, mac(), 6) != 0) return;
+    const LoopStatus *st = (const LoopStatus *)data;
+    bool changed = (remoteMin() != st->minLimit) || (remoteMax() != st->maxLimit);
+    remotePos() = st->position;
+    remoteMin() = st->minLimit;
+    remoteMax() = st->maxLimit;
+    remoteMoving() = (st->flags & LFLAG_MOVING) != 0;
+    lastRecv() = millis();
+    if (changed) cfgDirty() = true;
+}
+
+inline void sendCmd(uint8_t type, int32_t value) {
+    if (!espnow_shared::initedFlag()) return;   // init la fa il modulo condiviso (vedi espnow_loop_rotor_init())
+    if (!paired() && type != LCMD_PAIR) return;
+    LoopCmd p = {};
+    p.magic = LOOP_MAGIC; p.type = type; p.proto = LOOP_PROTO; p.idx = 0;
+    p.value = value; p.seq = ++seq();
+    uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    const uint8_t *dst = paired() ? mac() : bcast;
+    esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+}
+inline void sendMemGo(uint8_t idx) {
+    if (!paired()) return;
+    LoopCmd p = {};
+    p.magic = LOOP_MAGIC; p.type = LCMD_MEM_GO; p.proto = LOOP_PROTO; p.idx = idx;
+    p.value = 0; p.seq = ++seq();
+    esp_now_send(mac(), (uint8_t *)&p, sizeof(p));
+}
+inline void sendMemSet(uint8_t idx, const char *name, int32_t value) {
+    if (!paired()) return;
+    LoopCmd p = {};
+    p.magic = LOOP_MAGIC; p.type = LCMD_MEM_SET; p.proto = LOOP_PROTO; p.idx = idx;
+    p.value = value; p.seq = ++seq();
+    if (name) { strncpy(p.name, name, LOOP_NAME_LEN - 1); p.name[LOOP_NAME_LEN - 1] = 0; }
+    esp_now_send(mac(), (uint8_t *)&p, sizeof(p));
+}
+inline void requestMemList() { sendCmd(LCMD_MEM_LIST, 0); }
+
+inline void startPairing() {
+    espnow_shared::wifiBringUp();
+    espnow_loop_rotor_init();   // idempotente: se non era ancora inizializzato, lo fa ora
+    uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    addPeer(bcast);
+    pairing() = true;
+    pairStart() = millis();
+    pairLast() = 0;
+}
+inline void unpair() {
+    paired() = false;
+    memset(mac(), 0, 6);
+    cfgDirty() = true;
+}
+inline void pairTick() {
+    if (!pairing()) return;
+    unsigned long now = millis();
+    if (now - pairStart() > 10000) { pairing() = false; return; }
+    if (now - pairLast() >= 500) {
+        pairLast() = now;
+        esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);
+        uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+        addPeer(bcast);
+        LoopCmd p = {};
+        p.magic = LOOP_MAGIC; p.type = LCMD_PAIR; p.proto = LOOP_PROTO; p.idx = 0;
+        p.value = 0; p.seq = ++seq();
+        esp_now_send(bcast, (uint8_t *)&p, sizeof(p));
+    }
+}
+// Heartbeat: la Loop manda stato spontaneo ogni 1s solo se vede attivita' recente dal master.
+inline void heartbeatTick() {
+    if (!paired() || !screenActive()) return;
+    unsigned long now = millis();
+    if (now - heartbeatMs() >= 8000) {
+        heartbeatMs() = now;
+        sendCmd(LCMD_GET, 0);
+    }
+}
+
+} // namespace loopnow
+
+// ===================== ROTORE AZ/EL =====================
+namespace rotornow {
+
+constexpr int16_t SERVO_CENTER = 1350;   // 135.0 gradi
+constexpr int16_t SERVO_MIN    = 0;
+constexpr int16_t SERVO_MAX    = 2700;
+
+inline uint8_t  &mac()            { static uint8_t v[6] = {0,0,0,0,0,0}; return *v; }
+inline bool     &paired()         { static bool v = false; return v; }
+inline bool     &pairing()        { static bool v = false; return v; }
+inline unsigned long &lastRecv()  { static unsigned long v = 0; return v; }
+inline unsigned long &pairStart() { static unsigned long v = 0; return v; }
+inline unsigned long &pairLast()  { static unsigned long v = 0; return v; }
+inline uint32_t &seq()            { static uint32_t v = 0; return v; }
+inline bool     &cfgDirty()       { static bool v = false; return v; }
+inline bool     &screenActive()   { static bool v = false; return v; }
+inline int16_t  &remoteAz()       { static int16_t v = SERVO_CENTER; return v; }
+inline int16_t  &remoteEl()       { static int16_t v = SERVO_CENTER; return v; }
+inline bool     &remoteParked()   { static bool v = true; return v; }
+inline bool     &passActive()     { static bool v = false; return v; }   // RFLAG_PASS nell'ultimo stato ricevuto
+inline unsigned long &heartbeatMs() { static unsigned long v = 0; return v; }
+
+inline void addPeer(const uint8_t *m) { espnow_shared::addPeer(m); }
+
+inline void setScreenActive(bool v) { screenActive() = v; }
+inline bool isPaired() { return paired(); }
+inline bool isLinked() { return paired() && (millis() - lastRecv() < 3000); }
+
+inline void onRecv(const esp_now_recv_info *info, const uint8_t *data, int len) {
+    if (len < 4) return;
+    if (data[0] != ROTOR_MAGIC) return;
+    uint8_t type = data[1];
+    const uint8_t *m = info->src_addr;
+    if (pairing() && type == RRSP_STATUS) {
+        memcpy(mac(), m, 6);
+        paired() = true;
+        pairing() = false;
+        addPeer(mac());
+        cfgDirty() = true;
+    }
+    if (type != RRSP_STATUS) return;
+    if (len != (int)sizeof(RotorStatus)) return;
+    if (!paired() || memcmp(m, mac(), 6) != 0) return;
+    const RotorStatus *st = (const RotorStatus *)data;
+    remoteAz() = st->az;
+    remoteEl() = st->el;
+    remoteParked() = (st->flags & RFLAG_PARKED) != 0;
+    passActive() = (st->flags & RFLAG_PASS) != 0;
+    lastRecv() = millis();
+}
+
+inline void sendRaw(uint8_t type, int16_t azDeci, int16_t elDeci) {
+    if (!paired() && type != RCMD_PAIR) return;
+    RotorCmd p = {};
+    p.magic = ROTOR_MAGIC; p.type = type; p.proto = ROTOR_PROTO;
+    p.az = azDeci; p.el = elDeci; p.seq = ++seq();
+    uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    const uint8_t *dst = paired() ? mac() : bcast;
+    esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+}
+inline void goTo(int16_t azDeci, int16_t elDeci) { sendRaw(RCMD_GOTO, azDeci, elDeci); }
+inline void park()  { sendRaw(RCMD_PARK, 0, 0); }
+inline void stop()  { sendRaw(RCMD_STOP, 0, 0); }
+
+inline void startPairing() {
+    espnow_shared::wifiBringUp();
+    espnow_loop_rotor_init();   // idempotente: se non era ancora inizializzato, lo fa ora
+    uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    addPeer(bcast);
+    pairing() = true;
+    pairStart() = millis();
+    pairLast() = 0;
+}
+inline void unpair() {
+    paired() = false;
+    memset(mac(), 0, 6);
+    cfgDirty() = true;
+}
+inline void pairTick() {
+    if (!pairing()) return;
+    unsigned long now = millis();
+    if (now - pairStart() > 10000) { pairing() = false; return; }
+    if (now - pairLast() >= 500) {
+        pairLast() = now;
+        esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);
+        uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+        addPeer(bcast);
+        RotorCmd p = {};
+        p.magic = ROTOR_MAGIC; p.type = RCMD_PAIR; p.proto = ROTOR_PROTO;
+        p.seq = ++seq();
+        esp_now_send(bcast, (uint8_t *)&p, sizeof(p));
+    }
+}
+// Heartbeat: il rotore risponde SOLO quando riceve un comando (niente di spontaneo), quindi
+// senza polling il link sembrerebbe "perso" dopo 3s anche se tutto va bene. Non manda nulla
+// mentre un passaggio autonomo e' in corso (passActive), per lasciare il canale libero.
+inline void heartbeatTick() {
+    if (!paired() || passActive() || !screenActive()) return;
+    unsigned long now = millis();
+    if (now - heartbeatMs() >= 1500) {
+        heartbeatMs() = now;
+        sendRaw(RCMD_GET, 0, 0);
+    }
+}
+
+} // namespace rotornow
+
+namespace espnow_shared {
+// Dispatcher unico per il callback ESP-NOW (un solo callback registrabile complessivamente):
+// smista in base al primo byte (0xBC = Loop, 0xBD = Rotore) - IDENTICO a espNowDispatchRecv()
+// del Cardputer.
+inline void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int len) {
+    if (len < 1) return;
+    if (data[0] == LOOP_MAGIC)  { loopnow::onRecv(info, data, len);  return; }
+    if (data[0] == ROTOR_MAGIC) { rotornow::onRecv(info, data, len); return; }
+}
+} // namespace espnow_shared
+
+// Da chiamare una volta in setup(): inizializza WiFi STA + ESP-NOW e registra il dispatcher.
+// Va richiamata (e' idempotente) anche da chi gia' aveva un pairing salvato su SD, per
+// riaggiungere i peer. Equivalente a loopEspNowInit() del Cardputer.
+inline bool espnow_loop_rotor_init() {
+    if (espnow_shared::initedFlag()) return true;
+    espnow_shared::wifiBringUp();
+    esp_err_t r = esp_now_init();
+    espnow_shared::initErr() = (int)r;
+    if (r != ESP_OK) return false;
+    esp_now_register_recv_cb(espnow_shared::dispatchRecv);
+    uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+    espnow_shared::addPeer(bcast);
+    if (loopnow::paired())  loopnow::addPeer(loopnow::mac());
+    if (rotornow::paired()) rotornow::addPeer(rotornow::mac());
+    espnow_shared::initedFlag() = true;
+    return true;
+}
