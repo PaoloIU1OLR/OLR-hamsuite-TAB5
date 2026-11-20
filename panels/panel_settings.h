@@ -207,15 +207,20 @@ private:
     setActiveRadioType(cfg_.radioType);
   }
 
+  // v1.16: disconnect() -> requestDisconnect() (fotografia/ripristino
+  // automatici alla connessione/disconnessione - vedi icomsnap:: in
+  // radio_icom705_link.h); se e' gia' in corso un ripristino, il tasto
+  // non deve far nulla (si attende che finisca, vedi drawConnectRow()).
   void toggleRadioConnect() {
     if (cfg_.radioType != 0) {   // QMX o RedCorner: stesso motore Kenwood, nessuna config da preparare
       if (!radioQmx_) return;
-      if (radioQmx_->busy() || radioQmx_->isConnected()) { radioQmx_->disconnect(); return; }
+      if (radioQmx_->busy() || radioQmx_->isConnected()) { radioQmx_->requestDisconnect(); return; }
       radioQmx_->begin();
       return;
     }
     if (!radio_) return;
-    if (radio_->busy() || radio_->isConnected()) { radio_->disconnect(); return; }
+    if (radio_->disconnecting()) return;
+    if (radio_->busy() || radio_->isConnected()) { radio_->requestDisconnect(); return; }
     // Modo "Rete di casa": il collegamento alla radio si aspetta il WiFi
     // di casa gia' acceso (vedi radio_icom705.h, doConnect() fallisce
     // subito altrimenti) - meglio dare una spinta qui invece di aspettare
@@ -318,9 +323,14 @@ private:
     bool kenwood = cfg_.radioType != 0;
     bool connected = kenwood ? (radioQmx_ && radioQmx_->isConnected()) : (radio_ && radio_->isConnected());
     bool busy = (kenwood ? (radioQmx_ && radioQmx_->busy()) : (radio_ && radio_->busy())) && !connected;
-    canvas.setTextColor(connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_TEXT));
+    // v1.16: mentre si ripristina la fotografia prima della disconnessione
+    // vera (solo IC-705: QMX ripristina in modo sincrono, vedi
+    // QmxLink::requestDisconnect()), mostralo invece dello stato normale.
+    bool disconnecting = !kenwood && radio_ && radio_->disconnecting();
+    canvas.setTextColor(disconnecting ? Theme::COL_WARN : (connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_TEXT)));
     String txt = "[ COLLEGA ]";
-    if (connected) txt = "COLLEGATA - [ SCOLLEGA ]";
+    if (disconnecting) txt = "Ripristino in corso...";
+    else if (connected) txt = "COLLEGATA - [ SCOLLEGA ]";
     else if (busy) txt = String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + " - [ ANNULLA ]";
     else if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) txt = String(radioQmx_->errorText()) + " - [ RIPROVA ]";
     else if (!kenwood && radio_ && radio_->lastError() != 0) txt = String(radio_->errorText()) + " - [ RIPROVA ]";

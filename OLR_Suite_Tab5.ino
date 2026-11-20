@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.06
+// OLR Suite Tab5 - v1.16
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -139,6 +139,31 @@
 // comando CI-V in arrivo: frequencyHz() non si aggiornava mai dall'eco
 // della radio) - trovato rileggendo quel file per aggiungere i comandi
 // scope.
+// Novita' v1.16: fotografia/ripristino completo della radio AGGANCIATI
+// ALLA CONNESSIONE/DISCONNESSIONE, non al Doppler satellitare - richiesta
+// esplicita dell'utente ("il salvataggio e ripristino dovrebbe essere
+// automatico alla connessione e disconnessione della radio... a
+// prescindere che io usa il Doppler o solo altre funzioni piu' leggere").
+// Alla connessione dell'IC-705 si fotografano VFO selezionato E l'altro
+// (frequenza, modo, filtro), toni, split; alla richiesta di disconnessione
+// (nuovo requestDisconnect(), chiamato da Settaggi invece di disconnect())
+// si ripristina tutto e SOLO DOPO si chiude davvero la connessione -
+// cosi' qualunque cosa sia stata fatta nel frattempo (Cluster, CW Assist,
+// Doppler satellitare, Spettro...) non conta: alla disconnessione la
+// radio torna sempre al punto di origine. Fotografia/ripristino vivono in
+// radio_icom705_link.h (namespace icomsnap::, coda di letture/scritture
+// CI-V asincrona con timeout, persistita su SD in
+// /705SAT/radio_restore.txt - se il Tab5 si riavvia/crasha con una
+// fotografia non ancora ripristinata, la prossima connessione la trova e
+// NON ne fa una nuova, aspettando la disconnessione successiva per
+// ripristinarla: nessuna UI dedicata necessaria). satdop:: (sat_doppler.h)
+// torna quindi semplice: aggancia/sgancia il satellite senza preoccuparsi
+// piu' di fotografia/ripristino, che non gli competono. Per QMX/RedCorner
+// (QmxLink, radio_qmx_link.h) la fotografia e' molto piu' semplice (solo
+// la frequenza, sincrona: e' l'unico parametro che il CAT Kenwood e
+// l'interfaccia RadioLink comune espongono). Il pannello Settaggi mostra
+// "Ripristino in corso..." mentre si aspetta la fine del ripristino
+// dell'IC-705 prima di disconnettere davvero (timeout di sicurezza: 4s).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -463,7 +488,7 @@ void loop() {
   // essere stati collegati in precedenza - update() e' comunque un
   // no-op/svuota-coda economico se icom705:: non e' stato avviato.
   radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
-  activeRadioLink()->update(); // no-op per QmxLink (parsing nel task USB dedicato)
+  activeRadioLink()->update(); // per QmxLink (v1.16): rileva la connessione e fotografa la frequenza
 
   // WiFi di casa: riconnessione automatica in background (novità v0.82),
   // non bloccante - vedi wifi_mgr.h per il perche' non e' la stessa

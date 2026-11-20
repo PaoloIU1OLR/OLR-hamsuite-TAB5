@@ -19,6 +19,17 @@
 // pannelli Satelliti/CW Assist con QMX/RedCorner attivi restano semplicemente
 // "radio non collegata" per quelle funzioni, mentre Cluster/Log (frequenza
 // semplice) funzionano tramite RadioLink come con l'IC-705.
+//
+// v1.16 (21/11/2026): fotografia/ripristino alla connessione/
+// disconnessione, come Icom705Link (vedi icomsnap:: in
+// radio_icom705_link.h) ma MOLTO piu' semplice: il CAT stile Kenwood di
+// QMX/RedCorner, dietro la stessa interfaccia RadioLink comune, espone
+// solo la frequenza (nessun equivalente VFO-pair/modo/filtro/toni/split
+// - stessa limitazione gia' notata qui sopra per il Doppler). Si
+// fotografa quindi solo la frequenza alla connessione (sincrono,
+// qmx::getFreq(), nessuna coda/persistenza SD necessaria: e' un singolo
+// valore, gia' pronto non appena la radio e' ready()) e si ripristina
+// alla richiesta di disconnessione, prima di chiudere davvero.
 #pragma once
 #include "radio_link.h"
 #include "qmx.h"
@@ -32,7 +43,21 @@ public:
     return true;
   }
 
-  void disconnect() { qmx::stop(); }
+  // disconnect() resta per uso interno/emergenza, senza ripristino. I
+  // pannelli (Settings) devono chiamare requestDisconnect() - v1.16.
+  void disconnect() { qmx::stop(); snapValid_ = false; }
+
+  // Qui il ripristino e' sincrono (una sola setFreq()), quindi non c'e'
+  // bisogno di un pump()/stato differito come per l'IC-705: si puo'
+  // chiudere la connessione nello stesso momento.
+  void requestDisconnect() {
+    if (snapValid_ && qmx::ready()) qmx::setFreq(snapFreq_);
+    qmx::stop();
+    snapValid_ = false;
+  }
+  bool disconnecting() const { return false; } // mai in attesa: vedi sopra
+  bool restoringSnapshot() const { return false; }
+
   bool busy() const { return qmx::busy(); }
   int lastError() const { return qmx::g_err; }
   const char *stateText() const { return qmx::stateText(qmx::g_state); }
@@ -41,8 +66,22 @@ public:
 
   // Il parsing CAT avviene nel task USB dedicato (qmx.h), non serve
   // svuotare nessuna coda qui - a differenza di Icom705Link::update(),
-  // che legge i frame CI-V dalla coda icom705::recvCiv().
-  void update() override {}
+  // che legge i frame CI-V dalla coda icom705::recvCiv(). Qui si rileva
+  // solo la transizione di connessione per la fotografia della frequenza.
+  void update() override {
+    bool nowConn = qmx::ready();
+    if (nowConn && !wasConnected_) {
+      wasConnected_ = true;
+      snapValid_ = false;
+    } else if (!nowConn) {
+      wasConnected_ = false;
+      snapValid_ = false;
+    }
+    if (nowConn && !snapValid_) {
+      uint32_t f = qmx::getFreq();
+      if (f > 0) { snapFreq_ = f; snapValid_ = true; }
+    }
+  }
 
   bool isConnected() const override { return qmx::ready(); }
 
@@ -58,4 +97,9 @@ public:
     qmx::setFreq((uint32_t) (hz + 0.5));
     return true;
   }
+
+private:
+  bool wasConnected_ = false;
+  bool snapValid_ = false;
+  uint32_t snapFreq_ = 0;
 };

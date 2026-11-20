@@ -2,3 +2,9 @@ build/
 *.bin
 *.elf
 *.map
+
+# Cartella sul PC con le ultime 2-3 versioni zippate dello sketch (requisito
+# del progetto: "tenere sul PC sempre le ultime 2-3 versioni del software").
+# Sono backup locali, non sorgenti - niente da versionare qui, il git log
+# stesso e' già lo storico delle versioni.
+_versions/

@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.06
+# OLR Suite Tab5 — v1.16
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -203,10 +203,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     `radioLink`/`Icom705Link` condiviso con Cluster — nuovi comandi CI-V
     aggiunti in `radio_icom705_link.h` (split, VFO selezionato/non
     selezionato, scambio A/B per i toni, tono/tone-squelch). "Sgancia
-    radio" **ripristina in modo semplificato**: solo la frequenza del VFO
-    selezionato al momento dell'aggancio, non l'intera fotografia
-    (VFO B/filtro/split/toni con verifica di lettura) della Cardputer —
-    controllare la radio prima di trasmettere dopo lo sgancio.
+    radio" ferma solo la correzione periodica, **senza ripristinare
+    nulla**: da v1.16 il ripristino (a piena fedeltà) non è più legato
+    allo sgancio dal passaggio, ma alla disconnessione vera della radio —
+    vedi sotto.
     Se si cambia satellite mentre la radio è agganciata, viene sganciata
     automaticamente prima (altrimenti continuerebbe a correggere sul
     satellite sbagliato).
@@ -259,6 +259,41 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     non entrano più a 64px ciascuna) invece di fisso, per non sovrapporre
     l'ultima voce ai pulsanti "Rotazione"/"Doppio pannello" in fondo.
 
+- **Fotografia/ripristino completo della radio alla connessione/
+  disconnessione** (novità v1.16) — richiesta esplicita dell'utente:
+  salvataggio e ripristino devono essere automatici alla connessione e
+  disconnessione della radio (IC-705 in primis), a prescindere dall'uso
+  del Doppler satellitare o di funzioni più leggere (Cluster, CW Assist).
+  - **IC-705**: alla connessione si fotografano VFO selezionato E l'altro
+    (frequenza, modo, filtro), toni (tone/tone-squelch, on/off e
+    frequenza) e split, con una coda di letture CI-V asincrona (timeout +
+    3 tentativi per campo, mai bloccante) in `radio_icom705_link.h`
+    (namespace `icomsnap::`). Alla richiesta di disconnessione
+    (`Icom705Link::requestDisconnect()`, chiamata dal pannello Settaggi
+    invece di `disconnect()`) si ripristina tutto con una sequenza di
+    scritture dirette, e SOLO DOPO si chiude davvero la connessione — con
+    un timeout di sicurezza di 4s se la radio non risponde più. Qualunque
+    cosa sia stata fatta nel frattempo (anche più satelliti agganciati in
+    sequenza) non conta: alla disconnessione la radio torna sempre al
+    punto di origine. Persistita su SD (`/705SAT/radio_restore.txt`,
+    stesso formato della Cardputer): se il Tab5 si riavvia/crasha con una
+    fotografia non ancora ripristinata, la connessione successiva la
+    trova e non ne fa una nuova (nessuna UI dedicata necessaria — si
+    risolve da solo alla disconnessione successiva).
+  - **QMX/RedCorner**: molto più semplice — solo la frequenza (unico
+    parametro che il CAT Kenwood e l'interfaccia `RadioLink` comune
+    espongono), fotografata/ripristinata in modo sincrono in
+    `radio_qmx_link.h` (nessuna coda/persistenza necessaria per un solo
+    valore).
+  - `sat_doppler.h` (Doppler satellitare) torna quindi semplice:
+    aggancia/sgancia il satellite senza preoccuparsi più di fotografia/
+    ripristino, che non gli competono più (vedi commento nel file per la
+    storia: prima del v1.16 il ripristino "approssimato" — solo la
+    frequenza del VFO selezionato — viveva qui, legato allo sgancio dal
+    passaggio, non alla disconnessione).
+  - Pannello Settaggi: mostra "Ripristino in corso..." mentre si aspetta
+    la fine del ripristino dell'IC-705 prima di disconnettere davvero.
+
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
   stesso già funzionante sul Cardputer, ma va comunque riconfermato sul
@@ -275,9 +310,11 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   hardware vero — stesso motore della Cardputer, ma mai compilato qui).
 - Doppler sulla radio **verificato** (comandi CI-V nuovi, mai provati su
   un IC-705 vero — vedi `sat_doppler.h`).
-- Ripristino radio **a piena fedeltà** dopo lo sgancio Doppler (oggi solo
-  la frequenza del VFO selezionato, non l'intera fotografia come sulla
-  Cardputer).
+- Fotografia/ripristino alla connessione/disconnessione **verificato su
+  hardware vero** (novità v1.16): la coda di letture CI-V della
+  fotografia, la sequenza di scritture del ripristino e il timeout di
+  sicurezza (4s) non sono mai stati provati su un IC-705 reale — vedi
+  `icomsnap::` in `radio_icom705_link.h`.
 - Collegamento QRP Labs QMX/RedCorner **verificato su hardware vero**:
   fatto in v0.90 con la stessa infrastruttura USB Host dell'IC-705, ma
   mai provato con la QMX/il RedCorner reali.
@@ -321,10 +358,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
    satellitare vero (anche solo col satellite DEMO per cominciare).
 5. Primo aggancio Doppler vero con l'IC-705 (SO-50/AO-91 FM sono un buon
    inizio): verificare che split/VFO/toni arrivino come previsto.
-6. Se serve piena fedeltà: estendere il ripristino radio dopo lo sgancio
-   a tutta la fotografia (VFO B, filtro, split, toni, con verifica di
-   lettura) come sulla Cardputer - oggi solo la frequenza del VFO
-   selezionato.
+6. Fotografia/ripristino alla connessione/disconnessione (v1.16): primo
+   collegamento vero, verificare che la coda di letture CI-V della
+   fotografia risponda nei tempi previsti (timeout/retry per campo) e che
+   il ripristino alla disconnessione riporti davvero la radio al punto di
+   partenza (VFO B, modo/filtro, toni, split) — provare anche il caso
+   limite di un riavvio del Tab5 a metà sessione, per verificare che la
+   connessione successiva non sovrascriva la fotografia ancora da
+   ripristinare.
 7. Quota stazione in Settaggi: fatto in v0.85, da verificare col calcolo
    satellitare una volta che c'è un GPS/una quota vera da confrontare.
 8. Trim AZ/EL del Rotore (v0.84): verificare su hardware vero che il

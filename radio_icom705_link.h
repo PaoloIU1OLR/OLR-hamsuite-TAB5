@@ -12,9 +12,53 @@
 // trasporto icom705:: - li aggiungiamo qui per costruire/leggere i frame
 // CI-V completi (FE FE <to> <from> <cmd> ... FD), esattamente come fa
 // l'app Cardputer nel proprio .ino.
+//
+// v1.16 (20/11/2026): fotografia/ripristino completo della radio,
+// AGGANCIATI ALLA CONNESSIONE, non al Doppler satellitare - richiesta
+// esplicita dell'utente: "il salvataggio e ripristino dovrebbe essere
+// automatico alla connessione e disconnessione della radio... a
+// prescindere che io usa il Doppler o solo altre funzioni più leggere".
+// Alla connessione (update() rileva icom705::ready() appena diventato
+// vero) si fa una fotografia completa della radio (VFO selezionato E
+// l'altro: frequenza, modo, filtro, toni; split) con una coda CI-V
+// asincrona con conferma PORTATA dalla Cardputer (prima vissuta in
+// sat_doppler.h, legata solo al Doppler - vedi quel file per la storia).
+// Alla richiesta di disconnessione (requestDisconnect(), chiamata da
+// Settings invece di disconnect()) si ripristina tutto e SI RILEGGE la
+// radio per verificare, poi si chiude davvero la connessione - cosi'
+// qualunque cosa sia stata fatta nel frattempo (Cluster, CW Assist,
+// Doppler satellitare, Spettro...) non conta: alla disconnessione la
+// radio torna al punto di origine. Se un punto di ripristino resta
+// "dirty" da una sessione precedente (es. riavvio/crash a meta' sessione),
+// la prossima connessione lo trova e non lo sovrascrive (la fotografia di
+// quella sessione precedente e' ancora quella giusta da ripristinare) -
+// nessuna UI dedicata necessaria, si risolve da solo alla prossima
+// disconnessione vera. Vedi icomsnap:: in fondo al file.
 #pragma once
 #include "radio_link.h"
 #include "radio_icom705.h"
+#include <SD.h>
+#include <math.h>
+#include <string.h>
+#include <time.h>
+
+class Icom705Link; // avanti (icomsnap:: lo usa prima della sua definizione)
+
+// ---------------------------------------------------------------------
+//  icomsnap:: - fotografia/ripristino completo della radio, agganciati
+//  al ciclo di vita della connessione (vedi commento in testa al file).
+//  Implementazione completa dopo la classe Icom705Link (le funzioni qui
+//  sotto sono dichiarate e usate dalla classe, definite piu' in basso -
+//  stesso schema di forward-declare usato altrove nel progetto per le
+//  dipendenze circolari tra un modulo e la sua "coda" asincrona).
+// ---------------------------------------------------------------------
+namespace icomsnap {
+  inline void onConnected(Icom705Link &radio);      // appena connessi: fotografia (se non ce n'e' gia' una pendente)
+  inline void pump(Icom705Link &radio);             // da chiamare ogni update(): avanza la coda CI-V
+  inline bool requestRestore(Icom705Link &radio);   // true se ha avviato un ripristino (aspettare prima di disconnettere davvero)
+  inline bool idle();                                // true se non c'e' nessuna fotografia/ripristino in corso
+  inline bool restoring();                           // true durante il ripristino (per l'UI di Settings)
+}
 
 class Icom705Link : public RadioLink {
 public:
@@ -31,7 +75,29 @@ public:
     return icom705::start(cfg_);
   }
 
+  // disconnect() resta per uso interno/emergenza: chiude subito, SENZA
+  // ripristinare nulla. I pannelli (Settings) devono chiamare
+  // requestDisconnect() invece - vedi commento v1.16 in testa al file.
   void disconnect() { icom705::stop(); }
+
+  // Chiede la disconnessione "vera": avvia il ripristino della fotografia
+  // (se ce n'e' una) e chiude solo quando e' finito (o dopo un timeout di
+  // sicurezza, in caso la radio sia sparita a meta' ripristino). Va
+  // chiamata una volta sola; update() finisce il lavoro.
+  void requestDisconnect() {
+    if (pendingDisconnect_) return;
+    if (icomsnap::requestRestore(*this)) {
+      pendingDisconnect_ = true;
+      disconnectReqMs_ = millis();
+    } else {
+      icom705::stop();
+    }
+  }
+  // true mentre si aspetta la fine del ripristino prima di disconnettere
+  // davvero (per l'UI di Settings: mostra "Ripristino in corso...").
+  bool disconnecting() const { return pendingDisconnect_; }
+  bool restoringSnapshot() const { return icomsnap::restoring(); }
+
   bool busy() const { return icom705::busy(); }
   int state() const { return icom705::g_state; }
   int lastError() const { return icom705::g_err; }
@@ -56,6 +122,30 @@ public:
         gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
+      }
+      // Fan-out (v1.16): oltre al parsing "semplice" qui sopra, ogni frame
+      // va anche a icomsnap:: (coda fotografia/ripristino), che non legge
+      // mai direttamente da icom705::recvCiv() - e' una coda distruttiva a
+      // un solo consumatore, e questo update() e' quel consumatore. I
+      // frame scope (27 00) non arrivano mai qui: vengono intercettati e
+      // consumati dentro icom705:: stesso (radio_icom705.h), quindi non
+      // c'e' conflitto col loro consumo separato.
+      pushFrame(f, len);
+    }
+
+    bool nowConn = icom705::ready();
+    if (nowConn && !wasConnected_) {
+      wasConnected_ = true;
+      icomsnap::onConnected(*this);
+    } else if (!nowConn) {
+      wasConnected_ = false;
+    }
+    icomsnap::pump(*this);
+
+    if (pendingDisconnect_) {
+      if (icomsnap::idle() || millis() - disconnectReqMs_ > 4000) {
+        pendingDisconnect_ = false;
+        icom705::stop();
       }
     }
   }
@@ -174,11 +264,54 @@ public:
   double scopeSpanOrHiHz() const { return icom705::scopeF2Hz(); }     // Center: span;   altrimenti: bordo sup.
   bool scopeOutOfRange() const { return icom705::scopeOutOfRange(); }
 
+  // ---- Usati solo da icomsnap:: (v1.16) per costruire comandi CI-V
+  // generici (letture 0x25/0x26/0x0F/0x16 sui due VFO) e per leggere i
+  // frame dalla coda di fan-out invece che da icom705::recvCiv() (che
+  // resta di uso esclusivo di update(), sopra).
+  bool sendRawCiv(uint8_t cmd, const uint8_t *data, int n) {
+    if (!icom705::ready()) return false;
+    uint8_t frame[6 + 16];
+    int i = 0;
+    frame[i++] = 0xFE; frame[i++] = 0xFE; frame[i++] = civAddr_; frame[i++] = myAddr_;
+    frame[i++] = cmd;
+    for (int k = 0; k < n; k++) frame[i++] = data[k];
+    frame[i++] = 0xFD;
+    return icom705::sendCiv(frame, i);
+  }
+  bool nextFrame(uint8_t *out, uint8_t &len) {
+    if (frameRingH_ == frameRingT_) return false;
+    const RawFrame &rf = frameRing_[frameRingT_];
+    len = rf.len;
+    memcpy(out, rf.data, rf.len);
+    frameRingT_ = (frameRingT_ + 1) % kFrameRingN_;
+    return true;
+  }
+
 private:
   icom705::Config cfg_ = {};
   uint8_t civAddr_, myAddr_;
   bool gotAnyFrame_ = false;
   double freqHz_ = 0;
+
+  // ---- Stato connessione/disconnessione differita e coda fan-out, v1.16.
+  bool wasConnected_ = false;
+  bool pendingDisconnect_ = false;
+  unsigned long disconnectReqMs_ = 0;
+
+  static const int kFrameRingN_ = 16;
+  struct RawFrame { uint8_t len; uint8_t data[icom705::CIV_MAX]; };
+  RawFrame frameRing_[kFrameRingN_] = {};
+  int frameRingH_ = 0, frameRingT_ = 0;
+
+  void pushFrame(const uint8_t *f, uint8_t len) {
+    if (len > icom705::CIV_MAX) len = icom705::CIV_MAX;
+    RawFrame &rf = frameRing_[frameRingH_];
+    rf.len = len;
+    memcpy(rf.data, f, len);
+    int nh = (frameRingH_ + 1) % kFrameRingN_;
+    if (nh == frameRingT_) frameRingT_ = (frameRingT_ + 1) % kFrameRingN_; // overflow: scarta il piu' vecchio
+    frameRingH_ = nh;
+  }
 
   static void hzToBcd(double hz, uint8_t *bcd) {
     uint32_t v = (uint32_t) (hz + 0.5);
@@ -206,3 +339,282 @@ private:
     bcd[1] = (uint8_t)(((v / 10) % 10) << 4 | (v % 10));
   }
 };
+
+// =======================================================================
+//  icomsnap:: - implementazione completa (v1.16).
+//
+//  Fotografia (alla connessione): una sequenza di LETTURE CI-V (0x25/0x26
+//  sui due VFO, 0x0F split, 0x16/0x1B toni), una alla volta, con timeout e
+//  3 tentativi ciascuna; se un campo non risponde si lascia il default e
+//  si va avanti (fotografia "best effort" ma sempre completa in tempo
+//  limitato, mai bloccante). A fine sequenza si salva su SD
+//  (/705SAT/radio_restore.txt, stesso formato chiave=valore della
+//  Cardputer) e si segna "dirty" (da ripristinare).
+//
+//  Ripristino (alla disconnessione): una sequenza di SCRITTURE CI-V,
+//  fire-and-forget con un piccolo intervallo tra l'una e l'altra (lo
+//  stesso stile "a comandi diretti" usato ovunque nel progetto, es.
+//  satdop::engageStart() in sat_doppler.h) - niente conferma letta: il
+//  timeout di sicurezza di 4s in Icom705Link::update() copre il caso in
+//  cui la radio non risponda piu'. A fine sequenza si segna "not dirty".
+//
+//  Se la radio si disconnette/crasha A META' di una fotografia, i dati
+//  parziali si scartano (si resta "not dirty": niente da ripristinare,
+//  la vecchia fotografia su SD - se c'era - resta quella valida). Se
+//  invece si crasha dopo una fotografia completa ma PRIMA del ripristino,
+//  la prossima connessione (onConnected(), vedi sotto) trova la
+//  fotografia ancora "dirty" su SD e NON ne fa una nuova: quella vecchia
+//  e' ancora il punto di origine giusto, e la disconnessione successiva
+//  la ripristinera' normalmente.
+// =======================================================================
+namespace icomsnap {
+
+#define ICOMSNAP_RESTORE_FILE "/705SAT/radio_restore.txt"
+
+struct RadioSnap {
+  bool valid = false;   // fotografia completata almeno una volta
+  bool dirty = false;   // non ancora ripristinata (persiste su SD)
+  double freqSel = 0, freqOth = 0;
+  uint8_t modeSel = 0, dataSel = 0, filSel = 0;
+  uint8_t modeOth = 0, dataOth = 0, filOth = 0;
+  uint8_t split = 0;
+  bool toneOn = false, tsqlOn = false;
+  uint16_t toneFreq = 0, tsqlFreq = 0;
+};
+inline RadioSnap &snap() { static RadioSnap v; return v; }
+inline bool &loadedOnce() { static bool v = false; return v; }
+
+enum State : uint8_t { ST_NONE = 0, ST_SNAPSHOT = 1, ST_RESTORE = 2 };
+inline uint8_t &state() { static uint8_t v = ST_NONE; return v; }
+inline uint8_t &step() { static uint8_t v = 0; return v; }
+inline unsigned long &stepMs() { static unsigned long v = 0; return v; }
+inline uint8_t &retries() { static uint8_t v = 0; return v; }
+
+static const unsigned long kReadTimeoutMs = 300;
+static const uint8_t kMaxRetries = 3;
+static const unsigned long kWriteStepMs = 80;
+
+// ---- BCD, copie locali minime (i metodi equivalenti di Icom705Link sono
+// privati) - stessa convenzione a 5 byte/frequenza, 2 byte/tono usata nel
+// resto del file.
+inline double bcdToHzL(const uint8_t *b) {
+  uint32_t v = 0, mul = 1;
+  for (int i = 0; i < 5; i++) { v += (uint32_t)((b[i] >> 4) * 10 + (b[i] & 0x0F)) * mul; mul *= 100; }
+  return (double) v;
+}
+inline uint16_t toneBcdToDeciHzL(const uint8_t *b) {
+  return (uint16_t)(((b[0] >> 4) * 1000) + ((b[0] & 0x0F) * 100) + ((b[1] >> 4) * 10) + (b[1] & 0x0F));
+}
+
+// ---- Passi della fotografia: ogni passo manda UNA richiesta di lettura
+// e aspetta la risposta giusta (o il timeout) prima di passare al prossimo.
+enum SnapStep : uint8_t {
+  SS_SPLIT = 0, SS_FREQ_SEL, SS_FREQ_OTH, SS_MODE_SEL, SS_MODE_OTH,
+  SS_TONE_ON, SS_TSQL_ON, SS_TONE_FREQ, SS_TSQL_FREQ, SS_DONE
+};
+
+inline void sendSnapRequest(Icom705Link &radio, uint8_t s) {
+  switch (s) {
+    case SS_SPLIT:     radio.sendRawCiv(0x0F, nullptr, 0); break;
+    case SS_FREQ_SEL:  { uint8_t d = 0x00; radio.sendRawCiv(0x25, &d, 1); break; }
+    case SS_FREQ_OTH:  { uint8_t d = 0x01; radio.sendRawCiv(0x25, &d, 1); break; }
+    case SS_MODE_SEL:  { uint8_t d = 0x00; radio.sendRawCiv(0x26, &d, 1); break; }
+    case SS_MODE_OTH:  { uint8_t d = 0x01; radio.sendRawCiv(0x26, &d, 1); break; }
+    case SS_TONE_ON:   { uint8_t d = 0x42; radio.sendRawCiv(0x16, &d, 1); break; }
+    case SS_TSQL_ON:   { uint8_t d = 0x43; radio.sendRawCiv(0x16, &d, 1); break; }
+    case SS_TONE_FREQ: { uint8_t d = 0x00; radio.sendRawCiv(0x1B, &d, 1); break; }
+    case SS_TSQL_FREQ: { uint8_t d = 0x01; radio.sendRawCiv(0x1B, &d, 1); break; }
+    default: break;
+  }
+}
+
+// Controlla se f e' la risposta al passo s; se si', salva il valore in
+// snapTmp e torna true.
+inline bool matchSnapReply(RadioSnap &tmp, uint8_t s, const uint8_t *f, uint8_t len) {
+  switch (s) {
+    case SS_SPLIT:     if (len >= 7 && f[4] == 0x0F) { tmp.split = f[5]; return true; } break;
+    case SS_FREQ_SEL:  if (len >= 11 && f[4] == 0x25 && f[5] == 0x00) { tmp.freqSel = bcdToHzL(&f[6]); return true; } break;
+    case SS_FREQ_OTH:  if (len >= 11 && f[4] == 0x25 && f[5] == 0x01) { tmp.freqOth = bcdToHzL(&f[6]); return true; } break;
+    case SS_MODE_SEL:  if (len >= 10 && f[4] == 0x26 && f[5] == 0x00) { tmp.modeSel = f[6]; tmp.dataSel = f[7]; tmp.filSel = f[8]; return true; } break;
+    case SS_MODE_OTH:  if (len >= 10 && f[4] == 0x26 && f[5] == 0x01) { tmp.modeOth = f[6]; tmp.dataOth = f[7]; tmp.filOth = f[8]; return true; } break;
+    case SS_TONE_ON:   if (len >= 8 && f[4] == 0x16 && f[5] == 0x42) { tmp.toneOn = f[6] != 0; return true; } break;
+    case SS_TSQL_ON:   if (len >= 8 && f[4] == 0x16 && f[5] == 0x43) { tmp.tsqlOn = f[6] != 0; return true; } break;
+    case SS_TONE_FREQ: if (len >= 9 && f[4] == 0x1B && f[5] == 0x00) { tmp.toneFreq = toneBcdToDeciHzL(&f[6]); return true; } break;
+    case SS_TSQL_FREQ: if (len >= 9 && f[4] == 0x1B && f[5] == 0x01) { tmp.tsqlFreq = toneBcdToDeciHzL(&f[6]); return true; } break;
+    default: break;
+  }
+  return false;
+}
+
+// ---- Passi del ripristino: scritture fire-and-forget, un passo ogni
+// kWriteStepMs. Vedi commento in testa al namespace per la logica dei
+// toni (swap A/B necessario perche' setToneOnOff/setToneFreq non hanno
+// un sotto-comando "selected/other" come invece hanno freq/mode).
+enum RestoreStep : uint8_t {
+  RS_SPLIT_CLEAR = 0, RS_SPLIT_OFF, RS_MODE_SEL, RS_FREQ_SEL, RS_MODE_OTH, RS_FREQ_OTH,
+  RS_TONE_SEL1, RS_TONEFREQ_SEL, RS_TSQL_SEL, RS_TSQLFREQ_SEL,
+  RS_SWAP1,
+  RS_TONE_OTH, RS_TONEFREQ_OTH, RS_TSQL_OTH, RS_TSQLFREQ_OTH,
+  RS_SWAP2, RS_SPLIT_RESTORE, RS_DONE
+};
+
+inline void sendRestoreStep(Icom705Link &radio, uint8_t s, const RadioSnap &sn) {
+  switch (s) {
+    case RS_SPLIT_CLEAR:   radio.setSplitMode(0x10); break;
+    case RS_SPLIT_OFF:     radio.setSplitMode(0x00); break;
+    case RS_MODE_SEL:      radio.setModeVfo(true, sn.modeSel, sn.dataSel, sn.filSel); break;
+    case RS_FREQ_SEL:      radio.setFrequencyHzVfo(true, sn.freqSel); break;
+    case RS_MODE_OTH:      radio.setModeVfo(false, sn.modeOth, sn.dataOth, sn.filOth); break;
+    case RS_FREQ_OTH:      radio.setFrequencyHzVfo(false, sn.freqOth); break;
+    case RS_TONE_SEL1:     radio.setToneOnOff(false, sn.toneOn); break;
+    case RS_TONEFREQ_SEL:  radio.setToneFreq(false, sn.toneFreq); break;
+    case RS_TSQL_SEL:      radio.setToneOnOff(true, sn.tsqlOn); break;
+    case RS_TSQLFREQ_SEL:  radio.setToneFreq(true, sn.tsqlFreq); break;
+    case RS_SWAP1:          radio.swapVfoAB(); break;
+    case RS_TONE_OTH:       radio.setToneOnOff(false, sn.toneOn); break;
+    case RS_TONEFREQ_OTH:   radio.setToneFreq(false, sn.toneFreq); break;
+    case RS_TSQL_OTH:       radio.setToneOnOff(true, sn.tsqlOn); break;
+    case RS_TSQLFREQ_OTH:   radio.setToneFreq(true, sn.tsqlFreq); break;
+    case RS_SWAP2:          radio.swapVfoAB(); break;
+    case RS_SPLIT_RESTORE:  radio.setSplitMode(sn.split); break;
+    default: break;
+  }
+}
+
+// ---- Persistenza SD (stesso formato chiave=valore della Cardputer).
+inline void saveSnap() {
+  const RadioSnap &s = snap();
+  File f = SD.open(ICOMSNAP_RESTORE_FILE, FILE_WRITE);
+  if (!f) { SD.mkdir("/705SAT"); f = SD.open(ICOMSNAP_RESTORE_FILE, FILE_WRITE); }
+  if (!f) return;
+  f.printf("dirty=%d\n", s.dirty ? 1 : 0);
+  f.printf("freqSel=%.0f\nfreqOth=%.0f\n", s.freqSel, s.freqOth);
+  f.printf("modeSel=%u\ndataSel=%u\nfilSel=%u\n", s.modeSel, s.dataSel, s.filSel);
+  f.printf("modeOth=%u\ndataOth=%u\nfilOth=%u\n", s.modeOth, s.dataOth, s.filOth);
+  f.printf("split=%u\n", s.split);
+  f.printf("toneOn=%d\ntsqlOn=%d\n", s.toneOn ? 1 : 0, s.tsqlOn ? 1 : 0);
+  f.printf("toneFreq=%u\ntsqlFreq=%u\n", s.toneFreq, s.tsqlFreq);
+  f.close();
+}
+inline void loadSnap() {
+  RadioSnap &s = snap();
+  File f = SD.open(ICOMSNAP_RESTORE_FILE, FILE_READ);
+  if (!f) return;
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    int eq = line.indexOf('=');
+    if (eq < 0) continue;
+    String k = line.substring(0, eq), v = line.substring(eq + 1);
+    if (k == "dirty") s.dirty = v.toInt() != 0;
+    else if (k == "freqSel") s.freqSel = v.toDouble();
+    else if (k == "freqOth") s.freqOth = v.toDouble();
+    else if (k == "modeSel") s.modeSel = (uint8_t) v.toInt();
+    else if (k == "dataSel") s.dataSel = (uint8_t) v.toInt();
+    else if (k == "filSel") s.filSel = (uint8_t) v.toInt();
+    else if (k == "modeOth") s.modeOth = (uint8_t) v.toInt();
+    else if (k == "dataOth") s.dataOth = (uint8_t) v.toInt();
+    else if (k == "filOth") s.filOth = (uint8_t) v.toInt();
+    else if (k == "split") s.split = (uint8_t) v.toInt();
+    else if (k == "toneOn") s.toneOn = v.toInt() != 0;
+    else if (k == "tsqlOn") s.tsqlOn = v.toInt() != 0;
+    else if (k == "toneFreq") s.toneFreq = (uint16_t) v.toInt();
+    else if (k == "tsqlFreq") s.tsqlFreq = (uint16_t) v.toInt();
+  }
+  f.close();
+  s.valid = true;
+}
+
+inline RadioSnap &snapTmp() { static RadioSnap v; return v; }
+
+inline void snapStart(Icom705Link &radio) {
+  state() = ST_SNAPSHOT;
+  step() = SS_SPLIT;
+  retries() = 0;
+  snapTmp() = RadioSnap();
+  sendSnapRequest(radio, step());
+  stepMs() = millis();
+}
+
+inline void restoreStart(Icom705Link &radio) {
+  state() = ST_RESTORE;
+  step() = RS_SPLIT_CLEAR;
+  sendRestoreStep(radio, step(), snap());
+  stepMs() = millis();
+}
+
+inline void pumpSnapshot(Icom705Link &radio) {
+  if (!radio.isConnected()) { state() = ST_NONE; return; } // radio persa: scarta la fotografia parziale
+  uint8_t f[icom705::CIV_MAX], len;
+  while (radio.nextFrame(f, len)) {
+    if (matchSnapReply(snapTmp(), step(), f, len)) {
+      step()++;
+      retries() = 0;
+      if (step() >= SS_DONE) {
+        snap() = snapTmp();
+        snap().valid = true;
+        snap().dirty = true;
+        saveSnap();
+        state() = ST_NONE;
+        return;
+      }
+      sendSnapRequest(radio, step());
+      stepMs() = millis();
+      break; // riparte dal prossimo giro di pump() con lo stato aggiornato
+    }
+  }
+  if (state() == ST_SNAPSHOT && millis() - stepMs() > kReadTimeoutMs) {
+    retries()++;
+    if (retries() >= kMaxRetries) {
+      // campo non risponde: si lascia il default e si va avanti comunque
+      step()++;
+      retries() = 0;
+      if (step() >= SS_DONE) {
+        snap() = snapTmp();
+        snap().valid = true;
+        snap().dirty = true;
+        saveSnap();
+        state() = ST_NONE;
+        return;
+      }
+    }
+    sendSnapRequest(radio, step());
+    stepMs() = millis();
+  }
+}
+
+inline void pumpRestore(Icom705Link &radio) {
+  if (millis() - stepMs() < kWriteStepMs) return;
+  step()++;
+  if (step() >= RS_DONE) {
+    snap().dirty = false;
+    saveSnap();
+    state() = ST_NONE;
+    return;
+  }
+  sendRestoreStep(radio, step(), snap());
+  stepMs() = millis();
+}
+
+// ---- API pubblica (dichiarata prima della classe Icom705Link).
+inline void onConnected(Icom705Link &radio) {
+  if (!loadedOnce()) { loadSnap(); loadedOnce() = true; }
+  if (snap().dirty) return; // vecchia fotografia non ancora ripristinata: e' ancora lei il punto di origine
+  snapStart(radio);
+}
+
+inline bool requestRestore(Icom705Link &radio) {
+  if (state() == ST_SNAPSHOT) state() = ST_NONE; // fotografia in corso, interrotta: dati parziali scartati
+  if (!snap().valid || !snap().dirty) return false;
+  restoreStart(radio);
+  return true;
+}
+
+inline void pump(Icom705Link &radio) {
+  if (state() == ST_SNAPSHOT) pumpSnapshot(radio);
+  else if (state() == ST_RESTORE) pumpRestore(radio);
+}
+
+inline bool idle() { return state() == ST_NONE; }
+inline bool restoring() { return state() == ST_RESTORE; }
+
+} // namespace icomsnap

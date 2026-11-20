@@ -15,16 +15,30 @@
 // Icom705Link (radio_icom705_link.h) i pochi comandi CI-V in piu' che
 // servono (split, VFO selezionato/non selezionato, scambio A/B, toni) e
 // ricostruito qui la stessa LOGICA della Cardputer (stessa soglia di
-// aggiornamento, stessa distinzione FM/lineare, stessa ricerca+blocco pe
+// aggiornamento, stessa distinzione FM/lineare, stessa ricerca+blocco per
 // i transponder lineari), ma senza la coda asincrona con conferma passo
 // per passo.
 //
-// Semplificazione principale, dichiarata (non "persa" silenziosamente):
-// il PUNTO DI RIPRISTINO qui e' solo la frequenza del VFO selezionato al
-// momento dell'aggancio - non l'intera fotografia della Cardputer (VFO B,
-// filtro, toni, split, verificata per lettura dopo il ripristino). Dopo
-// aver sganciato la radio da un satellite, va controllato cosa si sta
-// trasmettendo prima di parlare.
+// v1.16 (21/11/2026): IL PUNTO DI RIPRISTINO NON VIVE PIU' QUI. Richiesta
+// esplicita dell'utente: salvataggio e ripristino devono essere
+// automatici alla CONNESSIONE/DISCONNESSIONE della radio, a prescindere
+// dall'uso del Doppler o di funzioni piu' leggere (Cluster, CW Assist) -
+// quindi ora la fotografia/ripristino COMPLETI (non solo la frequenza:
+// anche VFO B, filtro, toni, split) vivono in radio_icom705_link.h
+// (namespace icomsnap::), agganciati al ciclo di vita della connessione
+// stessa (onConnected()/requestDisconnect()), non a questo modulo. La
+// vecchia ENG_SETUP (pausa per leggere la frequenza di partenza) e il
+// vecchio ripristino "approssimato" di disengage() (solo frequenza
+// selezionata, toni spenti a prescindere, "controlla prima di
+// trasmettere") sono quindi SUPERATI e rimossi: ora qualunque cosa sia
+// stata fatta con la radio (anche piu' satelliti agganciati in sequenza,
+// o altre funzioni nel frattempo) viene ripristinata a piena fedelta'
+// alla disconnessione vera, non al semplice sgancio dal passaggio. Per
+// questo satdop:: torna semplice: engageStart() manda subito i comandi
+// di aggancio (fire-and-forget, come nella v0.80 originale di questo
+// porting, senza piu' bisogno di una pausa SETUP per leggere il punto di
+// ripristino - non serve piu' a questo modulo); disengage() si limita a
+// fermare la correzione periodica, SENZA toccare la radio.
 #pragma once
 #include <Arduino.h>
 #include <math.h>
@@ -33,7 +47,7 @@
 
 namespace satdop {
 
-enum EngState : uint8_t { ENG_OFF = 0, ENG_SETUP = 1, ENG_ON = 2 };
+enum EngState : uint8_t { ENG_OFF = 0, ENG_ON = 1 };
 
 inline uint8_t &engState()     { static uint8_t v = ENG_OFF; return v; }
 inline bool    &linLocked()    { static bool v = false; return v; }
@@ -42,9 +56,7 @@ inline double  &lastSetRx()    { static double v = 0; return v; }
 inline double  &lastSetTx()    { static double v = 0; return v; }
 inline double  &trkRxNow()     { static double v = 0; return v; }
 inline double  &trkTxNow()     { static double v = 0; return v; }
-inline double  &snapFreq()     { static double v = 0; return v; }   // punto di ripristino (semplificato, vedi sopra)
 inline int     &engagedXi()    { static int v = -1; return v; }     // indice in satcore::xps() agganciato
-inline unsigned long &setupStartMs() { static unsigned long v = 0; return v; }
 inline unsigned long &dopLastMs()    { static unsigned long v = 0; return v; }
 inline String  &msg()          { static String v = ""; return v; }
 
@@ -54,14 +66,16 @@ inline void linModes(const satcore::Xpdr &x, uint8_t &rxM, uint8_t &txM) {
     txM = (x.type == satcore::XP_LIN) ? 0x00 : 0x01;                // invertente: trasmette in LSB, non invertente in USB
 }
 
-// Comanda davvero la radio (split acceso, VFO RX/TX, toni se FM). Da
-// richiamare da step() dopo la breve pausa di SETUP (serve solo per dare
-// tempo alla richiesta di frequenza di rispondere, per il punto di
-// ripristino - vedi engageStart()).
-inline void doEngageCommands(Icom705Link &radio, int xi) {
-    const satcore::Xpdr &x = satcore::xps()[xi];
+// Avvia l'aggancio per il transponder xi (indice in satcore::xps()):
+// comandi diretti/fire-and-forget (v1.16 - non serve piu' una pausa per
+// leggere il punto di ripristino: ci pensa icomsnap:: alla connessione).
+inline bool engageStart(Icom705Link &radio, int xi) {
+    if (engState() != ENG_OFF || xi < 0 || !radio.isConnected()) return false;
     double k;
-    if (!satcore::trkDopK(k)) { engState() = ENG_OFF; msg() = "Doppler non disponibile"; return; }
+    if (!satcore::trkDopK(k)) { msg() = "Nessun satellite in vista: Doppler non disponibile"; return false; }
+    engagedXi() = xi;
+    const satcore::Xpdr &x = satcore::xps()[xi];
+    if (x.type != satcore::XP_FM) { trkDnSat() = (x.dnLo + x.dnHi) / 2.0; linLocked() = false; }
     double dn = (x.type == satcore::XP_FM) ? (double)x.dnLo : trkDnSat();
     double rx = dn * k, tx = satcore::trkUpFor(x, dn) / k;
     uint8_t rxM, txM;
@@ -82,43 +96,21 @@ inline void doEngageCommands(Icom705Link &radio, int xi) {
     engState() = ENG_ON;
     dopLastMs() = 0;
     msg() = "Radio agganciata al passaggio";
-}
-
-// Avvia l'aggancio per il transponder xi (indice in satcore::xps()).
-inline bool engageStart(Icom705Link &radio, int xi) {
-    if (engState() != ENG_OFF || xi < 0 || !radio.isConnected()) return false;
-    double k;
-    if (!satcore::trkDopK(k)) { msg() = "Nessun satellite in vista: Doppler non disponibile"; return false; }
-    engagedXi() = xi;
-    const satcore::Xpdr &x = satcore::xps()[xi];
-    if (x.type != satcore::XP_FM) { trkDnSat() = (x.dnLo + x.dnHi) / 2.0; linLocked() = false; }
-    radio.requestFrequency();     // per il punto di ripristino: aggiorna frequencyHz() quanto piu' possibile
-    engState() = ENG_SETUP;
-    setupStartMs() = millis();
-    msg() = "Aggancio in corso...";
     return true;
 }
 
-// Sgancia e ripristina (approssimato, vedi commento in testa al file).
-inline void disengage(Icom705Link &radio) {
+// Sgancia: ferma solo la correzione periodica, SENZA toccare la radio
+// (v1.16 - il ripristino al punto di origine avviene comunque, ma solo
+// alla disconnessione vera: vedi commento in testa al file).
+inline void disengage(Icom705Link & /*radio*/) {
     if (engState() == ENG_OFF) return;
-    radio.setSplitMode(0x00);
-    if (snapFreq() > 0) radio.setFrequencyHzVfo(true, snapFreq());
-    radio.setToneOnOff(false, false);
-    radio.setToneOnOff(true, false);
     engState() = ENG_OFF;
     engagedXi() = -1;
-    msg() = "Radio sganciata (ripristino approssimato: controlla prima di trasmettere)";
+    msg() = "Sganciato dal passaggio";
 }
 
 // Da richiamare spesso dal tick() del pannello Satelliti.
 inline void step(Icom705Link &radio) {
-    if (engState() == ENG_SETUP) {
-        if (millis() - setupStartMs() < 400) return;   // tempo per la risposta a requestFrequency()
-        snapFreq() = radio.frequencyHz();
-        doEngageCommands(radio, engagedXi());
-        return;
-    }
     if (engState() != ENG_ON) return;
     if (!radio.isConnected()) { engState() = ENG_OFF; engagedXi() = -1; msg() = "Radio persa: aggancio interrotto"; return; }
     if (millis() - dopLastMs() < 250) return;   // 4 volte al secondo, come l'originale
