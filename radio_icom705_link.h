@@ -54,6 +54,14 @@ public:
   }
 
   bool isConnected() const override { return icom705::ready(); }
+
+  // true se la radio sta usando il WiFi per conto proprio (modo AP del
+  // 705: la rete e' la radio stessa, non quella di casa) - usato da
+  // WifiMgr (v0.82) per non interferire mentre questa connessione e'
+  // attiva o in corso. Va chiamato dalla stessa unita' di compilazione
+  // dove vive l'oggetto radioLink (es. OLR_Suite_Tab5.ino): vedi nota in
+  // wifi_mgr.h sul perche' WifiMgr non puo' controllarlo da solo.
+  bool usesOwnWifiNetwork() const override { return icom705::wifiActive() && icom705::mode() == icom705::MODE_AP; }
   double frequencyHz() const override { return freqHz_; }
 
   bool setFrequencyHz(double hz) override {

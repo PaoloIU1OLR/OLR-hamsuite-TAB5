@@ -23,6 +23,12 @@ public:
 
   virtual bool isConnected() const = 0;
 
+  // true se questo trasporto sta usando il WiFi per conto proprio (es.
+  // modo AP del 705: la rete e' la radio stessa, non quella di casa) -
+  // usato da WifiMgr (v0.82) per non interferirci mentre e' attivo.
+  // Default false: solo Icom705Link in modo AP lo mette a true.
+  virtual bool usesOwnWifiNetwork() const { return false; }
+
   // Frequenza in Hz. setFrequencyHz invia il comando CI-V 0x05.
   virtual bool setFrequencyHz(double hz) = 0;
   virtual double frequencyHz() const = 0;

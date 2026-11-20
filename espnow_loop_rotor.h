@@ -331,11 +331,15 @@ inline void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int
 }
 } // namespace espnow_shared
 
-// Da chiamare una volta in setup(): inizializza WiFi STA + ESP-NOW e registra il dispatcher.
-// Va richiamata (e' idempotente) anche da chi gia' aveva un pairing salvato su SD, per
-// riaggiungere i peer. Equivalente a loopEspNowInit() del Cardputer.
+// Da chiamare ogni volta che si apre un pannello Loop/Rotore/Satelliti (oltre che una volta
+// in setup(), se mai servisse): inizializza WiFi STA + ESP-NOW e registra il dispatcher LA
+// PRIMA volta, poi (novità v0.82) riafferma comunque canale/modo WiFi ad ogni chiamata anche
+// se gia' inizializzato - perche' tra una visita al pannello e la successiva il WiFi puo'
+// essersi spostato su un'altra rete/canale (riconnessione di casa in background, vedi
+// wifi_mgr.h) e altrimenti il collegamento ESP-NOW resterebbe silenziosamente rotto.
+// Equivalente a loopEspNowInit() del Cardputer, con questa riaffermazione del canale in piu'.
 inline bool espnow_loop_rotor_init() {
-    if (espnow_shared::initedFlag()) return true;
+    if (espnow_shared::initedFlag()) { espnow_shared::wifiBringUp(); return true; }
     espnow_shared::wifiBringUp();
     esp_err_t r = esp_now_init();
     espnow_shared::initErr() = (int)r;

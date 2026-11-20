@@ -15,6 +15,7 @@
 #include "../config.h"
 #include "../text_input.h"
 #include "../radio_link.h"
+#include "../wifi_mgr.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <vector>
@@ -38,7 +39,9 @@ public:
 
   const char *name() const override { return "Cluster / POTA-SOTA"; }
 
-  void onEnter() override {}
+  // Il Cluster parla via telnet: se il WiFi si e' staccato, ritenta in
+  // background aprendo questo pannello (non blocca: vedi wifi_mgr.h, v0.82).
+  void onEnter() override { WifiMgr::requestReconnect(cfg_, radio_ && radio_->usesOwnWifiNetwork()); }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
   }

@@ -942,6 +942,12 @@ static void setAppName(const char* n) { g_appName = n; }
 
 static bool ready() { return g_state == ST_READY; }
 
+// Modo corrente (AP/NET/USB), per chi fuori da questo modulo deve decidere
+// se puo' toccare il WiFi (es. WifiMgr, novità v0.82): in MODE_AP la radio
+// e' agganciata alla propria rete, non a quella di casa.
+static Mode mode() { return g_cfg.mode; }
+static bool wifiActive() { return g_state >= ST_WIFI && g_state != ST_ERROR && g_cfg.mode != MODE_USB; }
+
 static bool sendCiv(const uint8_t* f, uint8_t len) {
     if (g_state != ST_READY || len > CIV_MAX) return false;
     uint8_t b[1 + CIV_MAX];

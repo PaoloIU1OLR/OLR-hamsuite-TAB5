@@ -8,6 +8,7 @@
 #include "../config.h"
 #include "../text_input.h"
 #include "../radio_icom705_link.h"
+#include "../wifi_mgr.h"
 
 class SettingsPanel : public Panel {
 public:
@@ -177,6 +178,11 @@ private:
   void toggleRadioConnect() {
     if (!radio_) return;
     if (radio_->busy() || radio_->isConnected()) { radio_->disconnect(); return; }
+    // Modo "Rete di casa": il collegamento alla radio si aspetta il WiFi
+    // di casa gia' acceso (vedi radio_icom705.h, doConnect() fallisce
+    // subito altrimenti) - meglio dare una spinta qui invece di aspettare
+    // che l'utente riprovi a mano (wifi_mgr.h, v0.82; non blocca).
+    if (cfg_.radioMode == 1) WifiMgr::requestReconnect(cfg_, radio_->usesOwnWifiNetwork());
     icom705::Config c = {};
     c.mode = cfg_.radioMode;
     cfg_.radioSsid.toCharArray(c.ssid, sizeof(c.ssid));

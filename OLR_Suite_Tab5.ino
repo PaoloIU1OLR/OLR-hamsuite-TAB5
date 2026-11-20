@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.81
+// OLR Suite Tab5 - v0.82
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -52,6 +52,17 @@
 // ogni riavvio con "Cerca ricevitore". Aprire il pannello Loop, Rotore o
 // Satelliti porta su ESP-NOW il pairing salvato (se c'e'), senza bisogno
 // di ripremere nulla.
+// Novita' v0.82: riconnessione WiFi di casa robusta (wifi_mgr.h) -
+// ADATTATA, non portata pari pari, dalla macchina a stati async della
+// Cardputer (BG_IDLE/BG_SCAN/BG_CONN/BG_NTP/BG_FETCH, intrecciata con NTP
+// e lo spot-fetch Cluster: pensata per il loop() cooperativo della S3).
+// Stessa garanzia - tutte le reti note vengono provate in ordine di
+// segnale, non solo la migliore, e si ritenta da sola quando serve - con
+// una macchina a stati minima (IDLE/SCANNING/CONNECTING), non bloccante,
+// richiamata da Cluster/Settaggi-Radio all'apertura e periodicamente dal
+// loop(). I dati di reti WiFi e accesso radio erano gia' persistenti
+// come sulla Cardputer fin dalla v0.40 (stesse chiavi SD) - qui si
+// migliora solo quante volte/come si ritenta la connessione.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -322,7 +333,9 @@ void setup() {
   bool kbdOk = Keyboard5.begin();
   (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
 
-  if (WifiMgr::connectBestKnown(config)) {
+  // radioLink e' appena costruito (radioMode di default, non ancora
+  // collegato): radioBusy e' comunque falso qui, non serve calcolarlo.
+  if (WifiMgr::connectBestKnown(config, false)) {
     configTime(0, 0, "pool.ntp.org", "time.google.com"); // per data/ora UTC nel Log
   }
 }
@@ -330,6 +343,19 @@ void setup() {
 void loop() {
   M5.update();
   radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
+
+  // WiFi di casa: riconnessione automatica in background (novità v0.82),
+  // non bloccante - vedi wifi_mgr.h per il perche' non e' la stessa
+  // macchina a stati della Cardputer. poll() avanza un tentativo in
+  // corso; ogni ~20s, se staccati, ne avvia uno nuovo (requestReconnect()
+  // non fa nulla se il WiFi e' occupato altrove o gia' connesso).
+  bool radioUsesOwnWifi = radioLink.usesOwnWifiNetwork();
+  WifiMgr::poll(config, radioUsesOwnWifi);
+  static unsigned long lastWifiRetryMs = 0;
+  if (!WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {
+    lastWifiRetryMs = millis();
+    WifiMgr::requestReconnect(config, radioUsesOwnWifi);
+  }
 
   // Pairing/heartbeat di Loop e Rotore vanno avanti anche se il pannello non e'
   // quello attivo in questo momento (stessa logica del Cardputer). ATTENZIONE

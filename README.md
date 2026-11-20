@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.81
+# OLR Suite Tab5 — v0.82
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -33,6 +33,13 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Pannello **Settaggi**: nominativo, locatore, rotazione schermo, 4 SSID
   WiFi, host/porta DX Cluster, **sezione Radio IC-705** (modo di
   collegamento, rete/IP, utente/password, pulsante Collega/Scollega).
+- **Riconnessione WiFi di casa robusta** (novità v0.82): tutte le 4 reti
+  note vengono provate in ordine di segnale (non solo la più forte), e
+  se ci si stacca si ritenta da sola - all'apertura di Cluster o del
+  pannello Radio (modo "Rete di casa"), e comunque ogni ~20s - senza
+  bloccare l'interfaccia e senza toccare il WiFi mentre e' impegnato
+  altrove (Loop/Rotore/Satelliti a schermo, o radio collegata alla
+  propria rete AP).
 - **Light QRP Log**: inserimento QSO (nominativo, banda, modo, RST TX/RX,
   locatore, parco POTA, note), dupe-check in sessione, contatore QSO
   POTA, salvataggio ADIF semplificato su
