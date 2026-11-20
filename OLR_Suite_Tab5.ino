@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.85
+// OLR Suite Tab5 - v0.90
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -89,6 +89,21 @@
 // calcolo di AOS/LOS/elevazione - non presente sulla Cardputer (che
 // aggiorna la quota solo da un eventuale GPS, non da un'impostazione
 // manuale): novita' di questo progetto, non un porting.
+// Novita' v0.90: collegamento radio **QRP Labs QMX e RedCorner/uSDX+**
+// (CAT stile Kenwood TS-480, PORTATO da qmx.h della Cardputer - stessa
+// infrastruttura USB Host di radio_icom705.h, nessuna modifica di logica
+// a parte i timestamp per l'iconina "scambio dati"). Nuovo campo
+// config.radioType (chiave SD RTYPE, NON compatibile 1:1 con l'enum della
+// Cardputer: niente Xiegu, l'utente non li possiede) seleziona quale
+// radio e' "attiva" tra IC-705 e QMX/RedCorner (stesso protocollo CAT,
+// cambia solo il nome mostrato) - un tipo alla volta, come sulla
+// Cardputer. Cluster ("Vai in QRG") funziona con qualunque radio attiva
+// tramite l'interfaccia RadioLink generica (nuovo QmxLink in
+// radio_qmx_link.h); Doppler satelliti e audio WiFi del CW Assist restano
+// legati solo all'IC-705 (nessun equivalente Kenwood dei comandi CI-V per
+// split/VFO/toni - stessa limitazione della Cardputer). Sezione Radio in
+// Settaggi riorganizzata: tipo radio in cima, campi WiFi-specifici
+// dell'IC-705 nascosti quando e' attivo QMX/RedCorner (solo USB).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -111,7 +126,15 @@
 #include "radio_link.h"
 #include "radio_icom705.h"
 #include "radio_icom705_link.h"
+#include "qmx.h"
+#include "radio_qmx_link.h"
 #include "espnow_loop_rotor.h"
+
+// Dichiarata qui (definita piu' sotto, dopo radioLink/qmxRadioLink) cosi'
+// panel_settings.h, incluso subito dopo, puo' chiamarla quando l'utente
+// cambia config.radioType dai Settaggi (v0.90).
+void setActiveRadioType(uint8_t radioType);
+
 #include "panels/panel_settings.h"
 #include "panels/panel_log.h"
 #include "panels/panel_cluster.h"
@@ -130,15 +153,33 @@ static int activePanel[2] = {-1, -1};
 static int focusedSlot = 0; // quale slot riceve gli eventi tastiera
 static uint8_t lastRotation = 255; // forza applyRotation() al primo giro
 
-// Collegamento IC-705 (WiFi o USB, vedi radio_icom705.h/.h_link). Un solo
-// link condiviso da tutti i moduli (Cluster, poi Log/Rotore): si collega/
-// scollega dal pannello Settaggi (sezione "Radio IC-705").
+// Collegamento IC-705 (WiFi o USB, vedi radio_icom705.h/.h_link) e, da
+// v0.90, anche QRP Labs QMX/RedCorner (USB, CAT Kenwood - qmx.h/
+// radio_qmx_link.h). Un solo tipo alla volta e' "attivo" (config.radioType,
+// come sulla Cardputer): g_activeRadio punta all'oggetto giusto e viene
+// aggiornato da setActiveRadioType() (chiamata al boot e ogni volta che
+// l'utente cambia tipo in Settaggi). I moduli che parlano SOLO attraverso
+// l'interfaccia generica RadioLink (Cluster, in futuro Log) ricevono
+// &g_activeRadio - un puntatore al puntatore, non l'oggetto - cosi' vedono
+// sempre la radio corrente anche se cambia a runtime (vedi commento in
+// panel_cluster.h). Doppler (sat_doppler.h) e CW Assist via audio WiFi
+// restano legati concretamente a Icom705Link: funzionano solo con l'IC-705,
+// come sulla Cardputer (dove usano comandi CI-V nativi senza equivalente
+// Kenwood) - con QMX/RedCorner attivi, quei pannelli mostrano "radio non
+// collegata", corretto perche' icom705:: semplicemente non viene avviato.
 static Icom705Link radioLink;
-static RadioLink *radio705 = &radioLink;
+static QmxLink qmxRadioLink;
+static RadioLink *g_activeRadio = &radioLink;
 
-SettingsPanel settingsPanel(config, &radioLink);
+RadioLink *activeRadioLink() { return g_activeRadio; }
+
+void setActiveRadioType(uint8_t radioType) {
+  g_activeRadio = (radioType == 0) ? (RadioLink *) &radioLink : (RadioLink *) &qmxRadioLink;
+}
+
+SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
 LogPanel logPanel(config);
-ClusterPanel clusterPanel(config, radio705);
+ClusterPanel clusterPanel(config, &g_activeRadio);
 CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
 RotorPanel rotorPanel;
@@ -218,7 +259,7 @@ uint8_t stableRotation(uint8_t candidate, uint8_t current) {
 // locale+UTC, scambio dati, WiFi, Bluetooth, scorciatoia Settaggi) - qui
 // resta solo il punto di aggancio nel loop() principale.
 void drawTopBar() {
-  StatusBar::draw(canvas, config, radioLink);
+  StatusBar::draw(canvas, config, *activeRadioLink());   // v0.90: IC-705 o QMX/RedCorner, qualunque sia attiva
 }
 
 // Gestisce il tap su una voce della sidebar, in modalita' singola o doppia.
@@ -351,6 +392,7 @@ void setup() {
   M5.Display.setBrightness(config.brightness);
   applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
   radioLink.setCivAddr(config.radioCivAddr);
+  setActiveRadioType(config.radioType);   // v0.90: IC-705 o QMX/RedCorner, da SD
 
   // Pairing Loop/Rotore salvato su SD (novità v0.81): solo lo stato in memoria,
   // nessun accesso WiFi/ESP-NOW qui (lo fa espnow_loop_rotor_init(), chiamato
@@ -373,14 +415,20 @@ void setup() {
 
 void loop() {
   M5.update();
+  // Da v0.90 si aggiorna sempre radioLink (IC-705), anche quando QMX/
+  // RedCorner e' il tipo attivo: CW Assist/Doppler restano legati solo
+  // all'IC-705 (vedi commento sopra g_activeRadio) e potrebbero comunque
+  // essere stati collegati in precedenza - update() e' comunque un
+  // no-op/svuota-coda economico se icom705:: non e' stato avviato.
   radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
+  activeRadioLink()->update(); // no-op per QmxLink (parsing nel task USB dedicato)
 
   // WiFi di casa: riconnessione automatica in background (novità v0.82),
   // non bloccante - vedi wifi_mgr.h per il perche' non e' la stessa
   // macchina a stati della Cardputer. poll() avanza un tentativo in
   // corso; ogni ~20s, se staccati, ne avvia uno nuovo (requestReconnect()
   // non fa nulla se il WiFi e' occupato altrove o gia' connesso).
-  bool radioUsesOwnWifi = radioLink.usesOwnWifiNetwork();
+  bool radioUsesOwnWifi = activeRadioLink()->usesOwnWifiNetwork();
   WifiMgr::poll(config, radioUsesOwnWifi);
   static unsigned long lastWifiRetryMs = 0;
   if (!WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {

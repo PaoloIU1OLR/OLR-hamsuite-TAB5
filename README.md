@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.85
+# OLR Suite Tab5 — v0.90
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -101,6 +101,19 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   - Un solo `Icom705Link` condiviso (in `OLR_Suite_Tab5.ino`), passato a
     Cluster e ai futuri moduli (Log, Rotore) tramite l'interfaccia comune
     `RadioLink`. Si collega/scollega dal pannello Settaggi.
+- **Collegamento QRP Labs QMX e RedCorner/uSDX+** (novità v0.90) —
+  `qmx.h`, **PORTATO identico dal file omonimo della Cardputer** (CAT
+  ASCII stile Kenwood TS-480 via USB, stessa infrastruttura USB Host di
+  `radio_icom705.h`) + `radio_qmx_link.h` (adattatore `RadioLink`, come
+  per l'IC-705). Nuovo campo "Tipo radio" in Settaggi (`config.radioType`)
+  sceglie quale radio è attiva — IC-705, QMX o RedCorner (stesso
+  protocollo della QMX, cambia solo il nome mostrato) — una alla volta,
+  come sulla Cardputer; Cluster ("Vai in QRG") funziona con qualunque
+  delle due sia attiva. Il Doppler dei satelliti e l'audio WiFi del CW
+  Assist restano legati solo all'IC-705 (nessun equivalente Kenwood dei
+  comandi CI-V per split/VFO/toni — stessa limitazione della Cardputer,
+  non un gap introdotto qui). Gli Xiegu G90/X6100 della Cardputer **non**
+  sono stati portati: l'utente non li possiede.
 - **Loop Magnetica** (novità v0.60) e **Rotore az/el, controllo manuale**
   (novità v0.60) — `espnow_loop_rotor.h` + `OLR_LoopProto.h` +
   `RotorProto.h`, **PORTATI dal client ESP-NOW della OLR Suite Cardputer
@@ -190,9 +203,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Ripristino radio **a piena fedeltà** dopo lo sgancio Doppler (oggi solo
   la frequenza del VFO selezionato, non l'intera fotografia come sulla
   Cardputer).
-- Collegamento radio **QRP Labs QMX e RedCorner/uSDX+** (protocollo CAT
-  stile Kenwood, `qmx.h` sulla Cardputer): oggi il Tab5 parla solo con
-  l'IC-705. Non un dettaglio: sono due delle radio possedute dall'utente.
+- Collegamento QRP Labs QMX/RedCorner **verificato su hardware vero**:
+  fatto in v0.90 con la stessa infrastruttura USB Host dell'IC-705, ma
+  mai provato con la QMX/il RedCorner reali.
 - Calendario contest WA7BNM (`contestcal.h` sulla Cardputer: feed RSS,
   lista/dettaglio, modo Contest nel Log con scambio+progressivo): non
   ancora portato sul Tab5.
@@ -234,9 +247,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 8. Trim AZ/EL del Rotore (v0.84): verificare su hardware vero che il
    passo di 1.0° per tasto sia pratico in calibrazione, non solo corretto
    a calcolo.
-9. **Decisione in sospeso**: portare `qmx.h` (QRP Labs QMX + RedCorner/
-   uSDX+, CAT stile Kenwood) e/o `contestcal.h` (calendario contest
-   WA7BNM) dalla Cardputer - entrambi verificati presenti e non ancora
-   portati, ma non banali (il primo richiede generalizzare l'interfaccia
-   radio oltre il solo IC-705; il secondo è un pannello nuovo con fetch
-   RSS proprio). In attesa di priorità dall'utente.
+9. Collegamento QMX/RedCorner (v0.90): primo collegamento USB vero,
+   verifica che FA;/MD; arrivino e che "Vai in QRG" dal Cluster funzioni
+   con queste radio come con l'IC-705.
+10. Calendario contest WA7BNM (`contestcal.h` della Cardputer: feed RSS,
+    lista/dettaglio, modo Contest nel Log con scambio+progressivo): da
+    portare - prossimo passo deciso con l'utente (20/11/2026), dopo
+    QMX/RedCorner.

@@ -1,5 +1,6 @@
 // panel_settings.h - nominativo, locatore, rotazione schermo, reti WiFi (4
-// slot, come sul Cardputer), Cluster, collegamento IC-705 (WiFi/USB),
+// slot, come sul Cardputer), Cluster, collegamento radio (IC-705 via
+// WiFi/USB, o da v0.90 QRP Labs QMX/RedCorner via USB - config.radioType),
 // luminosita' e standby. Serve anche da esempio di editing testo con
 // TextInput (tastiera A164 o virtuale touch, vedi text_input.h).
 #pragma once
@@ -8,11 +9,16 @@
 #include "../config.h"
 #include "../text_input.h"
 #include "../radio_icom705_link.h"
+#include "../radio_qmx_link.h"
 #include "../wifi_mgr.h"
 
 class SettingsPanel : public Panel {
 public:
-  SettingsPanel(OlrConfig &cfg, Icom705Link *radio) : cfg_(cfg), radio_(radio) {}
+  // radioIcom/radioQmx: entrambi gli oggetti radio concreti (uno per
+  // tipo), SEMPRE gli stessi due del .ino - radioType (v0.90) decide solo
+  // quale dei due questo pannello collega/scollega/mostra come attivo.
+  SettingsPanel(OlrConfig &cfg, Icom705Link *radioIcom, QmxLink *radioQmx)
+    : cfg_(cfg), radio_(radioIcom), radioQmx_(radioQmx) {}
 
   const char *name() const override { return "Settaggi"; }
 
@@ -43,19 +49,25 @@ public:
     drawField(canvas, 22, "Quota stazione (m)", String(cfg_.stationAltM), y); y += rowH_;
 
     y += 10;
+    static const char *radioTypeNames[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("--- Radio IC-705 ---", 40, y); y += 36;
-    drawRadioModeField(canvas, y); y += rowH_;
-    if (cfg_.radioMode != 2) { // 2 = USB: rete/IP non servono
-      drawField(canvas, 31, "Rete del 705 (SSID)", cfg_.radioSsid, y); y += rowH_;
-      drawField(canvas, 32, "Password rete", cfg_.radioWpass.length() ? "********" : "", y); y += rowH_;
-      if (cfg_.radioMode == 1) { // Rete di casa/hotspot: serve l'IP
-        drawField(canvas, 33, "IP radio", cfg_.radioIp, y); y += rowH_;
+    canvas.drawString(String("--- Radio: ") + radioTypeNames[cfg_.radioType % 3] + " ---", 40, y); y += 36;
+    drawRadioTypeField(canvas, y); y += rowH_;
+    if (cfg_.radioType == 0) { // Solo IC-705 ha WiFi/Remote - QMX/RedCorner sono solo USB
+      drawRadioModeField(canvas, y); y += rowH_;
+      if (cfg_.radioMode != 2) { // 2 = USB: rete/IP non servono
+        drawField(canvas, 31, "Rete del 705 (SSID)", cfg_.radioSsid, y); y += rowH_;
+        drawField(canvas, 32, "Password rete", cfg_.radioWpass.length() ? "********" : "", y); y += rowH_;
+        if (cfg_.radioMode == 1) { // Rete di casa/hotspot: serve l'IP
+          drawField(canvas, 33, "IP radio", cfg_.radioIp, y); y += rowH_;
+        }
       }
+      drawField(canvas, 34, "Utente radio (Remote)", cfg_.radioUser, y); y += rowH_;
+      drawField(canvas, 35, "Password radio", cfg_.radioPass.length() ? "********" : "", y); y += rowH_;
+    } else {
+      yModeRow_ = yField31_ = yField32_ = yField33_ = yField34_ = yField35_ = -1; // niente da toccare qui
     }
-    drawField(canvas, 34, "Utente radio (Remote)", cfg_.radioUser, y); y += rowH_;
-    drawField(canvas, 35, "Password radio", cfg_.radioPass.length() ? "********" : "", y); y += rowH_;
     drawConnectRow(canvas, y); y += rowH_;
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -97,6 +109,7 @@ public:
 private:
   OlrConfig &cfg_;
   Icom705Link *radio_;
+  QmxLink *radioQmx_;
   int editingField_ = -1;
   String buf_;
   static constexpr int rowH_ = 56;
@@ -122,7 +135,7 @@ private:
 
   // y di inizio di ogni riga cliccabile della sezione radio, aggiornato a
   // ogni draw() cosi' onTouch() puo' confrontare la y toccata.
-  int yModeRow_ = -1, yField31_ = -1, yField32_ = -1, yField33_ = -1,
+  int yTypeRow_ = -1, yModeRow_ = -1, yField31_ = -1, yField32_ = -1, yField33_ = -1,
       yField34_ = -1, yField35_ = -1, yConnectRow_ = -1;
 
   String *fieldRef(int fieldId) {
@@ -184,7 +197,23 @@ private:
     configSave(cfg_);
   }
 
+  // Tipo di radio attiva (novità v0.90): 0=IC-705, 1=QMX, 2=RedCorner -
+  // vedi config.h. Avvisa il .ino (setActiveRadioType(), dichiarata
+  // prima dell'#include di questo file) cosi' Cluster e la barra di
+  // stato vedono subito la radio giusta, non solo al prossimo riavvio.
+  void cycleRadioType() {
+    cfg_.radioType = (cfg_.radioType + 1) % 3;
+    configSave(cfg_);
+    setActiveRadioType(cfg_.radioType);
+  }
+
   void toggleRadioConnect() {
+    if (cfg_.radioType != 0) {   // QMX o RedCorner: stesso motore Kenwood, nessuna config da preparare
+      if (!radioQmx_) return;
+      if (radioQmx_->busy() || radioQmx_->isConnected()) { radioQmx_->disconnect(); return; }
+      radioQmx_->begin();
+      return;
+    }
     if (!radio_) return;
     if (radio_->busy() || radio_->isConnected()) { radio_->disconnect(); return; }
     // Modo "Rete di casa": il collegamento alla radio si aspetta il WiFi
@@ -257,6 +286,20 @@ private:
     configSave(cfg_);
   }
 
+  // Tipo di radio collegata (novità v0.90): IC-705 (WiFi o USB, CI-V) o
+  // QMX/RedCorner (solo USB, CAT Kenwood - stesso motore qmx.h, cambia
+  // solo il nome mostrato). La Cardputer ha anche Xiegu G90/X6100, non
+  // portati qui (l'utente non li possiede) - vedi config.h.
+  void drawRadioTypeField(M5Canvas &canvas, int y) {
+    yTypeRow_ = y;
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString("Tipo radio", 40, y);
+    canvas.setTextColor(Theme::COL_TEXT);
+    static const char *labels[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
+    canvas.drawString(labels[cfg_.radioType % 3], 420, y);
+  }
+
   void drawRadioModeField(M5Canvas &canvas, int y) {
     yModeRow_ = y;
     canvas.setTextSize(Theme::TXT_BODY);
@@ -272,22 +315,26 @@ private:
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.drawString("Radio", 40, y);
-    bool connected = radio_ && radio_->isConnected();
-    bool busy = radio_ && radio_->busy() && !connected;
+    bool kenwood = cfg_.radioType != 0;
+    bool connected = kenwood ? (radioQmx_ && radioQmx_->isConnected()) : (radio_ && radio_->isConnected());
+    bool busy = (kenwood ? (radioQmx_ && radioQmx_->busy()) : (radio_ && radio_->busy())) && !connected;
     canvas.setTextColor(connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_TEXT));
     String txt = "[ COLLEGA ]";
     if (connected) txt = "COLLEGATA - [ SCOLLEGA ]";
-    else if (busy) txt = String(radio_->stateText()) + " - [ ANNULLA ]";
-    else if (radio_ && radio_->lastError() != 0) txt = String(radio_->errorText()) + " - [ RIPROVA ]";
+    else if (busy) txt = String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + " - [ ANNULLA ]";
+    else if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) txt = String(radioQmx_->errorText()) + " - [ RIPROVA ]";
+    else if (!kenwood && radio_ && radio_->lastError() != 0) txt = String(radio_->errorText()) + " - [ RIPROVA ]";
     canvas.drawString(txt, 420, y);
   }
 
   // onTouch non puo' usare solo "riga fissa" per la sezione radio (i campi
-  // 31/32/33 appaiono/scompaiono secondo radioMode): qui confrontiamo la y
-  // toccata con quella memorizzata da draw() per ciascun campo.
+  // 31/32/33 appaiono/scompaiono secondo radioMode, e da v0.90 l'intera
+  // sotto-sezione IC-705 secondo radioType): qui confrontiamo la y toccata
+  // con quella memorizzata da draw() per ciascun campo.
   void onTouchRadioSection(int y) {
     const int tol = rowH_ / 2;
     auto near = [&](int ry) { return ry >= 0 && abs(y - ry) < tol; };
+    if (near(yTypeRow_)) { cycleRadioType(); return; }
     if (near(yModeRow_)) { cycleRadioMode(); return; }
     if (near(yField31_)) { startEdit(31); return; }
     if (near(yField32_)) { startEdit(32); return; }

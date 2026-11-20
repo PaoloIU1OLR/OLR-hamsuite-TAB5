@@ -38,6 +38,7 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "WIFI3_PASS") cfg.wifi[2].pass = val;
   else if (key == "WIFI4_SSID") cfg.wifi[3].ssid = val;
   else if (key == "WIFI4_PASS") cfg.wifi[3].pass = val;
+  else if (key == "RTYPE") cfg.radioType = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "RMODE") cfg.radioMode = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "RSSID") cfg.radioSsid = val;
   else if (key == "RWPASS") cfg.radioWpass = val;
@@ -115,6 +116,7 @@ bool configSave(const OlrConfig &cfg) {
     f.printf("WIFI%d_SSID=%s\n", i + 1, cfg.wifi[i].ssid.c_str());
     f.printf("WIFI%d_PASS=%s\n", i + 1, cfg.wifi[i].pass.c_str());
   }
+  f.printf("RTYPE=%u\n", cfg.radioType);
   f.printf("RMODE=%u\n", cfg.radioMode);
   f.printf("RSSID=%s\n", cfg.radioSsid.c_str());
   f.printf("RWPASS=%s\n", cfg.radioWpass.c_str());

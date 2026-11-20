@@ -23,9 +23,20 @@ struct OlrConfig {
   static const int MAX_WIFI_SLOTS = 4;
   WifiSlot wifi[MAX_WIFI_SLOTS];
 
+  // Tipo di radio collegata (novità v0.90): 0=IC-705 (WiFi o USB, CI-V),
+  // 1=QRP Labs QMX (USB, CAT stile Kenwood), 2=RedCorner/(tr)uSDX (stesso
+  // CAT Kenwood della QMX - l'utente possiede anche questo, vedi qmx.h).
+  // La Cardputer ha un concetto analogo (RT_IC705/RT_XIEGU_G90/
+  // RT_XIEGU_X6100/RT_QMX/RT_TRUSDX, 5 valori) ma qui NON e' la stessa
+  // numerazione: gli Xiegu non sono stati portati (l'utente non li
+  // possiede) - occhio se si copia questo campo a mano da un config.txt
+  // della Cardputer, non e' compatibile 1:1 come gli altri campi radio.
+  uint8_t radioType = 0;
+
   // IC-705: stessi campi e stesse chiavi su SD della OLR Suite Cardputer
   // (icom705::Config in radio_icom705.h), cosi' la SD resta intercambiabile.
   // radioMode: 0=AP del 705, 1=Rete di casa/hotspot, 2=USB (cavo, CI-V diretto)
+  // Usato solo quando radioType==0 (IC-705) - QMX/RedCorner sono solo USB.
   uint8_t radioMode = 0;
   String radioSsid;     // rete creata dal 705 in modo AP
   String radioWpass;

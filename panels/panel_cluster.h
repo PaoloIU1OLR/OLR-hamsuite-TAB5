@@ -34,15 +34,20 @@ struct ClusterSpot {
 
 class ClusterPanel : public Panel {
 public:
-  // radio: puo' essere nullptr se nessuna radio e' ancora collegata -
-  // il pulsante "Vai in QRG" semplicemente non compare in quel caso.
-  ClusterPanel(OlrConfig &cfg, RadioLink *radio = nullptr) : cfg_(cfg), radio_(radio) {}
+  // radioSlot: puntatore a UN puntatore RadioLink* (non direttamente alla
+  // radio) - novità v0.90, serve perche' da quella versione la radio
+  // "attiva" puo' cambiare a runtime (IC-705 o QMX/RedCorner, vedi
+  // activeRadioLink() nel .ino): il Cluster deve vedere sempre quella
+  // giusta, non quella in uso al momento della costruzione. *radioSlot_
+  // puo' essere nullptr se nessuna radio e' ancora collegata - il
+  // pulsante "Vai in QRG" semplicemente non compare in quel caso.
+  ClusterPanel(OlrConfig &cfg, RadioLink **radioSlot = nullptr) : cfg_(cfg), radio_(radioSlot) {}
 
   const char *name() const override { return "Cluster / POTA-SOTA"; }
 
   // Il Cluster parla via telnet: se il WiFi si e' staccato, ritenta in
   // background aprendo questo pannello (non blocca: vedi wifi_mgr.h, v0.82).
-  void onEnter() override { WifiMgr::requestReconnect(cfg_, radio_ && radio_->usesOwnWifiNetwork()); }
+  void onEnter() override { WifiMgr::requestReconnect(cfg_, radio() && radio()->usesOwnWifiNetwork()); }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
   }
@@ -89,9 +94,9 @@ public:
       return;
     }
 
-    if (hit(x, y, qrgBtnX_, qrgBtnY_, qrgBtnW_, qrgBtnH_) && radio_ && radio_->isConnected()) {
+    if (hit(x, y, qrgBtnX_, qrgBtnY_, qrgBtnW_, qrgBtnH_) && radio() && radio()->isConnected()) {
       if (selected_ >= 0 && selected_ < (int) filtered.size()) {
-        radio_->setFrequencyHz(filtered[(size_t) selected_].freqKHz * 1000.0);
+        radio()->setFrequencyHz(filtered[(size_t) selected_].freqKHz * 1000.0);
       }
     }
   }
@@ -111,7 +116,8 @@ public:
 
 private:
   OlrConfig &cfg_;
-  RadioLink *radio_;
+  RadioLink **radio_;   // puntatore al puntatore "radio attiva" nel .ino (v0.90)
+  RadioLink *radio() const { return radio_ ? *radio_ : nullptr; }
   WiFiClient client_;
   std::vector<ClusterSpot> spots_;
   String rxBuf_;      // accumulo per il parsing riga-per-riga
@@ -281,7 +287,7 @@ private:
                                     : (cfg_.clusterHost.length() ? (cfg_.clusterHost + ":" + String(cfg_.clusterPort)) : "(host non impostato - tocca qui)");
     canvas.drawString(shownHost, hostFieldX_, hostFieldY_ + 10);
 
-    if (radio_ && radio_->isConnected()) {
+    if (radio() && radio()->isConnected()) {
       canvas.fillRoundRect(qrgBtnX_, qrgBtnY_, qrgBtnW_, qrgBtnH_, 8, Theme::COL_ACCENT_DIM);
       canvas.setTextColor(Theme::COL_ACCENT);
       canvas.drawString("Vai in QRG", qrgBtnX_ + 10, qrgBtnY_ + 10);
