@@ -1,28 +1,37 @@
 // panel_sat.h - Satelliti (passaggi, tracking, Doppler, calibrazione e invio al Rotore),
-// PORTATO dalla OLR Suite Cardputer v2.8: il motore e' sat_core.h (vedi lì per cosa e'
-// identico all'originale e cosa NON e' ancora stato portato - in breve: tutto tranne il
-// pilotaggio automatico della frequenza radio durante il tracking).
+// PORTATO dalla OLR Suite Cardputer v2.8: il motore e' sat_core.h. Da v0.70 il Doppler e'
+// anche AGGANCIATO ALLA RADIO (sat_doppler.h), usando lo stesso radioLink/Icom705Link
+// condiviso con Cluster - non un collegamento CAT dedicato ai satelliti.
 //
 // Flusso (come sulla Cardputer, adattato al touch):
 //  1. "Passaggi": lista dei prossimi passaggi (24h), "Cerca passaggi" per calcolarla,
 //     "Aggiorna TLE" per scaricarli da Celestrak. Tocca un passaggio per entrare nel tracking.
-//  2. "Tracking": AZ/EL/Doppler correnti del satellite scelto. Se il Rotore e' agganciato e la
-//     base NON e' orientata per questo passaggio (centro-arco diverso da quello calibrato),
-//     chiede di ruotare il treppiede verso il bearing proposto e di confermare; poi manda
-//     l'intero passaggio al rotore in un colpo solo (RCMD_PASS_LOAD) - il rotore lo segue da
-//     solo. Se la base e' gia' orientata bene, lo manda subito, come sulla Cardputer.
+//  2. "Tracking": AZ/EL correnti del satellite scelto, selezione del transponder, e due
+//     agganci INDIPENDENTI:
+//     - Radio (sat_doppler.h): "Aggancia" sposta la radio in split RX/TX sul transponder
+//       scelto e la segue in Doppler 4 volte al secondo; sui lineari parte in "ricerca"
+//       (segui a mano l'RX, il TX viene agganciato di conseguenza) e si passa a "Blocca" una
+//       volta trovato il segnale. "Sgancia" ripristina (approssimato: solo la frequenza del
+//       VFO selezionato - vedi sat_doppler.h per i dettagli e il perche').
+//     - Rotore (sat_core.h + espnow_loop_rotor.h): se agganciato e la base NON e' orientata
+//       per questo passaggio, chiede di ruotare il treppiede e confermare; poi manda l'intero
+//       passaggio in un colpo solo (RCMD_PASS_LOAD) - il rotore lo segue da solo.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
 #include "../sat_core.h"
+#include "../sat_doppler.h"
 #include "../config.h"
+#include "../radio_icom705_link.h"
 #include <M5Unified.h>
 #include <time.h>
 #include <math.h>
 
 class SatPanel : public Panel {
 public:
-  explicit SatPanel(OlrConfig &cfg) : cfg_(cfg) {}
+  // radio puo' essere nullptr (nessun collegamento IC-705 impostato): in quel caso il
+  // tracking funziona comunque, solo senza Doppler automatico sulla radio.
+  SatPanel(OlrConfig &cfg, Icom705Link *radio) : cfg_(cfg), radio_(radio) {}
 
   const char *name() const override { return "Satelliti"; }
 
@@ -69,10 +78,12 @@ public:
     }
     satcore::predTick();
     satcore::rotorTrackTick();
+    if (radio_) satdop::step(*radio_);
   }
 
 private:
   OlrConfig &cfg_;
+  Icom705Link *radio_;
   bool inited_ = false;
   int tab_ = 0;
   bool favOnly_ = false;
@@ -162,6 +173,11 @@ private:
 
   // Entra nel tracking per il passaggio scelto - stessa logica di enterTracking() Cardputer.
   void selectPass(int passSlot) {
+    // Se la radio e' agganciata in Doppler su un satellite/transponder, va sganciata PRIMA
+    // di cambiare satellite tracciato: trkDopK() usa satcore::trkSat() corrente, quindi un
+    // aggancio rimasto attivo continuerebbe a correggere la frequenza sul satellite sbagliato.
+    if (radio_ && satdop::engState() != satdop::ENG_OFF) satdop::disengage(*radio_);
+    satcore::trkXp() = 0;
     satcore::trkSat() = satcore::passes()[passSlot].sat;
     satcore::trkComputeTrack();
     if (rotornow::isPaired()) {
@@ -217,21 +233,61 @@ private:
                  : "TERMINATO";
     canvas.drawString(phase + "   El.max " + String(satcore::trkPass().maxEl, 0) + "\xB0", 20, y + 44);
 
-    // Doppler (solo informativo, per ora - vedi sat_core.h: non ancora inviato alla radio)
-    double k;
-    if (have && satcore::trkDopK(k)) {
-      int xi = satcore::trkXpIndex(satcore::trkXp());
-      if (xi >= 0) {
-        const satcore::Xpdr &xp = satcore::xps()[xi];
-        double dn = (xp.dnLo + xp.dnHi) / 2.0;
-        double rx = dn * k;
-        canvas.drawString("Transponder " + String(xp.label) + "   downlink corretto (Doppler): " +
-                               String(rx / 1e6, 4) + " MHz",
-                           20, y + 68);
+    // Selettore transponder (</>) + Doppler + stato radio
+    int xpN = satcore::trkXpCount();
+    int xi = xpN > 0 ? satcore::trkXpIndex(satcore::trkXp() % (xpN ? xpN : 1)) : -1;
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    if (xi >= 0) {
+      const satcore::Xpdr &xp = satcore::xps()[xi];
+      canvas.fillRoundRect(20, y + 60, 44, 40, 6, Theme::COL_ACCENT_DIM);
+      canvas.drawString("<", 36, y + 68);
+      canvas.fillRoundRect(320, y + 60, 44, 40, 6, Theme::COL_ACCENT_DIM);
+      canvas.drawString(">", 336, y + 68);
+      canvas.drawString("Transponder " + String(xp.label) + " (" + String(xp.type == satcore::XP_FM ? "FM" : xp.type == satcore::XP_LIN ? "LIN" : "LINN") + ")",
+                         74, y + 68);
+      double k;
+      if (have && satcore::trkDopK(k)) {
+        double dn = (xp.type == satcore::XP_FM) ? xp.dnLo : (satdop::linLocked() ? satdop::trkDnSat() : (xp.dnLo + xp.dnHi) / 2.0);
+        canvas.setTextSize(Theme::TXT_SMALL);
+        canvas.setTextColor(Theme::COL_TEXT_DIM);
+        canvas.drawString("downlink corretto: " + String(dn * k / 1e6, 4) + " MHz   uplink corretto: " +
+                               String(satcore::trkUpFor(xp, dn) / k / 1e6, 4) + " MHz",
+                           20, y + 104);
       }
+    } else {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Nessun transponder per questo satellite.", 20, y + 68);
     }
 
-    int rowY = y + 100;
+    // Radio: aggancio Doppler (sat_doppler.h) - indipendente dal Rotore
+    int rrY = y + 128;
+    if (!radio_ || !radio_->isConnected()) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString("Radio non collegata - vai in Settaggi per il Doppler automatico.", 20, rrY);
+    } else if (satdop::engState() == satdop::ENG_OFF) {
+      canvas.fillRoundRect(20, rrY, 220, 48, 8, Theme::COL_ACCENT_DIM);
+      canvas.setTextColor(Theme::COL_TEXT);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString("Aggancia radio (Doppler)", 32, rrY + 14);
+    } else {
+      bool fm = xi >= 0 && satcore::xps()[xi].type == satcore::XP_FM;
+      canvas.fillRoundRect(20, rrY, 180, 48, 8, 0x3A2A1E);
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString("Sgancia radio", 36, rrY + 14);
+      if (!fm) {
+        canvas.fillRoundRect(220, rrY, 180, 48, 8, satdop::linLocked() ? Theme::COL_OK : Theme::COL_ACCENT_DIM);
+        canvas.setTextColor(satdop::linLocked() ? Theme::COL_BG : Theme::COL_TEXT);
+        canvas.drawString(satdop::linLocked() ? "Bloccato (sblocca)" : "Blocca su RX", 232, rrY + 14);
+      }
+      canvas.setTextColor(satdop::engState() == satdop::ENG_ON ? Theme::COL_OK : Theme::COL_WARN);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString(satdop::msg(), 420, rrY + 18);
+    }
+
+    int rowY = y + 190;
     if (rotornow::isPaired() && !rotornow::calibrated() && rotornow::trackedSatId() == satcore::trkSat()) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_BODY);
@@ -269,9 +325,24 @@ private:
   void onTouchTracking(int x, int y) {
     if (!satcore::trkPassOk()) return;
     int y2 = 110;
-    const satcore::Sat &s = satcore::sats()[satcore::trkSat()];
-    (void)s;
-    int rowY = y2 + 100;
+
+    int xpN = satcore::trkXpCount();
+    if (hit(x, y, 20, y2 + 60, 44, 40) && xpN > 0) { satcore::trkXp() = (satcore::trkXp() + xpN - 1) % xpN; satdop::linLocked() = false; return; }
+    if (hit(x, y, 320, y2 + 60, 44, 40) && xpN > 0) { satcore::trkXp() = (satcore::trkXp() + 1) % xpN; satdop::linLocked() = false; return; }
+
+    int rrY = y2 + 128;
+    int xi = xpN > 0 ? satcore::trkXpIndex(satcore::trkXp() % xpN) : -1;
+    if (radio_ && radio_->isConnected()) {
+      if (satdop::engState() == satdop::ENG_OFF) {
+        if (hit(x, y, 20, rrY, 220, 48) && xi >= 0) { satdop::engageStart(*radio_, xi); return; }
+      } else {
+        if (hit(x, y, 20, rrY, 180, 48)) { satdop::disengage(*radio_); return; }
+        bool fm = xi >= 0 && satcore::xps()[xi].type == satcore::XP_FM;
+        if (!fm && hit(x, y, 220, rrY, 180, 48)) { satdop::linLocked() = !satdop::linLocked(); return; }
+      }
+    }
+
+    int rowY = y2 + 190;
     if (rotornow::isPaired() && !rotornow::calibrated() && rotornow::trackedSatId() == satcore::trkSat()) {
       if (hit(x, y, 20, rowY + 40, 260, 56)) {
         rotornow::calibCenterAz() = calibTargetAz_;

@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.70
+// OLR Suite Tab5 - v0.80
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -30,6 +30,21 @@
 // passaggio al rotore) NON e' stato portato: resta disponibile dall'app web
 // che il rotore stesso serve su http://192.168.4.1/app (vedi
 // ESPNOW_Rotore_HTTP.ino), usabile da telefono indipendentemente dal Tab5.
+// Novita' v0.70: Satelliti (SGP4/TLE/ricerca passaggi/satellite DEMO/
+// Doppler calcolato), PORTATI dal motore della Cardputer v2.8 (sat_core.h
+// = sgp4lite.h/gps.h verbatim + logica .ino, pannello Satelliti con
+// schede Passaggi/Tracking). Calibrazione e invio automatico al Rotore
+// (RCMD_PASS_LOAD) riusando espnow_loop_rotor.h. Il Doppler calcolato
+// non era ancora inviato alla radio.
+// Novita' v0.80: il Doppler calcolato in v0.70 e' ora AGGANCIATO ALLA
+// RADIO (sat_doppler.h, adattato da dopplerStep()/engState della
+// Cardputer - vedi commento in testa al file per le differenze), tramite
+// lo stesso radioLink/Icom705Link condiviso con Cluster (nuovi comandi
+// CI-V: split, VFO selezionato/non selezionato, scambio A/B, toni, in
+// radio_icom705_link.h). Selettore transponder e aggancia/sgancia/blocca
+// nel pannello Satelliti. Ripristino della radio dopo lo sgancio
+// SEMPLIFICATO (solo la frequenza del VFO selezionato, non l'intera
+// fotografia come sulla Cardputer) - vedi sat_doppler.h.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -81,7 +96,7 @@ ClusterPanel clusterPanel(config, radio705);
 CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
 RotorPanel rotorPanel;
-SatPanel satPanel(config);
+SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluster/CW Assist
 
 Panel *panels[] = {
   &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel

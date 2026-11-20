@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.70
+# OLR Suite Tab5 — v0.80
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -118,30 +118,34 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     sull'originale), filtro "Solo preferiti", lista con AOS/durata/El.max,
     tocca una riga per entrare nel tracking.
   - **Tracking**: AZ/EL/range correnti, conto alla rovescia AOS/LOS,
-    El.max, downlink corretto per Doppler del transponder selezionato
-    (solo informativo: **non ancora inviato alla radio**, vedi sotto).
-    Se il Rotore è agganciato: calcola il centro-arco del passaggio
-    (stesso algoritmo dell'app web del rotore), e se la base non è
-    orientata per questo passaggio chiede di ruotare il TREPPIEDE (non i
-    servi) e di confermare — poi manda l'intero passaggio in un colpo
-    solo (`RCMD_PASS_LOAD`, come l'originale): da lì il rotore lo segue
-    da solo, libero il link ESP-NOW/radio per altro. Riutilizza
-    `rotornow::` (stesso motore del pairing manuale) con calibrazione
-    (inversione azimut, trim) persistente tra un passaggio e l'altro.
+    El.max, selettore transponder (◀/▶). Se il Rotore è agganciato: calcola
+    il centro-arco del passaggio (stesso algoritmo dell'app web del
+    rotore), e se la base non è orientata per questo passaggio chiede di
+    ruotare il TREPPIEDE (non i servi) e di confermare — poi manda
+    l'intero passaggio in un colpo solo (`RCMD_PASS_LOAD`, come
+    l'originale): da lì il rotore lo segue da solo. Riutilizza `rotornow::`
+    (stesso motore del pairing manuale) con calibrazione (inversione
+    azimut, trim) persistente tra un passaggio e l'altro.
   - Satellite **DEMO** (nessun TLE necessario, passaggio sintetico ogni
     volta che serve, ~8 minuti dopo ~12s): per provare Rotore/tracking a
     comando, identico all'originale.
-  - **NON ancora portato** (per scelta, non per svista — vedi `sat_core.h`
-    per i dettagli): il pilotaggio **automatico** della frequenza radio
-    durante il tracking (ricerca nel transponder lineare, aggiornamento
-    continuo del CI-V, ripristino VFO a fine passaggio — `dopplerStep()`/
-    `engState` sulla Cardputer). Il fattore/la frequenza Doppler sono già
-    calcolati (`trkDopK()`/`trkUpFor()`) e mostrati in pannello: manca
-    solo il collegamento al `radioLink` condiviso (lo stesso usato da
-    Cluster per "Vai in QRG" — il motore CAT è un servizio generale della
-    suite, non specifico dei satelliti, vedi nota sotto) per inviarla in
-    automatico. Non portati nemmeno `cwactx.h`-style niceties specifici
-    satellite (nessuno presente in origine oltre a quanto sopra).
+  - **Doppler agganciato alla radio** (novità v0.80) — `sat_doppler.h`,
+    **ADATTATO** da `dopplerStep()`/`engState` della Cardputer (non
+    identico: vedi il file per il perché). "Aggancia radio (Doppler)" nel
+    pannello Satelliti porta la radio in split RX/TX sul transponder
+    scelto e la segue 4 volte/secondo; sui lineari parte in **ricerca**
+    (si segue a mano l'RX, il TX viene agganciato di conseguenza) e si
+    passa a **Blocca** una volta trovato il segnale. Usa lo stesso
+    `radioLink`/`Icom705Link` condiviso con Cluster — nuovi comandi CI-V
+    aggiunti in `radio_icom705_link.h` (split, VFO selezionato/non
+    selezionato, scambio A/B per i toni, tono/tone-squelch). "Sgancia
+    radio" **ripristina in modo semplificato**: solo la frequenza del VFO
+    selezionato al momento dell'aggancio, non l'intera fotografia
+    (VFO B/filtro/split/toni con verifica di lettura) della Cardputer —
+    controllare la radio prima di trasmettere dopo lo sgancio.
+    Se si cambia satellite mentre la radio è agganciata, viene sganciata
+    automaticamente prima (altrimenti continuerebbe a correggere sul
+    satellite sbagliato).
   - Quota stazione (altitudine) non ancora in Settaggi: default 0 m.
   - Download TLE sincrono e bloccante: richiede WiFi già connesso (non
     coordinato automaticamente con Cluster/ESP-NOW come sulla Cardputer).
@@ -160,8 +164,11 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   sul Tab5/ESP32-P4).
 - Satelliti **verificati** (nessun TLE/SGP4/pass-search testato su
   hardware vero — stesso motore della Cardputer, ma mai compilato qui).
-- Doppler **automatico sulla radio** durante il tracking (calcolato, non
-  ancora inviato — vedi sopra).
+- Doppler sulla radio **verificato** (comandi CI-V nuovi, mai provati su
+  un IC-705 vero — vedi `sat_doppler.h`).
+- Ripristino radio **a piena fedeltà** dopo lo sgancio Doppler (oggi solo
+  la frequenza del VFO selezionato, non l'intera fotografia come sulla
+  Cardputer).
 - Pairing Loop/Rotore salvato su SD tra un riavvio e l'altro.
 - Quota stazione in Settaggi (per ora fissa a 0 m nel calcolo satelliti).
 
@@ -183,7 +190,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
    canale) una volta ascoltato un segnale CW vero.
 4. Primo pairing vero con le ESP32 di Loop e Rotore, poi un passaggio
    satellitare vero (anche solo col satellite DEMO per cominciare).
-5. Agganciare il Doppler calcolato in Satelliti al `radioLink` condiviso
-   (stesso motore CAT usato da Cluster/Log), cosi' la radio segue in
-   automatico durante il tracking come sulla Cardputer.
-6. Quota stazione in Settaggi (oggi fissa a 0 m nel calcolo satelliti).
+5. Primo aggancio Doppler vero con l'IC-705 (SO-50/AO-91 FM sono un buon
+   inizio): verificare che split/VFO/toni arrivino come previsto.
+6. Se serve piena fedeltà: estendere il ripristino radio dopo lo sgancio
+   a tutta la fotografia (VFO B, filtro, split, toni, con verifica di
+   lettura) come sulla Cardputer - oggi solo la frequenza del VFO
+   selezionato.
+7. Quota stazione in Settaggi (oggi fissa a 0 m nel calcolo satelliti).
