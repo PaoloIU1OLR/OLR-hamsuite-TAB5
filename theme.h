@@ -20,7 +20,11 @@ namespace Theme {
   // Barra laterale moduli (sempre visibile, tap per cambiare pannello attivo)
   constexpr int SIDEBAR_W = 220;
 
-  // Barra di stato in alto (ora UTC, WiFi, batteria) - comune a tutti i pannelli
+  // Barra di stato IN ALTO (vedi status_bar.h): ora locale + UTC, scambio
+  // dati, WiFi, Bluetooth, scorciatoia Settaggi - sempre visibile, comune
+  // a tutti i pannelli. Prima della v0.83 questo spazio era riservato ma
+  // disegnato in fondo allo schermo (drawTopBar() nel .ino, nome storico
+  // non più corretto dopo lo spostamento).
   constexpr int TOPBAR_H = 56;
 
   // Colori (stile scuro, alto contrasto, leggibile anche con sole diretto in POTA)

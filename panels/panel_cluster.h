@@ -16,6 +16,7 @@
 #include "../text_input.h"
 #include "../radio_link.h"
 #include "../wifi_mgr.h"
+#include "../activity.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <vector>
@@ -169,6 +170,7 @@ private:
   void pump() {
     if (!client_.connected()) return;
     while (client_.available()) {
+      netActivity::markCluster();   // v0.83: per l'iconina "scambio dati" della barra di stato
       char c = (char) client_.read();
       if (c == '\n') {
         rxBuf_.trim();

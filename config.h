@@ -46,6 +46,17 @@ struct OlrConfig {
   // 1 = Orizzontale bloccata, 2 = Verticale bloccata.
   uint8_t rotationMode = 0;
 
+  // Fuso orario locale (novità v0.83), offset fisso in minuti da UTC (es.
+  // +60 = UTC+1), per l'ora locale nella barra di stato. Nessun cambio
+  // automatico ora legale/solare - va aggiornato a mano quando serve.
+  int16_t utcOffsetMin = 0;
+
+  // Bluetooth acceso/spento (novità v0.83): non lo usa ancora nessun
+  // modulo della suite (come sulla Cardputer), ma la barra di stato lo
+  // mostra e lo accende/spegne per davvero (btStart()/btStop()), pronto
+  // per un uso futuro invece di essere un'iconina finta.
+  bool btEnabled = false;
+
   // Pairing ESP-NOW di Loop/Rotore (novità v0.81) e calibrazione
   // meccanica del Rotore: stesse chiavi SD della Cardputer (LOOPMAC/
   // ROTORMAC/ROTORTRIM/ROTORELTRIM/ROTORAZREV) - caricate in

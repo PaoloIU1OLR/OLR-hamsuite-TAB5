@@ -32,6 +32,7 @@ public:
     drawField(canvas, 0, "Nominativo", cfg_.callsign, y); y += rowH_;
     drawField(canvas, 1, "Locatore",   cfg_.locator,  y); y += rowH_;
     drawRotationField(canvas, y); y += rowH_;
+    drawUtcOffsetField(canvas, y); y += rowH_;
     for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
       String label = "WiFi " + String(i + 1) + " SSID";
       drawField(canvas, 10 + i, label.c_str(), cfg_.wifi[i].ssid, y);
@@ -66,12 +67,13 @@ public:
     if (editingField_ >= 0) { commitEdit(); return; }
     int row = (y - 100) / rowH_;
     if (row == 2) { cycleRotation(); return; }
-    if (row >= 0 && row <= 8) {
+    if (row == 3) { cycleUtcOffset(); return; }
+    if (row >= 0 && row <= 9) {
       int fieldId = rowFieldId(row);
       if (fieldId >= 0) startEdit(fieldId);
       return;
     }
-    // Oltre la riga 8 (Cluster porta) c'e' la sezione radio, le cui righe
+    // Oltre la riga 9 (Cluster porta) c'e' la sezione radio, le cui righe
     // si spostano secondo radioMode: confrontiamo la y reale.
     onTouchRadioSection(y);
   }
@@ -99,18 +101,19 @@ private:
   static constexpr int rowH_ = 56;
 
   // Righe in ordine di disegno: 0=nominativo,1=locatore,2=rotazione,
-  // 3..6=wifi,7=cluster host,8=cluster porta,9=radio modo,10=radio
-  // ssid,11=radio wpass,(12=radio ip solo se modo Rete),poi utente,
-  // password,connetti. Per via dei campi che appaiono/scompaiono secondo
-  // radioMode, il tocco e' instradato per fieldId invece di ricalcolare
-  // l'indice di riga esatto: vedi drawField/drawRadioModeField/
-  // drawConnectRow, che memorizzano la y di ciascun campo cliccabile.
+  // 3=fuso orario locale (novità v0.83, per la barra di stato),
+  // 4..7=wifi,8=cluster host,9=cluster porta,poi radio modo/ssid/wpass/
+  // (ip solo se modo Rete)/utente/password/connetti. Per via dei campi
+  // che appaiono/scompaiono secondo radioMode, il tocco e' instradato per
+  // fieldId invece di ricalcolare l'indice di riga esatto: vedi
+  // drawField/drawRadioModeField/drawConnectRow, che memorizzano la y di
+  // ciascun campo cliccabile.
   int rowFieldId(int row) {
     if (row == 0) return 0;
     if (row == 1) return 1;
-    if (row >= 3 && row <= 6) return 10 + (row - 3);
-    if (row == 7) return 20;
-    if (row == 8) return 21;
+    if (row >= 4 && row <= 7) return 10 + (row - 4);
+    if (row == 8) return 20;
+    if (row == 9) return 21;
     return -1; // righe radio: gestite da hitRow_ (vedi draw*)
   }
 
@@ -223,6 +226,29 @@ private:
     canvas.setTextColor(Theme::COL_TEXT);
     const char *labels[3] = {"Automatica (sensore)", "Orizzontale (bloccata)", "Verticale (bloccata)"};
     canvas.drawString(labels[cfg_.rotationMode % 3], 420, y);
+  }
+
+  // Fuso orario locale (novità v0.83): offset fisso in minuti da UTC, usato
+  // dalla barra di stato per mostrare l'ora locale accanto a quella UTC.
+  // Scelto apposta un offset fisso invece di un fuso IANA vero: niente
+  // cambio automatico ora legale/solare (semplificazione dichiarata, come
+  // altre di questo progetto) - va aggiornato a mano due volte l'anno dove
+  // serve. Passo di 30 minuti per coprire anche i fusi non multipli di 1h.
+  void drawUtcOffsetField(M5Canvas &canvas, int y) {
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString("Fuso orario locale", 40, y);
+    canvas.setTextColor(Theme::COL_TEXT);
+    int off = cfg_.utcOffsetMin;
+    char buf[24];
+    snprintf(buf, sizeof(buf), "UTC%s%d:%02d", off >= 0 ? "+" : "-", abs(off) / 60, abs(off) % 60);
+    canvas.drawString(buf, 420, y);
+  }
+
+  void cycleUtcOffset() {
+    cfg_.utcOffsetMin += 30;
+    if (cfg_.utcOffsetMin > 14 * 60) cfg_.utcOffsetMin = -12 * 60; // range UTC-12..UTC+14
+    configSave(cfg_);
   }
 
   void drawRadioModeField(M5Canvas &canvas, int y) {

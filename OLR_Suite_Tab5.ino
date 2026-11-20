@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.82
+// OLR Suite Tab5 - v0.83
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -63,6 +63,17 @@
 // loop(). I dati di reti WiFi e accesso radio erano gia' persistenti
 // come sulla Cardputer fin dalla v0.40 (stesse chiavi SD) - qui si
 // migliora solo quante volte/come si ritenta la connessione.
+// Novita' v0.83: barra di stato IN ALTO su ogni schermata, stile telefono
+// (richiesta esplicita dell'utente) - vedi status_bar.h: ora locale+UTC
+// (nuovo fuso orario impostabile in Settaggi, offset fisso senza cambio
+// automatico ora legale), iconina "scambio dati" (si accende su traffico
+// CAT/Cluster/ESP-NOW reale, non finta), WiFi (barre di segnale + SSID),
+// Bluetooth (stato persistito, ma NON ancora una vera radio BT accesa -
+// il Tab5/ESP32-P4 non ha un controller BT integrato, passa dal
+// coprocessore ESP32-C6: da verificare se/come esporlo prima di collegare
+// un controllo vero), scorciatoia Impostazioni. La sidebar/i pannelli
+// ora iniziano sotto la barra (prima lo spazio "TOPBAR_H" era già
+// riservato, ma disegnato in fondo allo schermo invece che in alto).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -80,6 +91,7 @@
 #include "wifi_mgr.h"
 #include "text_input.h"
 #include "dashboard.h"
+#include "status_bar.h"
 #include "panel_base.h"
 #include "radio_link.h"
 #include "radio_icom705.h"
@@ -120,6 +132,7 @@ SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluste
 Panel *panels[] = {
   &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel
 };
+constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
   {"Log / Cluster",    0},
   {"POTA / SOTA",      1},
@@ -186,17 +199,11 @@ uint8_t stableRotation(uint8_t candidate, uint8_t current) {
   return (pendingCount >= 5) ? candidate : current; // ~100ms a 20ms/ciclo
 }
 
+// Dalla v0.83 la barra di stato vera e propria e' in status_bar.h (ora
+// locale+UTC, scambio dati, WiFi, Bluetooth, scorciatoia Settaggi) - qui
+// resta solo il punto di aggancio nel loop() principale.
 void drawTopBar() {
-  int sw = Theme::screenW();
-  int sh = Theme::screenH();
-  canvas.fillRect(0, sh - Theme::TOPBAR_H, sw, Theme::TOPBAR_H, Theme::COL_SIDEBAR_BG);
-  canvas.setTextColor(Theme::COL_TEXT_DIM);
-  canvas.setTextSize(Theme::TXT_SMALL);
-  String status = WifiMgr::isConnected() ? ("WiFi: " + WifiMgr::currentSsid()) : "WiFi: non connesso";
-  canvas.drawString(status, 20, sh - Theme::TOPBAR_H + 18);
-
-  String call = config.callsign.length() ? config.callsign : "(nominativo non impostato)";
-  canvas.drawRightString(call, sw - 20, sh - Theme::TOPBAR_H + 18);
+  StatusBar::draw(canvas, config, radioLink);
 }
 
 // Gestisce il tap su una voce della sidebar, in modalita' singola o doppia.
@@ -258,6 +265,13 @@ void handleTouch() {
   // La tastiera virtuale (se visibile) ha priorita' su tutto il resto.
   if (TextInput::onTouch(t.x, t.y, sw, sh)) return;
 
+  // Barra di stato in alto (v0.83): priorita' su sidebar/pannelli, sta
+  // sopra a tutto. Usa coordinate schermo RAW (non spostate), perche' la
+  // barra occupa y=[0, TOPBAR_H) prima di qualunque spostamento.
+  StatusBar::Action barAction = StatusBar::onTouch(t.x, t.y, config);
+  if (barAction == StatusBar::Action::OPEN_SETTINGS) { selectPanel(PANEL_SETTINGS); return; }
+  if (barAction == StatusBar::Action::TOGGLE_BT) return;   // già gestito in StatusBar::onTouch()
+
   int footerHit = dashboard.hitTestFooter(t.x, t.y);
   if (footerHit == 0) { // Rotazione: Auto -> Orizzontale -> Verticale -> Auto
     config.rotationMode = (config.rotationMode + 1) % 3;
@@ -280,23 +294,25 @@ void handleTouch() {
   }
 
   if (activePanel[0] < 0 && activePanel[1] < 0) return; // home: niente da toccare
+  if (t.y < Theme::TOPBAR_H) return; // sotto la barra di stato, non sopra (v0.83, già gestita sopra)
 
   int localX = t.x - Theme::SIDEBAR_W;
+  int localY = t.y - Theme::TOPBAR_H;   // v0.83: i pannelli iniziano sotto la barra di stato
   if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
     int halfW = (sw - Theme::SIDEBAR_W) / 2;
     if (localX < halfW) {
       focusedSlot = 0;
-      panels[activePanel[0]]->onTouch(localX, t.y);
+      panels[activePanel[0]]->onTouch(localX, localY);
     } else {
       focusedSlot = 1;
-      panels[activePanel[1]]->onTouch(localX - halfW, t.y);
+      panels[activePanel[1]]->onTouch(localX - halfW, localY);
     }
   } else if (activePanel[0] >= 0) {
     focusedSlot = 0;
-    panels[activePanel[0]]->onTouch(localX, t.y);
+    panels[activePanel[0]]->onTouch(localX, localY);
   } else if (activePanel[1] >= 0) {
     focusedSlot = 1;
-    panels[activePanel[1]]->onTouch(localX, t.y);
+    panels[activePanel[1]]->onTouch(localX, localY);
   }
 }
 
@@ -410,22 +426,22 @@ void loop() {
     M5Canvas pa(&canvas);
     pa.createSprite(halfW, panelH);
     panels[activePanel[0]]->draw(pa);
-    pa.pushSprite(Theme::SIDEBAR_W, 0);
+    pa.pushSprite(Theme::SIDEBAR_W, Theme::TOPBAR_H);   // v0.83: barra di stato in alto, non più in fondo
     pa.deleteSprite();
 
     M5Canvas pb(&canvas);
     pb.createSprite(sw - Theme::SIDEBAR_W - halfW, panelH);
     panels[activePanel[1]]->draw(pb);
-    pb.pushSprite(Theme::SIDEBAR_W + halfW, 0);
+    pb.pushSprite(Theme::SIDEBAR_W + halfW, Theme::TOPBAR_H);
     pb.deleteSprite();
 
-    canvas.drawFastVLine(Theme::SIDEBAR_W + halfW, 0, panelH, Theme::COL_ACCENT_DIM);
+    canvas.drawFastVLine(Theme::SIDEBAR_W + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
   } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
     int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
     M5Canvas p(&canvas);
     p.createSprite(sw - Theme::SIDEBAR_W, sh - Theme::TOPBAR_H);
     panels[idx]->draw(p);
-    p.pushSprite(Theme::SIDEBAR_W, 0);
+    p.pushSprite(Theme::SIDEBAR_W, Theme::TOPBAR_H);   // v0.83: barra di stato in alto, non più in fondo
     p.deleteSprite();
   }
 

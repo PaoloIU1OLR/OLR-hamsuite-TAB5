@@ -3,6 +3,13 @@
 // 20/11/2026 la sidebar supporta anche l'evidenziazione di DUE pannelli
 // attivi insieme (modalita' doppio pannello, es. Log + Cluster affiancati),
 // e in fondo ha due pulsanti: Ruota schermo e Doppio pannello on/off.
+//
+// Novità v0.83: la barra di stato (status_bar.h) e' ora IN ALTO (prima
+// era in fondo, nonostante il nome storico "TOPBAR_H" in theme.h), quindi
+// sidebar/footer/widget partono tutti da y = Theme::TOPBAR_H in giu'
+// invece che da y = 0. Orologio UTC e WiFi sono stati tolti dai widget
+// della home: li mostra ora la barra in alto, su ogni schermata, non solo
+// qui.
 #pragma once
 #include <M5GFX.h>
 #include "theme.h"
@@ -21,11 +28,12 @@ public:
              uint8_t rotationMode = 0) {
     int sw = Theme::screenW();
     int sh = Theme::screenH();
+    int top = Theme::TOPBAR_H;   // v0.83: la barra di stato ora sta sopra a tutto questo
     canvas.fillScreen(Theme::COL_BG);
 
     // --- Sidebar ---
-    canvas.fillRect(0, 0, Theme::SIDEBAR_W, sh - Theme::TOPBAR_H, Theme::COL_SIDEBAR_BG);
-    int y = 20;
+    canvas.fillRect(0, top, Theme::SIDEBAR_W, sh - top, Theme::COL_SIDEBAR_BG);
+    int y = top + 20;
     for (int i = 0; i < count; i++) {
       bool isA = (i == selA);
       bool isB = (i == selB);
@@ -57,13 +65,12 @@ public:
     canvas.drawString(splitMode_ ? "Doppio: ON" : "Doppio: OFF", 16, footerTop + 60 + 18);
 
     // --- Widget di stato (dashboard vera e propria, quando home) ---
+    // Orologio UTC/locale e WiFi non sono piu' qui dalla v0.83: li mostra
+    // la barra di stato in alto, su ogni schermata (status_bar.h).
     if (selA < 0 && selB < 0) {
-      int colW = (sw - Theme::SIDEBAR_W - 60) / 3;
-      drawWidget(canvas, Theme::SIDEBAR_W + 20, 20, colW, 140, "Orologio UTC", "--:--:--");
-      drawWidget(canvas, Theme::SIDEBAR_W + 30 + colW, 20, colW, 140, "WiFi", "non connesso");
-      drawWidget(canvas, Theme::SIDEBAR_W + 40 + 2 * colW, 20, colW, 140, "Prossimo satellite", "(da portare)");
-      drawWidget(canvas, Theme::SIDEBAR_W + 20, 180, sw - Theme::SIDEBAR_W - 40, 140,
-                 "Ultimi spot Cluster/POTA", "(da portare)");
+      int colW = (sw - Theme::SIDEBAR_W - 40) / 2;
+      drawWidget(canvas, Theme::SIDEBAR_W + 20, top + 20, colW, 140, "Prossimo satellite", "(da portare)");
+      drawWidget(canvas, Theme::SIDEBAR_W + 30 + colW, top + 20, colW, 140, "Ultimi spot Cluster/POTA", "(da portare)");
     }
   }
 
@@ -74,8 +81,9 @@ public:
   // sulla sidebar (quindi va passato al pannello attivo o ai pulsanti).
   int hitTestSidebar(int x, int y, int count) {
     if (x >= Theme::SIDEBAR_W) return -1;
+    if (y < Theme::TOPBAR_H) return -1;   // sotto la barra di stato, non sopra (v0.83)
     if (y >= footerY(Theme::screenH())) return -1;
-    int row = (y - 12) / 64;
+    int row = (y - Theme::TOPBAR_H - 12) / 64;
     if (row < 0 || row >= count) return -1;
     return row;
   }
@@ -93,7 +101,10 @@ public:
 private:
   bool splitMode_ = false;
 
-  int footerY(int sh) { return sh - Theme::TOPBAR_H - 130; }
+  // Dalla v0.83 la barra di stato e' in alto, non più in fondo: qui sotto
+  // non c'e' più nulla da cui stare lontani, quindi il footer della
+  // sidebar arriva fino quasi al bordo inferiore vero dello schermo.
+  int footerY(int sh) { return sh - 130; }
 
   void drawWidget(M5Canvas &canvas, int x, int y, int w, int h, const char *title, const char *value) {
     canvas.fillRoundRect(x, y, w, h, 12, Theme::COL_PANEL_BG);

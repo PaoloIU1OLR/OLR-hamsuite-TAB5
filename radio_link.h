@@ -29,6 +29,10 @@ public:
   // Default false: solo Icom705Link in modo AP lo mette a true.
   virtual bool usesOwnWifiNetwork() const { return false; }
 
+  // true se c'e' stato un vero scambio dati (TX/RX) di recente - per
+  // l'iconina "scambio dati" della barra di stato (v0.83). Default false.
+  virtual bool recentActivity() const { return false; }
+
   // Frequenza in Hz. setFrequencyHz invia il comando CI-V 0x05.
   virtual bool setFrequencyHz(double hz) = 0;
   virtual double frequencyHz() const = 0;

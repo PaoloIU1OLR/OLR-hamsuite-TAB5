@@ -137,7 +137,7 @@ static uint8_t  s_authId[6];
 static uint16_t s_authSeq = 0, s_serSeq = 0;
 static uint8_t  s_guid[16];
 static bool     s_haveGuid = false;
-static uint32_t s_lastCtrlRx = 0, s_lastSerRx = 0;
+static uint32_t s_lastCtrlRx = 0, s_lastSerRx = 0, s_lastTx = 0;
 
 static uint32_t localIpNum() {
     IPAddress ip = WiFi.localIP();
@@ -953,7 +953,18 @@ static bool sendCiv(const uint8_t* f, uint8_t len) {
     uint8_t b[1 + CIV_MAX];
     b[0] = len;
     memcpy(b + 1, f, len);
-    return xQueueSend(g_txq, b, 0) == pdTRUE;
+    bool ok = xQueueSend(g_txq, b, 0) == pdTRUE;
+    if (ok) s_lastTx = millis();
+    return ok;
+}
+
+// Vero se c'e' stato un vero scambio dati (TX o RX) negli ultimi windowMs -
+// per l'iconina "scambio dati" della barra di stato (novità v0.83). Va letto
+// dalla stessa unita' di compilazione dove vive radioLink (vedi nota su
+// "static" vs "inline" in wifi_mgr.h/config.h per il perche').
+static bool recentActivity(uint32_t windowMs = 600) {
+    uint32_t now = millis();
+    return (now - s_lastCtrlRx < windowMs) || (now - s_lastSerRx < windowMs) || (now - s_lastTx < windowMs);
 }
 
 // Un pacchetto ricevuto puo' contenere uno o piu' messaggi CI-V (FE FE ... FD)

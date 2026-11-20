@@ -27,6 +27,7 @@
 #include <string.h>
 #include "OLR_LoopProto.h"
 #include "RotorProto.h"
+#include "activity.h"
 
 namespace espnow_shared {
 
@@ -143,6 +144,7 @@ inline void sendCmd(uint8_t type, int32_t value) {
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     const uint8_t *dst = paired() ? mac() : bcast;
     esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+    netActivity::markEspNow();
 }
 inline void sendMemGo(uint8_t idx) {
     if (!paired()) return;
@@ -272,6 +274,7 @@ inline void sendRaw(uint8_t type, int16_t azDeci, int16_t elDeci) {
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     const uint8_t *dst = paired() ? mac() : bcast;
     esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+    netActivity::markEspNow();
 }
 inline void goTo(int16_t azDeci, int16_t elDeci) { sendRaw(RCMD_GOTO, azDeci, elDeci); }
 inline void park()  { sendRaw(RCMD_PARK, 0, 0); }
@@ -326,6 +329,7 @@ namespace espnow_shared {
 // del Cardputer.
 inline void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int len) {
     if (len < 1) return;
+    netActivity::markEspNow();   // v0.83: per l'iconina "scambio dati" della barra di stato
     if (data[0] == LOOP_MAGIC)  { loopnow::onRecv(info, data, len);  return; }
     if (data[0] == ROTOR_MAGIC) { rotornow::onRecv(info, data, len); return; }
 }

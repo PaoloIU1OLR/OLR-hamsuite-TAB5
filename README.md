@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.82
+# OLR Suite Tab5 — v0.83
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -11,6 +11,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   `M5Canvas`).
 - Dashboard con **sidebar sempre visibile** + area pannello, dimensioni
   sempre calcolate a runtime (`Theme::screenW()/screenH()`).
+- **Barra di stato in alto, su ogni schermata** (novità v0.83, stile
+  telefono): ora UTC + ora locale (fuso impostabile in Settaggi, offset
+  fisso senza cambio automatico ora legale/solare), iconina "scambio dati"
+  che si accende davvero quando CAT/Cluster/ESP-NOW scambiano qualcosa,
+  WiFi (barre di segnale + SSID/stato, tocca per andare ai Settaggi),
+  Bluetooth (stato acceso/spento persistito - **non ancora una radio BT
+  vera**: il Tab5/ESP32-P4 passa dal coprocessore ESP32-C6, da verificare
+  se/come esporla), scorciatoia "Impostazioni".
 - **Tastiera A164 fisica** (libreria M5Unit-KEYBOARD, confermata e
   compilata con successo in v0.1) in modalita' HID.
 - **Tastiera virtuale touch** (`virtual_keyboard.h` + `text_input.h`): si
@@ -180,6 +188,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   la frequenza del VFO selezionato, non l'intera fotografia come sulla
   Cardputer).
 - Quota stazione in Settaggi (per ora fissa a 0 m nel calcolo satelliti).
+- Bluetooth **vero** (novità v0.83: solo uno stato persistito/mostrato in
+  barra, nessuna radio BT realmente accesa - da capire se/come il Tab5 lo
+  espone tramite il coprocessore ESP32-C6 prima di collegare un controllo
+  reale).
+- Layout della barra di stato **verificato su schermo vero** (posizioni e
+  larghezze delle zone calcolate a occhio, mai viste su un display 1280×720
+  reale - probabile necessità di piccoli aggiustamenti, specie in
+  orizzontale/verticale dopo la rotazione).
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**

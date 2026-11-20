@@ -62,6 +62,7 @@ public:
   // dove vive l'oggetto radioLink (es. OLR_Suite_Tab5.ino): vedi nota in
   // wifi_mgr.h sul perche' WifiMgr non puo' controllarlo da solo.
   bool usesOwnWifiNetwork() const override { return icom705::wifiActive() && icom705::mode() == icom705::MODE_AP; }
+  bool recentActivity() const override { return icom705::recentActivity(); }
   double frequencyHz() const override { return freqHz_; }
 
   bool setFrequencyHz(double hz) override {

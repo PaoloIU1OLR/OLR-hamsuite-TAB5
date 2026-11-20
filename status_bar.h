@@ -1,0 +1,153 @@
+// status_bar.h - barra di stato in ALTO, sempre visibile su ogni schermata
+// (novità v0.83, richiesta dall'utente: "un sistema simile a come succede
+// sui cellulari"). Mostra ora locale + UTC, un'iconina "scambio dati" (si
+// accende quando CAT/Cluster/ESP-NOW hanno scambiato qualcosa di recente),
+// WiFi, Bluetooth, e una scorciatoia per i Settaggi. Disegno vettoriale
+// semplice (niente icone RLE), stesso spirito del resto della UI - vedi
+// theme.h.
+//
+// *** DA VERIFICARE SUL TAB5 REALE: Bluetooth ***
+// Il Tab5 (ESP32-P4) non ha un controller BT/WiFi integrato: entrambi
+// passano dal coprocessore ESP32-C6 via ESP-Hosted (vedi nota in
+// wifi_mgr.h). Non e' chiaro se/come questa versione di ESP-Hosted/Arduino
+// core esponga il Bluetooth attraverso quel coprocessore, quindi QUI NON
+// si chiama nessuna vera API radio BT (es. btStart()/btStop(), pensate per
+// un controller integrato che il P4 non ha - avrebbero potuto anche non
+// compilare). L'iconina e il toggle sono reali (stato persistito su SD),
+// ma per ora accendono/spengono solo un flag, pronto per il giorno in cui
+// si scoprira' come controllare davvero il BT su questo hardware.
+#pragma once
+#include <M5GFX.h>
+#include <time.h>
+#include "theme.h"
+#include "config.h"
+#include "wifi_mgr.h"
+#include "radio_link.h"
+#include "activity.h"
+
+namespace StatusBar {
+
+enum class Action { NONE, OPEN_SETTINGS, TOGGLE_BT };
+
+// Soglia di sanità per l'epoch NTP, stessa convenzione usata altrove nella
+// OLR Suite (Cardputer: ntpApply() in OLR_Suite_v2.8.ino) - sotto questa
+// soglia l'orologio non è ancora sincronizzato.
+constexpr time_t NTP_SANE_EPOCH = 1700000000L;
+
+inline void formatHms(time_t t, char *out, size_t outLen) {
+  struct tm tmv;
+  gmtime_r(&t, &tmv);
+  snprintf(out, outLen, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+}
+
+// Disegna la barra (y=0, altezza Theme::TOPBAR_H, larghezza piena) e
+// ritorna le zone cliccabili calcolate, cosi' onTouch() non deve
+// ridisegnare per sapere dove sono i bottoni.
+struct Layout {
+  int xAct, xWifi, xBt, xSettings, boxW_act, boxW_wifi, boxW_bt, boxW_settings;
+};
+
+inline Layout computeLayout(int sw) {
+  Layout L;
+  L.boxW_settings = 150;
+  L.boxW_bt       = 90;
+  L.boxW_wifi     = 190;
+  L.boxW_act      = 50;
+  const int gap = 8;
+  L.xSettings = sw - L.boxW_settings;
+  L.xBt       = L.xSettings - gap - L.boxW_bt;
+  L.xWifi     = L.xBt - gap - L.boxW_wifi;
+  L.xAct      = L.xWifi - gap - L.boxW_act;
+  return L;
+}
+
+inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio) {
+  int sw = Theme::screenW();
+  int H = Theme::TOPBAR_H;
+  canvas.fillRect(0, 0, sw, H, Theme::COL_SIDEBAR_BG);
+  canvas.drawFastHLine(0, H - 1, sw, Theme::COL_ACCENT_DIM);
+
+  // --- Orologio: UTC sempre, locale secondo il fuso impostato in Settaggi ---
+  canvas.setTextSize(Theme::TXT_BODY);
+  time_t now = time(nullptr);
+  char buf[24];
+  if (now < NTP_SANE_EPOCH) {
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString("UTC --:--:--  ·  Locale --:--:--", 20, H / 2 - 10);
+  } else {
+    formatHms(now, buf, sizeof(buf));
+    canvas.setTextColor(Theme::COL_TEXT);
+    String line = String("UTC ") + buf;
+    canvas.drawString(line, 20, H / 2 - 10);
+    time_t localT = now + (time_t) cfg.utcOffsetMin * 60;
+    formatHms(localT, buf, sizeof(buf));
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString(String("·  Locale ") + buf, 20 + 210, H / 2 - 10);
+  }
+
+  Layout L = computeLayout(sw);
+
+  // --- Nominativo, solo se c'e' spazio (schermo largo / orizzontale) ---
+  if (sw >= 900) {
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    String call = cfg.callsign.length() ? cfg.callsign : "(nominativo non impostato)";
+    canvas.drawRightString(call, L.xAct - 20, H / 2 - 6);
+  }
+
+  // --- Scambio dati: due freccette, accese se c'e' stato traffico di
+  //     recente su CAT/Cluster/ESP-NOW (RadioLink::recentActivity() vive
+  //     nella stessa unita' di compilazione di radioLink - v0.82/v0.83). ---
+  bool active = radio.recentActivity() || netActivity::recent();
+  uint32_t actCol = active ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM;
+  int acx = L.xAct + L.boxW_act / 2, acy = H / 2;
+  canvas.fillTriangle(acx - 10, acy - 2, acx, acy - 12, acx + 10, acy - 2, actCol);   // freccia su
+  canvas.fillTriangle(acx - 10, acy + 2, acx, acy + 12, acx + 10, acy + 2, actCol);   // freccia giu'
+
+  // --- WiFi: 4 barrette di segnale (stile telefono), più SSID/stato ---
+  bool wifiOk = WifiMgr::isConnected();
+  bool wifiBusy = WifiMgr::isBusy();
+  uint32_t wifiCol = wifiOk ? Theme::COL_OK : (wifiBusy ? Theme::COL_WARN : Theme::COL_TEXT_DIM);
+  int bx = L.xWifi + 6, by = H / 2 + 10;
+  for (int i = 0; i < 4; i++) {
+    int barH = 8 + i * 6;
+    uint32_t c = wifiOk ? wifiCol : Theme::COL_TEXT_DIM;
+    canvas.fillRect(bx + i * 10, by - barH, 7, barH, c);
+  }
+  canvas.setTextSize(Theme::TXT_SMALL);
+  canvas.setTextColor(wifiCol);
+  String wifiTxt = wifiOk ? WifiMgr::currentSsid() : (wifiBusy ? "ricerca..." : "non connesso");
+  if (wifiTxt.length() > 14) wifiTxt = wifiTxt.substring(0, 13) + "..";
+  canvas.drawString(wifiTxt, bx + 46, H / 2 - 8);
+
+  // --- Bluetooth: cerchio pieno colorato + "BT" (vedi nota in testa al
+  //     file: oggi solo uno stato persistito, non una radio vera accesa) ---
+  uint32_t btCol = cfg.btEnabled ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM;
+  int btcx = L.xBt + 22, btcy = H / 2;
+  canvas.fillCircle(btcx, btcy, 16, btCol);
+  canvas.setTextColor(Theme::COL_BG);
+  canvas.setTextSize(Theme::TXT_SMALL);
+  canvas.drawCenterString("BT", btcx, btcy - 8);
+
+  // --- Scorciatoia Settaggi ---
+  canvas.fillRoundRect(L.xSettings + 10, H / 2 - 18, L.boxW_settings - 20, 36, 8, Theme::COL_PANEL_BG);
+  canvas.setTextColor(Theme::COL_ACCENT);
+  canvas.setTextSize(Theme::TXT_SMALL);
+  canvas.drawCenterString("Impostazioni", L.xSettings + L.boxW_settings / 2, H / 2 - 8);
+}
+
+// x/y in coordinate SCHERMO (la barra occupa l'intera larghezza, non solo
+// l'area a destra della sidebar) - va chiamata PRIMA di qualunque altro
+// hit-test del tocco, perche' sta sopra a tutto il resto (sidebar e pannelli
+// partono tutti da y = Theme::TOPBAR_H in giu', dalla v0.83).
+inline Action onTouch(int x, int y, OlrConfig &cfg) {
+  if (y < 0 || y >= Theme::TOPBAR_H) return Action::NONE;
+  int sw = Theme::screenW();
+  Layout L = computeLayout(sw);
+  if (x >= L.xSettings) return Action::OPEN_SETTINGS;
+  if (x >= L.xWifi) return Action::OPEN_SETTINGS;   // tocco sul WiFi -> stessa scorciatoia (Settaggi)
+  if (x >= L.xBt) { cfg.btEnabled = !cfg.btEnabled; configSave(cfg); return Action::TOGGLE_BT; }
+  return Action::NONE;
+}
+
+} // namespace StatusBar
