@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.83
+// OLR Suite Tab5 - v0.85
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -74,6 +74,21 @@
 // un controllo vero), scorciatoia Impostazioni. La sidebar/i pannelli
 // ora iniziano sotto la barra (prima lo spazio "TOPBAR_H" era già
 // riservato, ma disegnato in fondo allo schermo invece che in alto).
+// Novita' v0.84: trim meccanico del Rotore (bussola/zero elevazione) ora
+// regolabile da UI nel pannello Rotore (tasti +/- 1.0 grado, persistito
+// su SD - rotornow::trimDeciDeg()/elTrimDeciDeg(), gia' portati dalla
+// Cardputer in v0.60/v0.70 ma modificabili solo da codice finora).
+// ADATTATO rispetto alla Cardputer: la' il trim AZ si aggiusta con un
+// meccanismo di "nudge" durante la calibrazione di un passaggio (si
+// accumula e si conferma solo a fine calibrazione); qui, senza ancora un
+// flusso di calibrazione touch dedicato, il tasto scrive e persiste
+// subito - come gia' avviene per l'elevazione sulla Cardputer stessa.
+// Novita' v0.85: quota stazione impostabile in Settaggi (config.
+// stationAltM, nuova chiave SD QTHALT) e usata davvero dal modulo
+// Satelliti (satcore::qthAltM(), gia' presente ma fissa a 0 m) per il
+// calcolo di AOS/LOS/elevazione - non presente sulla Cardputer (che
+// aggiorna la quota solo da un eventuale GPS, non da un'impostazione
+// manuale): novita' di questo progetto, non un porting.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23

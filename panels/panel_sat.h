@@ -41,6 +41,7 @@ public:
       satcore::loadTle();
       inited_ = true;
     }
+    satcore::qthAltM() = cfg_.stationAltM;   // quota stazione (novità v0.84, da Settaggi)
     satcore::applyQth(cfg_.locator.c_str());
     espnow_loop_rotor_init();   // vedi panel_loop.h: idempotente, aggancia un pairing salvato (v0.81)
     rotornow::setScreenActive(true);

@@ -40,6 +40,7 @@ public:
     }
     drawField(canvas, 20, "Cluster host", cfg_.clusterHost, y); y += rowH_;
     drawField(canvas, 21, "Cluster porta", String(cfg_.clusterPort), y); y += rowH_;
+    drawField(canvas, 22, "Quota stazione (m)", String(cfg_.stationAltM), y); y += rowH_;
 
     y += 10;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -68,12 +69,12 @@ public:
     int row = (y - 100) / rowH_;
     if (row == 2) { cycleRotation(); return; }
     if (row == 3) { cycleUtcOffset(); return; }
-    if (row >= 0 && row <= 9) {
+    if (row >= 0 && row <= 10) {
       int fieldId = rowFieldId(row);
       if (fieldId >= 0) startEdit(fieldId);
       return;
     }
-    // Oltre la riga 9 (Cluster porta) c'e' la sezione radio, le cui righe
+    // Oltre la riga 10 (Quota stazione) c'e' la sezione radio, le cui righe
     // si spostano secondo radioMode: confrontiamo la y reale.
     onTouchRadioSection(y);
   }
@@ -102,7 +103,8 @@ private:
 
   // Righe in ordine di disegno: 0=nominativo,1=locatore,2=rotazione,
   // 3=fuso orario locale (novità v0.83, per la barra di stato),
-  // 4..7=wifi,8=cluster host,9=cluster porta,poi radio modo/ssid/wpass/
+  // 4..7=wifi,8=cluster host,9=cluster porta,10=quota stazione (novità
+  // v0.84, per il modulo Satelliti),poi radio modo/ssid/wpass/
   // (ip solo se modo Rete)/utente/password/connetti. Per via dei campi
   // che appaiono/scompaiono secondo radioMode, il tocco e' instradato per
   // fieldId invece di ricalcolare l'indice di riga esatto: vedi
@@ -114,6 +116,7 @@ private:
     if (row >= 4 && row <= 7) return 10 + (row - 4);
     if (row == 8) return 20;
     if (row == 9) return 21;
+    if (row == 10) return 22;
     return -1; // righe radio: gestite da hitRow_ (vedi draw*)
   }
 
@@ -133,12 +136,13 @@ private:
     if (fieldId == 33) return &cfg_.radioIp;
     if (fieldId == 34) return &cfg_.radioUser;
     if (fieldId == 35) return &cfg_.radioPass;
-    return nullptr; // 21 (porta cluster) e' numerico, gestito a parte
+    return nullptr; // 21 (porta cluster) e 22 (quota stazione) sono numerici, gestiti a parte
   }
 
   void startEdit(int fieldId) {
     editingField_ = fieldId;
     if (fieldId == 21) { buf_ = String(cfg_.clusterPort); }
+    else if (fieldId == 22) { buf_ = String(cfg_.stationAltM); }
     else {
       String *ref = fieldRef(fieldId);
       if (!ref) { editingField_ = -1; return; }
@@ -151,6 +155,8 @@ private:
     if (editingField_ < 0) return;
     if (editingField_ == 21) {
       cfg_.clusterPort = (uint16_t) constrain(buf_.toInt(), 1, 65535);
+    } else if (editingField_ == 22) {
+      cfg_.stationAltM = (int16_t) constrain(buf_.toInt(), -500, 9000);
     } else {
       String *ref = fieldRef(editingField_);
       if (ref) *ref = buf_;

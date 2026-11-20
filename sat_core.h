@@ -27,8 +27,9 @@
 //    connessione WiFi radio/Cluster/ESP-NOW a livello di pannelli, non ancora coordinata
 //    automaticamente con questo download - va presa a mano: WiFi connesso prima di
 //    aggiornare i TLE).
-//  - Quota stazione (qthAltM) non ancora esposta in Settaggi: default 0 m, come se non fosse
-//    mai stata impostata sulla Cardputer.
+//  - Quota stazione (qthAltM): esposta in Settaggi da v0.84 (config.stationAltM, copiata qui
+//    in qthAltM() all'ingresso nel pannello Satelliti) - prima era fissa a 0 m, come se non
+//    fosse mai stata impostata sulla Cardputer (che la aggiorna solo da un eventuale GPS).
 #pragma once
 #include <Arduino.h>
 #include <SD.h>
@@ -243,7 +244,7 @@ inline void setClockFromUnix(time_t now) {
 
 inline double &qthLat() { static double v = 0; return v; }
 inline double &qthLon() { static double v = 0; return v; }
-inline int &qthAltM()   { static int v = 0; return v; }   // non ancora esposto in Settaggi, default 0
+inline int &qthAltM()   { static int v = 0; return v; }   // da v0.84 esposto in Settaggi (config.stationAltM)
 inline bool &qthOk()    { static bool v = false; return v; }
 inline sgp4lite::Observer &obs() { static sgp4lite::Observer v = {}; return v; }
 

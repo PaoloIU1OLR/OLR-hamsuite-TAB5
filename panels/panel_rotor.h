@@ -83,6 +83,30 @@ public:
                        20, rowY2 + 80);
     canvas.drawString("centro arco): usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.",
                        20, rowY2 + 102);
+
+    // --- Calibrazione meccanica (novità v0.84): trim fisso bussola/zero
+    // elevazione, persistito su SD (rotornow::trimDeciDeg()/elTrimDeciDeg(),
+    // portati dalla Cardputer in v0.60/v0.70) - prima modificabile solo da
+    // codice, qui ora un'UI diretta con tasti +/- (passo 1.0°, stesso passo
+    // che la Cardputer usa per elTrimDeciDeg con i tasti ','/'/'). ADATTATO,
+    // non portato pari pari: sulla Cardputer il trim AZ si aggiusta invece
+    // con un meccanismo di "nudge" durante la calibrazione di un passaggio
+    // (si accumula e si conferma solo a fine calibrazione) - qui, non
+    // essendoci ancora un flusso di calibrazione touch dedicato sul Tab5,
+    // si è scelto un tasto diretto e persistito subito, come già per
+    // l'elevazione sulla Cardputer. L'inversione azimut ha già un tasto suo
+    // nel pannello Satelliti.
+    int ty = rowY2 + 136;
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.drawString("Calibrazione: trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) + "\xB0" +
+                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1) + "\xB0", 20, ty);
+
+    int trimRowY = ty + 44;
+    drawBtn(canvas, trimAzMinusX_, trimRowY, 110, 56, "Trim AZ -1.0");
+    drawBtn(canvas, trimAzPlusX_, trimRowY, 110, 56, "Trim AZ +1.0");
+    drawBtn(canvas, trimElMinusX_, trimRowY, 110, 56, "Trim EL -1.0");
+    drawBtn(canvas, trimElPlusX_, trimRowY, 110, 56, "Trim EL +1.0");
   }
 
   void onTouch(int x, int y) override {
@@ -107,6 +131,12 @@ public:
       return;
     }
     if (hit(x, y, stopX_, rowY2, 110, 56)) { rotornow::stop(); return; }
+
+    int trimRowY = rowY2 + 136 + 44;
+    if (hit(x, y, trimAzMinusX_, trimRowY, 110, 56)) { rotornow::trimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
+    if (hit(x, y, trimAzPlusX_, trimRowY, 110, 56))  { rotornow::trimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
+    if (hit(x, y, trimElMinusX_, trimRowY, 110, 56)) { rotornow::elTrimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
+    if (hit(x, y, trimElPlusX_, trimRowY, 110, 56))  { rotornow::elTrimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
   }
 
   // Richiamato dal main loop del .ino: tiene vivo il pairing/heartbeat.
@@ -120,6 +150,7 @@ private:
   double targetAzDeg_ = 135.0, targetElDeg_ = 135.0;
   int azMinusX_ = 20, azPlusX_ = 120, elMinusX_ = 230, elPlusX_ = 330;
   int goX_ = 20, parkX_ = 190, stopX_ = 360;
+  int trimAzMinusX_ = 20, trimAzPlusX_ = 140, trimElMinusX_ = 260, trimElPlusX_ = 380;
 
   static double clampDeg(double d) { return d < 0 ? 0 : (d > 270 ? 270 : d); }
 

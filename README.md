@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.83
+# OLR Suite Tab5 — v0.85
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -110,7 +110,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     azzera (calibrazione), STOP, le 8 memorie banda→posizione (vai/salva),
     limiti min/max letti dalla ESP32 della Loop.
   - **Rotore**: pairing, comando manuale AZ/EL in gradi SERVO (±5° per
-    tocco), VAI, PARK (centro 135°/135°), STOP.
+    tocco), VAI, PARK (centro 135°/135°), STOP, e da **v0.84** trim
+    meccanico AZ/EL (bussola/zero elevazione) con tasti ±1.0° - persistito
+    su SD, prima modificabile solo da codice.
   - *** ATTENZIONE (ereditata dal Cardputer, non un bug del porting) ***:
     Loop/Rotore via ESP-NOW condividono la radio WiFi con IC-705-WiFi e
     Cluster — agganciarsi all'uno o all'altro stacca da qualunque rete
@@ -164,7 +166,8 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     Se si cambia satellite mentre la radio è agganciata, viene sganciata
     automaticamente prima (altrimenti continuerebbe a correggere sul
     satellite sbagliato).
-  - Quota stazione (altitudine) non ancora in Settaggi: default 0 m.
+  - Quota stazione (altitudine) **impostabile in Settaggi da v0.85**
+    (usata davvero nel calcolo AOS/LOS/elevazione, prima fissa a 0 m).
   - Download TLE sincrono e bloccante: richiede WiFi già connesso (non
     coordinato automaticamente con Cluster/ESP-NOW come sulla Cardputer).
 
@@ -187,7 +190,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Ripristino radio **a piena fedeltà** dopo lo sgancio Doppler (oggi solo
   la frequenza del VFO selezionato, non l'intera fotografia come sulla
   Cardputer).
-- Quota stazione in Settaggi (per ora fissa a 0 m nel calcolo satelliti).
+- Collegamento radio **QRP Labs QMX e RedCorner/uSDX+** (protocollo CAT
+  stile Kenwood, `qmx.h` sulla Cardputer): oggi il Tab5 parla solo con
+  l'IC-705. Non un dettaglio: sono due delle radio possedute dall'utente.
+- Calendario contest WA7BNM (`contestcal.h` sulla Cardputer: feed RSS,
+  lista/dettaglio, modo Contest nel Log con scambio+progressivo): non
+  ancora portato sul Tab5.
 - Bluetooth **vero** (novità v0.83: solo uno stato persistito/mostrato in
   barra, nessuna radio BT realmente accesa - da capire se/come il Tab5 lo
   espone tramite il coprocessore ESP32-C6 prima di collegare un controllo
@@ -221,4 +229,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
    a tutta la fotografia (VFO B, filtro, split, toni, con verifica di
    lettura) come sulla Cardputer - oggi solo la frequenza del VFO
    selezionato.
-7. Quota stazione in Settaggi (oggi fissa a 0 m nel calcolo satelliti).
+7. Quota stazione in Settaggi: fatto in v0.85, da verificare col calcolo
+   satellitare una volta che c'è un GPS/una quota vera da confrontare.
+8. Trim AZ/EL del Rotore (v0.84): verificare su hardware vero che il
+   passo di 1.0° per tasto sia pratico in calibrazione, non solo corretto
+   a calcolo.
+9. **Decisione in sospeso**: portare `qmx.h` (QRP Labs QMX + RedCorner/
+   uSDX+, CAT stile Kenwood) e/o `contestcal.h` (calendario contest
+   WA7BNM) dalla Cardputer - entrambi verificati presenti e non ancora
+   portati, ma non banali (il primo richiede generalizzare l'interfaccia
+   radio oltre il solo IC-705; il secondo è un pannello nuovo con fetch
+   RSS proprio). In attesa di priorità dall'utente.

@@ -52,10 +52,22 @@ struct OlrConfig {
   int16_t utcOffsetMin = 0;
 
   // Bluetooth acceso/spento (novità v0.83): non lo usa ancora nessun
-  // modulo della suite (come sulla Cardputer), ma la barra di stato lo
-  // mostra e lo accende/spegne per davvero (btStart()/btStop()), pronto
-  // per un uso futuro invece di essere un'iconina finta.
+  // modulo della suite (come sulla Cardputer). La barra di stato mostra
+  // questo stato e lo cambia col tocco, ma NON chiama ancora una vera API
+  // radio BT (btStart()/btStop()): il Tab5/ESP32-P4 non ha un controller
+  // BT integrato, passa dal coprocessore ESP32-C6 via ESP-Hosted, e non è
+  // verificato se/come questa versione del core lo esponga - vedi
+  // status_bar.h. Per ora e' solo uno stato persistito, pronto per il
+  // giorno in cui si scoprira' come controllare davvero il BT.
   bool btEnabled = false;
+
+  // Quota stazione in metri sul livello del mare (novità v0.84), usata dal
+  // modulo Satelliti (satcore::qthAltM()) per il calcolo di AOS/LOS/
+  // elevazione - prima fissa a 0 m (pianura), mai esposta in Settaggi.
+  // Non presente come campo dedicato sulla Cardputer (che aggiorna la
+  // quota solo da un eventuale GPS, non da un'impostazione manuale) -
+  // novità di questo progetto.
+  int16_t stationAltM = 0;
 
   // Pairing ESP-NOW di Loop/Rotore (novità v0.81) e calibrazione
   // meccanica del Rotore: stesse chiavi SD della Cardputer (LOOPMAC/
