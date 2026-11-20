@@ -101,6 +101,11 @@ public:
     }
   }
 
+  // Lettura di sola copia degli spot correnti, per l'overlay del pannello
+  // Spettro (novita' v1.06): il Cluster resta l'unico "proprietario" della
+  // lista, questo non la modifica.
+  const std::vector<ClusterSpot> &spots() const { return spots_; }
+
   void onKey(const KeyEvent &ev) override {
     if (editingField_ < 0) return;
     switch (ev.action) {

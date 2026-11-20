@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.96
+# OLR Suite Tab5 — v1.06
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -215,6 +215,50 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   - Download TLE sincrono e bloccante: richiede WiFi già connesso (non
     coordinato automaticamente con Cluster/ESP-NOW come sulla Cardputer).
 
+- **Spettro / Waterfall per l'IC-705** (novità v1.06) — nuovo pannello
+  "Spettro IC-705": spettro live + waterfall scorrevole dai comandi CI-V
+  `27 xx` (scope waveform data) — **la radio stessa calcola la FFT**,
+  nessuna libreria nuova né carico DSP sul Tab5. Sovrapposti gli spot
+  Cluster/POTA/SOTA alla loro frequenza, quando cadono nello span
+  mostrato (nessun feed nuovo: sono gli stessi spot già letti dal
+  pannello Cluster, condivisi tramite un nuovo metodo di sola lettura).
+  Fonte: CI-V Reference Guide ufficiale dell'IC-705 (Icom Inc.), stessa
+  famiglia di comandi documentata anche per IC-7300/IC-9700/IC-7610/
+  IC-905/IC-7850 (letti solo per confronto). La **QMX non ha un suo
+  scope interno** da leggere via CAT: resta l'idea futura, deliberatamente
+  non implementata qui, di un panadapter nostro via I/Q USB (vedi nota
+  v0.96 su `qmx.h` più sopra).
+  - **Enable**: pulsante "Accendi scope" nel pannello manda `27 10`
+    (scope ON) + `27 11` (scope data output ON) insieme — senza entrambi
+    la radio non manda `27 00` per niente, secondo il manuale.
+  - **Parsing**: nuovo blocco in `radio_icom705.h` (vedi commento in testa
+    a quella sezione) ricompone il frame `27 00`, che via WLAN arriva
+    tutto in un pacchetto e via USB seriale a pezzi (fino a 11, "division"
+    nel comando). Buffer di ricezione CI-V allargati di conseguenza
+    (`CIV_MAX` 40→64, `rx[]` di `netTask()` 256→800 byte) per non
+    troncare un pacchetto scope grande come se fosse un comando normale.
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun hardware
+    disponibile finché non arriva il Tab5): il numero esatto di byte dei
+    campi frequenza/span nel comando `27 00` (qui si ipotizzano 5 byte BCD
+    per le frequenze e 3 per lo span — non confermato dalla documentazione
+    pubblica consultata), il significato esatto del byte di livello di
+    ogni punto della forma d'onda (qui: 0-255 grezzo), se la radio
+    richieda condizioni particolari (porta/baud) per mandare lo scope
+    data anche sul canale CI-V via WiFi usato qui, e il verso di
+    `LGFX_Sprite::scroll()` usato per far scorrere il waterfall. Vedi i
+    commenti in `radio_icom705.h` e `panels/panel_spectrum.h` per i
+    dettagli completi.
+  - *** Bug corretto in questo stesso giro *** (trovato rileggendo
+    `radio_icom705_link.h` per aggiungere i comandi scope):
+    `Icom705Link::update()` controllava `f[2]` (l'indirizzo "to", sempre
+    il nostro) invece di `f[4]` (il comando vero) per riconoscere l'eco
+    della frequenza — `frequencyHz()` non si aggiornava mai da una
+    risposta CI-V 0x03/0x05. Corretto a costo/rischio zero.
+  - La sidebar ora ha 9 voci invece di 8: il passo verticale di ogni riga
+    in `dashboard.h` è diventato dinamico (si restringe solo se le voci
+    non entrano più a 64px ciascuna) invece di fisso, per non sovrapporre
+    l'ultima voce ai pulsanti "Rotazione"/"Doppio pannello" in fondo.
+
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
   stesso già funzionante sul Cardputer, ma va comunque riconfermato sul
@@ -249,6 +293,13 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   larghezze delle zone calcolate a occhio, mai viste su un display 1280×720
   reale - probabile necessità di piccoli aggiustamenti, specie in
   orizzontale/verticale dopo la rotazione).
+- Spettro/Waterfall IC-705 **verificato su hardware vero** (novità v1.06):
+  comandi CI-V `27 xx` mai provati su una radio reale — formato esatto dei
+  campi frequenza/span e del byte di livello, verso dello scroll del
+  waterfall, tutto da confermare/correggere al primo collegamento (vedi
+  elenco dettagliato più sopra).
+- Panadapter nostro per la QMX via I/Q USB: idea futura, non affrontata
+  (vedi nota v0.96 su `qmx.h`).
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
@@ -300,3 +351,11 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     verificati indipendentemente mai come codice, il progetto "QMX+
     Panadapter" di Steffen Lav OZ1LAV (GPLv3 — da reimplementare da zero,
     non portare).
+14. Spettro/Waterfall IC-705 (v1.06): al primo collegamento vero,
+    verificare/correggere il formato dei campi frequenza/span e del byte
+    di livello nel comando CI-V `27 00` (ipotesi non confermate - vedi
+    sezione dedicata più sopra), e il verso dello scroll del waterfall.
+    Se la radio non manda mai `27 00` sul canale WiFi, controllare se
+    serve la porta USB fisica con "CI-V USB Port" impostata su "Unlink
+    from [REMOTE]" (condizione che il manuale lega esplicitamente alla
+    porta USB per alcuni modelli).

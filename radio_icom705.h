@@ -89,7 +89,10 @@ static char          g_radioName[17] = "";
 static Config        g_cfg;
 static TaskHandle_t  g_task = nullptr;
 static QueueHandle_t g_txq = nullptr, g_rxq = nullptr;
-static const int     CIV_MAX = 40;
+static const int     CIV_MAX = 64;  // alzato da 40 a 64 (v1.06): margine per i
+                                     // singoli pacchetti scope via USB (27 00,
+                                     // vedi blocco SCOPE/WATERFALL piu' sotto) -
+                                     // i comandi normali restano piccoli (<=12 byte)
 static volatile uint32_t g_rxFrames = 0;
 static const char*       g_appName = "OLR Suite Tab5";   // nome mostrato dalla radio (max 16)
 // audio
@@ -520,15 +523,136 @@ static void handleAudioRx(const uint8_t* r, int n) {
     }
 }
 
+// ---------------------------------------------------------------------------
+//  SCOPE / WATERFALL (comandi CI-V 27 xx) - novita' v1.06
+//
+//  Fonte: CI-V Reference Guide ufficiale dell'IC-705 (Icom Inc.) - stessa
+//  famiglia di comandi documentata, con la stessa struttura generale, anche
+//  per IC-7300/IC-9700/IC-7610/IC-905/IC-7850 (letti per confronto, mai
+//  copiato codice di terzi: solo i comandi CI-V pubblicati dal produttore,
+//  stessa categoria di "fatti di protocollo" gia' usata per la QMX in v0.96):
+//    27 00  - Scope waveform data: la radio manda i dati al controller
+//             quando "Scope ON/OFF" (27 10) E "Scope data output" (27 11)
+//             sono entrambi accesi - vedi setScopeOn() in
+//             radio_icom705_link.h.
+//    27 15  - Scope span (solo in modo Center); 27 19 - livello di
+//             riferimento: non ancora usati qui, lo span mostrato e'
+//             quello che la radio sta già usando sul proprio schermo.
+//
+//  Formato di "27 00" (uguale in tutta la famiglia, campi numerati come nel
+//  manuale, qui sugli offset del frame CI-V completo FE FE <to> <from> 27
+//  00 <dati...> FD, byte 0-indicizzati: campo1=f[6], campo2=f[7], ecc.):
+//   campo1 (f[6]): 00 fisso
+//   campo2 (f[7]): numero della divisione CORRENTE (parte, 1..N)
+//   campo3 (f[8]): numero massimo di divisioni (01 via WLAN - tutto in un
+//                  pacchetto; fino a 11 via USB seriale, a pezzi piu'
+//                  piccoli - vedi manuale IC-705, pag. CI-V)
+//   campo4 (f[9], SOLO nella prima parte): modo scope - 00 Center/01
+//                  Fixed/02 SCROLL-C/03 SCROLL-F
+//   campo5 (SOLO nella prima parte): frequenze - centro+span in modo
+//                  Center, bordo inferiore/superiore altrimenti
+//   campo6 (SOLO nella prima parte): fuori range, 00/01
+//   campo7: dati della forma d'onda, un byte a punto, dalla seconda parte
+//                  in poi (e anche nella prima se - come sembra accadere
+//                  via WLAN con campo3==01 - la radio manda tutto insieme)
+//
+//  *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO (nessun hardware
+//  disponibile finche' non arriva il Tab5) ***
+//   - il numero esatto di byte dei campi frequenza/span: qui si ipotizza
+//     5 byte BCD per le frequenze (coerente col resto del CI-V in questo
+//     file) e 3 byte BCD per lo span - NON confermato dalla documentazione
+//     pubblica consultata. Se lo spettro mostrato ha centro/span
+//     palesemente sbagliati, e' questa ipotesi (freqBytes/spanBytes in
+//     handleScopeFrame()) il punto da correggere.
+//   - il significato esatto del valore di ogni byte della forma d'onda
+//     (livello relativo 0-255 grezzo, o qualche altra scala): si assume
+//     il primo. Se il disegno dello spettro/waterfall sembra "schiacciato"
+//     o invertito, e' questa ipotesi il punto da correggere.
+//   - se davvero la prima parte via WLAN include gia' la forma d'onda
+//     insieme all'intestazione (gestito come caso particolare sotto) o se
+//     la radio manda comunque una seconda parte separata.
+// ---------------------------------------------------------------------------
+static const int SCOPE_MAX = 820;          // capacita' buffer forma d'onda
+                                            // (*** dimensione reale non confermata ***)
+static uint8_t  g_scopeBuf[SCOPE_MAX];
+static volatile int      g_scopeLen = 0;       // byte validi in g_scopeBuf
+static volatile uint32_t g_scopeSeq = 0;       // incrementato ad ogni sweep completo
+static volatile uint8_t  g_scopeMode = 0;      // 0 Center/1 Fixed/2 Scroll-C/3 Scroll-F
+static volatile double   g_scopeF1Hz = 0;      // Center: frequenza centrale; altrimenti: bordo inf.
+static volatile double   g_scopeF2Hz = 0;      // Center: span; altrimenti: bordo sup.
+static volatile bool     g_scopeOutOfRange = false;
+
+// ricomposizione multi-pacchetto (rilevante soprattutto via USB, dove la
+// radio spezza il sweep in piu' parti - vedi commento sopra)
+static uint8_t  s_scopeAsm[SCOPE_MAX];
+static int      s_scopeAsmLen = 0;
+
+static double civBcdToHzN(const uint8_t* bcd, int nBytes) {
+    uint32_t v = 0, mul = 1;
+    for (int i = 0; i < nBytes; i++) {
+        uint32_t d = (uint32_t)((bcd[i] >> 4) * 10 + (bcd[i] & 0x0F));
+        v += d * mul;
+        mul *= 100;
+    }
+    return (double)v;
+}
+
+// f = frame CI-V completo (FE FE to from 27 00 ...FD); len = sua lunghezza.
+static void handleScopeFrame(const uint8_t* f, int len) {
+    if (len < 9) return;                        // troppo corto per campi 1-3
+    uint8_t part = f[7], total = f[8];
+    bool firstPart = (part <= 1);                // alcuni modelli numerano da 00, altri da 01
+    const uint8_t* p = f + 9;                     // dopo fisso/ordine/totale
+    int remain = len - 9 - 1;                     // meno l'FD finale
+    if (remain < 0) remain = 0;
+
+    if (firstPart) s_scopeAsmLen = 0;             // nuovo sweep: si riparte da zero
+
+    if (firstPart && remain >= 1) {
+        uint8_t mode = p[0];
+        const int freqBytes = 5, spanBytes = 3;   // *** ipotesi, vedi nota sopra ***
+        int f2Bytes = (mode == 0) ? spanBytes : freqBytes;
+        int need = 1 + freqBytes + f2Bytes + 1;   // modo + f1 + f2 + fuori-range
+        if (remain >= need) {
+            g_scopeMode = mode;
+            g_scopeF1Hz = civBcdToHzN(p + 1, freqBytes);
+            g_scopeF2Hz = civBcdToHzN(p + 1 + freqBytes, f2Bytes);
+            g_scopeOutOfRange = (p[1 + freqBytes + f2Bytes] != 0);
+            p += need; remain -= need;
+        }
+        // Se l'intestazione e' piu' corta/diversa dall'ipotesi, non si
+        // tocca g_scopeMode/F1/F2 (restano gli ultimi validi) e si prova
+        // comunque a trattare quel che resta come forma d'onda, sotto.
+    }
+
+    if (remain > 0) {
+        int room = SCOPE_MAX - s_scopeAsmLen;
+        int n = (remain < room) ? remain : room;
+        if (n > 0) { memcpy(s_scopeAsm + s_scopeAsmLen, p, (size_t)n); s_scopeAsmLen += n; }
+    }
+
+    if (part >= total) {                          // ultima parte (o unica, via WLAN)
+        memcpy(g_scopeBuf, s_scopeAsm, (size_t)s_scopeAsmLen);
+        g_scopeLen = s_scopeAsmLen;
+        g_scopeSeq = g_scopeSeq + 1;
+        s_scopeAsmLen = 0;
+    }
+}
+
 static void handleRx(Sess& s, const uint8_t* r, int n, bool serial) {
     if (isPkt7(r, n)) { if (r[16] == 0x00) pkt7Reply(s, r + 17, r[6] | (r[7] << 8)); return; }
     if (n >= 16 && memcmp(r, "\x10\x00\x00\x00\x01\x00", 6) == 0) { pkt0IdleAt(s, r[6] | (r[7] << 8)); return; }
     if (serial && n > 21 && r[16] == 0xc1) {              // dati CI-V dalla radio
+        const uint8_t* f = r + 21;
         int len = n - 21;
+        // Scope/waterfall (27 00, v1.06): puo' superare CIV_MAX - percorso
+        // dedicato invece della coda piccola dei comandi normali (vedi
+        // handleScopeFrame() e nota sopra sul perche').
+        if (len >= 6 && f[4] == 0x27 && f[5] == 0x00) { handleScopeFrame(f, len); return; }
         if (len > CIV_MAX) len = CIV_MAX;
         uint8_t buf[1 + CIV_MAX];
         buf[0] = (uint8_t)len;
-        memcpy(buf + 1, r + 21, len);
+        memcpy(buf + 1, f, len);
         xQueueSend(g_rxq, buf, 0);
         g_rxFrames = g_rxFrames + 1;
     }
@@ -537,7 +661,10 @@ static void handleRx(Sess& s, const uint8_t* r, int n, bool serial) {
 static void netTask(void*) {
     if (doConnect()) {
         uint32_t lastIdle = millis(), lastPing = millis(), lastAuth = millis();
-        uint8_t rx[256];
+        uint8_t rx[800];   // alzato da 256 (v1.06): un pacchetto scope via WLAN
+                            // (comando 27 00, tutto in un colpo) puo' superare
+                            // 256 byte - un buffer troppo piccolo lo troncherebbe
+                            // silenziosamente a livello di recv() UDP
         while (!g_stop) {
             uint8_t m[1 + CIV_MAX];
             while (xQueueReceive(g_txq, m, 0) == pdTRUE) serialSendCiv(m + 1, m[0]);
@@ -619,11 +746,19 @@ static void usbFeed(const uint8_t* d, int n) {
         if (s_usbFrameLen >= CIV_MAX) { s_usbFrameLen = 0; continue; }
         s_usbFrame[s_usbFrameLen++] = c;
         if (c == 0xFD && s_usbFrameLen >= 5) {
-            uint8_t buf[1 + CIV_MAX];
-            buf[0] = (uint8_t)s_usbFrameLen;
-            memcpy(buf + 1, s_usbFrame, s_usbFrameLen);
-            xQueueSend(g_rxq, buf, 0);
-            g_rxFrames = g_rxFrames + 1;
+            // Scope/waterfall (27 00, v1.06): via USB la radio spezza il
+            // sweep in piu' messaggi piccoli (ognuno dentro CIV_MAX - vedi
+            // nota sopra handleScopeFrame()), percorso dedicato invece
+            // della coda dei comandi normali.
+            if (s_usbFrameLen >= 6 && s_usbFrame[4] == 0x27 && s_usbFrame[5] == 0x00) {
+                handleScopeFrame(s_usbFrame, s_usbFrameLen);
+            } else {
+                uint8_t buf[1 + CIV_MAX];
+                buf[0] = (uint8_t)s_usbFrameLen;
+                memcpy(buf + 1, s_usbFrame, s_usbFrameLen);
+                xQueueSend(g_rxq, buf, 0);
+                g_rxFrames = g_rxFrames + 1;
+            }
             s_usbFrameLen = 0;
         }
     }
@@ -976,6 +1111,23 @@ static bool recvCiv(uint8_t* f, uint8_t& len) {
     memcpy(f, b + 1, len);
     return true;
 }
+
+// Scope/waterfall (comandi CI-V 27 xx, v1.06) - vedi handleScopeFrame()
+// piu' sopra per le fonti citate e i limiti noti (DA VERIFICARE). Letture
+// di sola copia: nessun lock, stesso spirito "volatile" del resto di
+// questo file - nel peggiore dei casi un singolo sweep letto a meta' si
+// vede come un fotogramma col rumore, accettabile per un display dal vivo.
+static uint32_t scopeSeq() { return g_scopeSeq; }
+static int scopeData(uint8_t* out, int maxLen) {
+    int n = g_scopeLen;
+    if (n > maxLen) n = maxLen;
+    if (n > 0) memcpy(out, g_scopeBuf, (size_t)n);
+    return n;
+}
+static uint8_t scopeMode() { return g_scopeMode; }
+static double scopeF1Hz() { return g_scopeF1Hz; }
+static double scopeF2Hz() { return g_scopeF2Hz; }
+static bool scopeOutOfRange() { return g_scopeOutOfRange; }
 
 static const char* stateText(int st) {
     switch (st) {

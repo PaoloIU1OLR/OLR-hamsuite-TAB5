@@ -1,0 +1,253 @@
+// panel_spectrum.h - Spettro + Waterfall per l'IC-705, con sovrapposti gli
+// spot Cluster/POTA/SOTA alla loro frequenza - novita' v1.06.
+//
+// Usa i comandi CI-V 27 xx (scope waveform data) che la radio stessa calcola
+// e trasmette: NESSUNA FFT fatta da noi, nessuna dipendenza nuova. Vedi il
+// blocco "SCOPE / WATERFALL" in radio_icom705.h per il formato dei dati, le
+// fonti citate (CI-V Reference Guide IC-705, stessa famiglia di comandi
+// IC-7300/IC-9700/IC-7610/IC-905/IC-7850) e le ipotesi non confermate.
+//
+// *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***
+// Oltre ai punti gia' segnalati in radio_icom705.h (formato esatto dei
+// campi frequenza/span e del byte di livello), qui restano da verificare:
+// - se la radio richiede "CI-V USB Port -> Unlink from [REMOTE]" e/o un
+//   baud specifico per mandare lo scope data anche sul canale WiFi (il
+//   manuale lo lega esplicitamente alla porta USB fisica per alcuni
+//   modelli; non e' chiaro se la stessa condizione valga per il canale
+//   CI-V via rete usato qui);
+// - se la radio *confermi* lo stato scope ON (qui si assume lo stato
+//   richiesto localmente via setScopeOn(), senza leggere una risposta);
+// - la direzione/verso di LGFX_Sprite::scroll() usata per il waterfall
+//   (qui si assume che scroll(0,1) sposti il contenuto verso il basso,
+//   liberando la riga y=0 per il nuovo sweep).
+//
+// Legato concretamente a Icom705Link (come CwPanel/SatPanel, non tramite
+// l'interfaccia generica RadioLink): lo scope CI-V e' una funzione solo
+// dell'IC-705, la QMX non ne ha uno (vedi piano progetto, idea futura del
+// panadapter via I/Q USB per la QMX, modulo separato).
+#pragma once
+#include "../panel_base.h"
+#include "../theme.h"
+#include "../radio_icom705_link.h"
+#include "panel_cluster.h"
+#include <vector>
+
+class SpectrumPanel : public Panel {
+public:
+  // cluster puo' essere nullptr: in quel caso l'overlay spot semplicemente
+  // non disegna nulla (niente di specifico da gestire altrove).
+  SpectrumPanel(Icom705Link *icom, ClusterPanel *cluster = nullptr)
+    : icom_(icom), cluster_(cluster) {}
+
+  const char *name() const override { return "Spettro IC-705"; }
+
+  void onEnter() override {
+    if (!waterfall_.getBuffer()) {
+      waterfall_.setColorDepth(16);
+      waterfall_.createSprite(WF_W, WF_H);
+    }
+    if (waterfall_.getBuffer()) waterfall_.fillScreen(Theme::COL_PANEL_BG);
+    lastSeq_ = 0;
+  }
+
+  void onExit() override {
+    // Spegne lo scope sulla radio quando si esce dal pannello: non ha senso
+    // farla continuare a mandare dati che nessuno guarda (e sulla porta
+    // USB fisica, secondo il manuale, lo scope data occupa la linea anche
+    // per altri usi).
+    if (scopeOn_ && icom_) icom_->setScopeOn(false);
+    scopeOn_ = false;
+  }
+
+  void draw(M5Canvas &canvas) override {
+    canvas.fillScreen(Theme::COL_PANEL_BG);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.setTextSize(Theme::TXT_TITLE);
+    canvas.drawString("Spettro / Waterfall - IC-705", 20, 20);
+
+    bool connected = icom_ && icom_->isConnected();
+    drawToggle(canvas, connected);
+
+    canvas.setTextSize(Theme::TXT_SMALL);
+    if (!connected) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Radio IC-705 non collegata (vai in Settaggi).", 20, 72);
+      return;
+    }
+    if (!scopeOn_) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Scope spento - tocca \"Accendi scope\" per avviarlo.", 20, 72);
+      return;
+    }
+
+    pollScope();
+
+    int plotX = 20, plotY = 108;
+    int plotW = canvas.width() - 40;
+    if (plotW > WF_W) plotW = WF_W;         // niente stiramento oltre la risoluzione interna
+    int plotH = 150;
+
+    drawFreqAxis(canvas, plotX, plotY - 18, plotW);
+    drawSpectrumLine(canvas, plotX, plotY, plotW, plotH);
+    drawOverlaySpots(canvas, plotX, plotY, plotW, plotH);
+
+    int wfY = plotY + plotH + 14;
+    int wfH = canvas.height() - wfY - 10;
+    if (wfH > 20 && waterfall_.getBuffer()) {
+      // Risoluzione interna fissa (WF_W x WF_H): si incolla cosi' com'e',
+      // senza stirarla - quel che non entra nell'area disponibile viene
+      // semplicemente ritagliato dal canvas di destinazione (piu' largo o
+      // piu' basso di WF_W/WF_H a seconda di rotazione/doppio-pannello).
+      waterfall_.pushSprite(&canvas, plotX, wfY);
+    }
+
+    if (g_rawLen_ == 0) {
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.drawString("Scope acceso ma nessun dato ancora arrivato (normale nei primi secondi).", 20, canvas.height() - 24);
+    } else if (icom_->scopeOutOfRange()) {
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.drawString("Scope \"fuori range\" secondo la radio (span/centro da aggiustare sulla radio stessa).", 20, canvas.height() - 24);
+    }
+  }
+
+  void onTouch(int x, int y) override {
+    if (hit(x, y, toggleX_, toggleY_, toggleW_, toggleH_)) {
+      if (!icom_ || !icom_->isConnected()) return;
+      scopeOn_ = !scopeOn_;
+      icom_->setScopeOn(scopeOn_);
+      if (scopeOn_ && waterfall_.getBuffer()) waterfall_.fillScreen(Theme::COL_PANEL_BG);
+    }
+  }
+
+private:
+  Icom705Link *icom_;
+  ClusterPanel *cluster_;
+  bool scopeOn_ = false;
+  uint32_t lastSeq_ = 0;
+
+  // Risoluzione interna del waterfall - indipendente dalla rotazione/
+  // modalita' doppio-pannello dello schermo: si disegna sempre a questa
+  // risoluzione e si ritaglia (non si stira) nell'area disponibile.
+  static const int WF_W = 480, WF_H = 220;
+  M5Canvas waterfall_{};
+
+  static const int RAW_MAX = icom705::SCOPE_MAX;
+  uint8_t g_raw_[RAW_MAX];
+  int     g_rawLen_ = 0;
+
+  static constexpr int toggleX_ = 900, toggleY_ = 20, toggleW_ = 200, toggleH_ = 40;
+
+  bool hit(int x, int y, int bx, int by, int bw, int bh) {
+    return x >= bx && x < bx + bw && y >= by && y < by + bh;
+  }
+
+  void drawToggle(M5Canvas &canvas, bool connected) {
+    uint32_t col = !connected ? Theme::COL_SIDEBAR_BG : (scopeOn_ ? Theme::COL_OK : Theme::COL_ACCENT_DIM);
+    canvas.fillRoundRect(toggleX_, toggleY_, toggleW_, toggleH_, 8, col);
+    canvas.setTextColor(connected ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString(scopeOn_ ? "Spegni scope" : "Accendi scope", toggleX_ + 14, toggleY_ + 12);
+  }
+
+  // Legge l'ultimo sweep arrivato (se nuovo) e aggiorna il buffer locale +
+  // la riga in cima al waterfall. Chiamato ad ogni draw(): il confronto
+  // con lastSeq_ evita di rifare il lavoro se non e' arrivato niente di
+  // nuovo dall'ultima volta.
+  void pollScope() {
+    uint32_t seq = icom_->scopeSeq();
+    if (seq == lastSeq_) return;
+    lastSeq_ = seq;
+    g_rawLen_ = icom_->scopeData(g_raw_, RAW_MAX);
+    if (g_rawLen_ <= 0 || !waterfall_.getBuffer()) return;
+
+    // *** DA VERIFICARE: verso di scroll() - vedi nota a inizio file ***
+    waterfall_.scroll(0, 1);
+    for (int x = 0; x < WF_W; x++) {
+      int bin = (x * g_rawLen_) / WF_W;
+      if (bin >= g_rawLen_) bin = g_rawLen_ - 1;
+      waterfall_.drawPixel(x, 0, wfColor(g_raw_[bin]));
+    }
+  }
+
+  // Gradiente blu -> azzurro accento -> ambra -> rosso, sugli stessi colori
+  // del resto della UI (Theme::COL_*) invece di una tabella arbitraria.
+  static uint32_t wfColor(uint8_t level) {
+    struct Stop { uint8_t at; uint32_t col; };
+    static const Stop stops[] = {
+      {0,   0x0A1420},
+      {70,  Theme::COL_ACCENT_DIM},
+      {150, Theme::COL_ACCENT},
+      {210, Theme::COL_WARN},
+      {255, Theme::COL_ERR},
+    };
+    int n = sizeof(stops) / sizeof(stops[0]);
+    for (int i = 0; i < n - 1; i++) {
+      if (level >= stops[i].at && level <= stops[i + 1].at) {
+        float t = (stops[i + 1].at == stops[i].at) ? 0
+                  : (float)(level - stops[i].at) / (float)(stops[i + 1].at - stops[i].at);
+        return lerpColor(stops[i].col, stops[i + 1].col, t);
+      }
+    }
+    return stops[n - 1].col;
+  }
+
+  static uint32_t lerpColor(uint32_t a, uint32_t b, float t) {
+    uint8_t ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+    uint8_t br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+    uint8_t r = (uint8_t)(ar + (br - ar) * t);
+    uint8_t g = (uint8_t)(ag + (bg - ag) * t);
+    uint8_t bl = (uint8_t)(ab + (bb - ab) * t);
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | bl;
+  }
+
+  // Bordo basso/alto della finestra mostrata dalla radio, dai dati scope
+  // (centro+span in modo Center, bordo inf/sup altrimenti - vedi
+  // radio_icom705.h). Torna false se non si ha ancora nessun dato valido.
+  bool currentSpan(double &loHz, double &hiHz) {
+    if (g_rawLen_ <= 0) return false;
+    double f1 = icom_->scopeCenterOrLoHz(), f2 = icom_->scopeSpanOrHiHz();
+    if (icom_->scopeMode() == 0) { loHz = f1 - f2 / 2.0; hiHz = f1 + f2 / 2.0; }
+    else { loHz = f1; hiHz = f2; }
+    return hiHz > loHz;
+  }
+
+  void drawFreqAxis(M5Canvas &canvas, int x, int y, int w) {
+    double lo, hi;
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    if (!currentSpan(lo, hi)) { canvas.drawString("(in attesa della radio...)", x, y); return; }
+    canvas.drawString(String(lo / 1e6, 4) + " MHz", x, y);
+    String hiS = String(hi / 1e6, 4) + " MHz";
+    canvas.drawString(hiS, x + w - (int) hiS.length() * 7, y);
+  }
+
+  void drawSpectrumLine(M5Canvas &canvas, int x, int y, int w, int h) {
+    canvas.drawRect(x, y, w, h, Theme::COL_ACCENT_DIM);
+    if (g_rawLen_ <= 0) return;
+    int prevX = -1, prevY = 0;
+    for (int sx = 0; sx < w; sx++) {
+      int bin = (sx * g_rawLen_) / w;
+      if (bin >= g_rawLen_) bin = g_rawLen_ - 1;
+      int lvl = g_raw_[bin];                      // 0-255, *** DA VERIFICARE: vedi nota a inizio file ***
+      int py = y + h - 1 - (lvl * (h - 1) / 255);
+      if (prevX >= 0) canvas.drawLine(x + prevX, prevY, x + sx, py, Theme::COL_ACCENT);
+      prevX = sx; prevY = py;
+    }
+  }
+
+  void drawOverlaySpots(M5Canvas &canvas, int x, int y, int w, int h) {
+    if (!cluster_) return;
+    double lo, hi;
+    if (!currentSpan(lo, hi)) return;
+    for (const ClusterSpot &s : cluster_->spots()) {
+      double hz = s.freqKHz * 1000.0;
+      if (hz < lo || hz > hi) continue;
+      int sx = x + (int) (((hz - lo) / (hi - lo)) * w);
+      uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_ACCENT);
+      canvas.fillTriangle(sx, y - 1, sx - 5, y - 10, sx + 5, y - 10, col);
+      canvas.setTextColor(col);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString(s.call, sx - 10, y - 24);
+    }
+  }
+};

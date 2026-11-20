@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.95
+// OLR Suite Tab5 - v1.06
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -117,6 +117,28 @@
 // Modo "Contest" nel Light QRP Log (panel_log.h): scambio ricevuto +
 // progressivo inviato, salvati in ADIF come SRX_STRING/STX (stessi tag
 // della Cardputer).
+// Novita' v0.96: ricerca su un progetto esterno citabile ("QMX+
+// Panadapter" di OZ1LAV, GPLv3 - codice mai copiato, solo fatti di
+// protocollo pubblici incrociati col manuale CAT QRP Labs) per rifinire
+// qmx.h: etichetta diagnostica QMX/RedCorner via VID/PID, note citate su
+// baud/doppia interfaccia CDC/comando IQ per un futuro panadapter QMX
+// (deliberatamente non implementato qui).
+// Novita' v1.06: pannello "Spettro" per l'IC-705 - spettro live +
+// waterfall scorrevole dai comandi CI-V 27 xx (scope waveform data: la
+// RADIO calcola la FFT, non noi - nessuna libreria nuova), con sovrapposti
+// gli spot Cluster/POTA/SOTA alla loro frequenza. Nessun equivalente per
+// la QMX (non ha uno scope interno da leggere via CAT): un vero panadapter
+// per la QMX resta l'idea futura via I/Q USB (comando "Q9 1;", vedi nota
+// v0.96 in qmx.h), non implementata qui. Vedi il blocco "SCOPE/WATERFALL"
+// in radio_icom705.h (fonti citate: CI-V Reference Guide IC-705) e
+// panels/panel_spectrum.h per i dettagli e le ipotesi *** DA VERIFICARE
+// AL PRIMO COLLEGAMENTO VERO *** (formato esatto di alcuni campi del
+// comando 27 00, non confermato dalla documentazione pubblica
+// consultata). Corretto anche un bug di indicizzazione in
+// Icom705Link::update() (leggeva f[2] invece di f[4] per riconoscere il
+// comando CI-V in arrivo: frequencyHz() non si aggiornava mai dall'eco
+// della radio) - trovato rileggendo quel file per aggiungere i comandi
+// scope.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -157,6 +179,7 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_rotor.h"
 #include "panels/panel_sat.h"
 #include "panels/panel_contest.h"
+#include "panels/panel_spectrum.h"
 
 static M5Canvas canvas(&M5.Display);
 static Dashboard dashboard;
@@ -200,9 +223,10 @@ LoopPanel loopPanel;
 RotorPanel rotorPanel;
 SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluster/CW Assist
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
+SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
@@ -214,6 +238,7 @@ const SidebarItem sidebarItems[] = {
   {"Satelliti",        5},
   {"Settaggi",         6},
   {"Contest",          7},
+  {"Spettro IC-705",   8},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 

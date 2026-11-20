@@ -44,8 +44,15 @@ public:
   void update() override {
     uint8_t f[icom705::CIV_MAX], len;
     while (icom705::recvCiv(f, len)) {
-      if (len >= 8 && (f[2] == 0x03 || f[2] == 0x05)) { // risposta/eco frequenza
-        freqHz_ = bcdToHz(&f[3]);
+      // Frame completo: f[0]=FE f[1]=FE f[2]=to f[3]=from f[4]=cmd f[5..]=dati.
+      // *** Bug trovato e corretto qui (v1.06): la versione precedente
+      // controllava f[2] (l'indirizzo "to", sempre myAddr_=0xE0) invece di
+      // f[4] (il comando vero) - frequencyHz() non si aggiornava mai da
+      // una risposta/eco 0x03/0x05. Scoperto rileggendo questo file per
+      // aggiungere i comandi scope qui sotto, corretto perche' a costo e
+      // rischio zero (nessun'altra logica dipende dal valore vecchio). ***
+      if (len >= 9 && (f[4] == 0x03 || f[4] == 0x05)) { // risposta/eco frequenza
+        freqHz_ = bcdToHz(&f[5]);
         gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
@@ -140,6 +147,32 @@ public:
                          (uint8_t)(tsql ? 0x01 : 0x00), bcd[0], bcd[1], 0xFD};
     return icom705::sendCiv(frame, sizeof(frame));
   }
+
+  // ---- Scope/waterfall (CI-V 27 xx), novita' v1.06 - vedi radio_icom705.h
+  // (blocco "SCOPE / WATERFALL" in handleScopeFrame()) per il parsing, le
+  // fonti citate (CI-V Reference Guide IC-705) e i limiti/ipotesi non
+  // confermati (*** DA VERIFICARE ***). setScopeOn() accende SIA lo scope
+  // (27 10) SIA l'uscita dati (27 11): senza entrambi la radio non manda
+  // "27 00" per niente, secondo il manuale.
+  bool setScopeOn(bool on) {
+    if (!icom705::ready()) return false;
+    uint8_t f1[8] = {0xFE, 0xFE, civAddr_, myAddr_, 0x27, 0x10, (uint8_t)(on ? 1 : 0), 0xFD};
+    bool ok1 = icom705::sendCiv(f1, sizeof(f1));
+    uint8_t f2[8] = {0xFE, 0xFE, civAddr_, myAddr_, 0x27, 0x11, (uint8_t)(on ? 1 : 0), 0xFD};
+    bool ok2 = icom705::sendCiv(f2, sizeof(f2));
+    return ok1 && ok2;
+  }
+  // Numero di sequenza: cambia ad ogni sweep completo ricevuto, per capire
+  // se c'e' qualcosa di nuovo da ridisegnare senza doverlo controllare byte
+  // per byte.
+  uint32_t scopeSeq() const { return icom705::scopeSeq(); }
+  // Copia i byte della forma d'onda correnti in out (fino a maxLen); torna
+  // quanti byte ha effettivamente copiato.
+  int scopeData(uint8_t *out, int maxLen) const { return icom705::scopeData(out, maxLen); }
+  uint8_t scopeMode() const { return icom705::scopeMode(); }           // 0 Center/1 Fixed/2 Scroll-C/3 Scroll-F
+  double scopeCenterOrLoHz() const { return icom705::scopeF1Hz(); }   // Center: centro; altrimenti: bordo inf.
+  double scopeSpanOrHiHz() const { return icom705::scopeF2Hz(); }     // Center: span;   altrimenti: bordo sup.
+  bool scopeOutOfRange() const { return icom705::scopeOutOfRange(); }
 
 private:
   icom705::Config cfg_ = {};
