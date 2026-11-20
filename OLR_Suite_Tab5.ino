@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.80
+// OLR Suite Tab5 - v0.81
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -45,6 +45,13 @@
 // nel pannello Satelliti. Ripristino della radio dopo lo sgancio
 // SEMPLIFICATO (solo la frequenza del VFO selezionato, non l'intera
 // fotografia come sulla Cardputer) - vedi sat_doppler.h.
+// Novita' v0.81: il pairing ESP-NOW di Loop/Rotore (e la calibrazione del
+// Rotore: inversione azimut, trim) PERSISTE su SD tra un riavvio e
+// l'altro (chiavi LOOPMAC/ROTORMAC/ROTORTRIM/ROTORELTRIM/ROTORAZREV in
+// config.h/.cpp, identiche alla Cardputer) - prima andava ripetuto ad
+// ogni riavvio con "Cerca ricevitore". Aprire il pannello Loop, Rotore o
+// Satelliti porta su ESP-NOW il pairing salvato (se c'e'), senza bisogno
+// di ripremere nulla.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -56,6 +63,7 @@
 #include <M5Unified.h>
 #include <SD.h>
 #include <math.h>
+#include <string.h>
 #include "theme.h"
 #include "config.h"
 #include "wifi_mgr.h"
@@ -302,6 +310,15 @@ void setup() {
   applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
   radioLink.setCivAddr(config.radioCivAddr);
 
+  // Pairing Loop/Rotore salvato su SD (novità v0.81): solo lo stato in memoria,
+  // nessun accesso WiFi/ESP-NOW qui (lo fa espnow_loop_rotor_init(), chiamato
+  // quando si apre uno dei pannelli Loop/Rotore/Satelliti - vedi quei file).
+  if (config.loopPaired) { memcpy(loopnow::mac(), config.loopMac, 6); loopnow::paired() = true; }
+  if (config.rotorPaired) { memcpy(rotornow::mac(), config.rotorMac, 6); rotornow::paired() = true; }
+  rotornow::trimDeciDeg() = config.rotorTrimDeciDeg;
+  rotornow::elTrimDeciDeg() = config.rotorElTrimDeciDeg;
+  rotornow::azReverse() = config.rotorAzReverse;
+
   bool kbdOk = Keyboard5.begin();
   (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
 
@@ -322,6 +339,26 @@ void loop() {
   loopPanel.tick();
   rotorPanel.tick();
   satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+
+  // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su
+  // pair/unpair (e sull'inversione azimut, vedi panel_sat.h) - controllato ogni
+  // tanto, non ad ogni giro di loop(), per non scrivere sulla SD di continuo.
+  static unsigned long lastCfgCheckMs = 0;
+  if (millis() - lastCfgCheckMs > 1000) {
+    lastCfgCheckMs = millis();
+    if (loopnow::cfgDirty() || rotornow::cfgDirty()) {
+      config.loopPaired = loopnow::paired();
+      memcpy(config.loopMac, loopnow::mac(), 6);
+      config.rotorPaired = rotornow::paired();
+      memcpy(config.rotorMac, rotornow::mac(), 6);
+      config.rotorTrimDeciDeg = rotornow::trimDeciDeg();
+      config.rotorElTrimDeciDeg = rotornow::elTrimDeciDeg();
+      config.rotorAzReverse = rotornow::azReverse();
+      configSave(config);
+      loopnow::cfgDirty() = false;
+      rotornow::cfgDirty() = false;
+    }
+  }
 
   uint8_t desiredRotation = computeRotation(lastRotation);
   uint8_t toApply = stableRotation(desiredRotation, lastRotation);

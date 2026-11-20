@@ -46,6 +46,19 @@ struct OlrConfig {
   // 1 = Orizzontale bloccata, 2 = Verticale bloccata.
   uint8_t rotationMode = 0;
 
+  // Pairing ESP-NOW di Loop/Rotore (novità v0.81) e calibrazione
+  // meccanica del Rotore: stesse chiavi SD della Cardputer (LOOPMAC/
+  // ROTORMAC/ROTORTRIM/ROTORELTRIM/ROTORAZREV) - caricate in
+  // loopnow::/rotornow:: all'avvio (OLR_Suite_Tab5.ino), cosi' il
+  // pairing non va ripetuto ad ogni riavvio.
+  bool loopPaired = false;
+  uint8_t loopMac[6] = {0, 0, 0, 0, 0, 0};
+  bool rotorPaired = false;
+  uint8_t rotorMac[6] = {0, 0, 0, 0, 0, 0};
+  int16_t rotorTrimDeciDeg = 0;
+  int16_t rotorElTrimDeciDeg = 0;
+  bool rotorAzReverse = true; // confermato invertito sul rotore dell'utente (Cardputer)
+
   // Righe non riconosciute: conservate per riscrittura fedele
   std::vector<String> unknownLines;
 

@@ -42,6 +42,7 @@ public:
       inited_ = true;
     }
     satcore::applyQth(cfg_.locator.c_str());
+    espnow_loop_rotor_init();   // vedi panel_loop.h: idempotente, aggancia un pairing salvato (v0.81)
     rotornow::setScreenActive(true);
   }
   void onExit() override { rotornow::setScreenActive(false); }
@@ -350,7 +351,7 @@ private:
         satcore::rotorSendPass();
         return;
       }
-      if (hit(x, y, 500, rowY + 40, 160, 56)) { rotornow::azReverse() = !rotornow::azReverse(); return; }
+      if (hit(x, y, 500, rowY + 40, 160, 56)) { rotornow::azReverse() = !rotornow::azReverse(); rotornow::cfgDirty() = true; return; }
     } else if (rotornow::isPaired()) {
       if (hit(x, y, 20, rowY + 40, 220, 56)) { satcore::rotorSendPass(); return; }
       if (hit(x, y, 260, rowY + 40, 160, 56)) { rotornow::calibrated() = false; return; }

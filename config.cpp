@@ -1,5 +1,7 @@
 #include "config.h"
 #include <SD.h>
+#include <stdio.h>
+#include <string.h>
 
 // File condiviso con la OLR Suite Cardputer / 705-Sat: stesso nome e stesse
 // chiavi comuni (CALL, LOC, RMODE/RSSID/RWPASS/RIP/RUSER/RPASS/RCIV,
@@ -10,6 +12,20 @@
 // normalmente qui.
 static const char *CONFIG_PATH_PRIMARY  = "/suite_config.txt";
 static const char *CONFIG_PATH_FALLBACK = "/OLR_TAB5/config.txt"; // versioni Tab5 precedenti a v0.40
+
+// Stesso formato MAC della Cardputer ("AA:BB:CC:DD:EE:FF"), per chiavi
+// LOOPMAC/ROTORMAC leggibili/scrivibili da entrambi i firmware.
+static String macToStr(const uint8_t *m) {
+  char b[20];
+  snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return String(b);
+}
+static bool strToMac(const char *s, uint8_t *m) {
+  int v[6];
+  if (sscanf(s, "%x:%x:%x:%x:%x:%x", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6) return false;
+  for (int i = 0; i < 6; i++) m[i] = (uint8_t) v[i];
+  return true;
+}
 
 static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   if (key == "CALL") cfg.callsign = val;
@@ -34,6 +50,11 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "ROTATION_MODE") cfg.rotationMode = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "CLHOST") cfg.clusterHost = val;
   else if (key == "CLPORT") cfg.clusterPort = (uint16_t) constrain(val.toInt(), 1, 65535);
+  else if (key == "LOOPMAC") { uint8_t m[6]; if (strToMac(val.c_str(), m)) { memcpy(cfg.loopMac, m, 6); cfg.loopPaired = true; } }
+  else if (key == "ROTORMAC") { uint8_t m[6]; if (strToMac(val.c_str(), m)) { memcpy(cfg.rotorMac, m, 6); cfg.rotorPaired = true; } }
+  else if (key == "ROTORTRIM") cfg.rotorTrimDeciDeg = (int16_t) val.toInt();
+  else if (key == "ROTORELTRIM") cfg.rotorElTrimDeciDeg = (int16_t) val.toInt();
+  else if (key == "ROTORAZREV") cfg.rotorAzReverse = val.toInt() != 0;
   else {
     // chiave non riconosciuta da questo firmware (es. specifica della
     // Cardputer/705-Sat, o di un modulo Tab5 non ancora arrivato qui):
@@ -103,6 +124,11 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("ROTATION_MODE=%u\n", cfg.rotationMode);
   f.printf("CLHOST=%s\n", cfg.clusterHost.c_str());
   f.printf("CLPORT=%u\n", cfg.clusterPort);
+  if (cfg.loopPaired) f.printf("LOOPMAC=%s\n", macToStr(cfg.loopMac).c_str());
+  if (cfg.rotorPaired) f.printf("ROTORMAC=%s\n", macToStr(cfg.rotorMac).c_str());
+  f.printf("ROTORTRIM=%d\n", cfg.rotorTrimDeciDeg);
+  f.printf("ROTORELTRIM=%d\n", cfg.rotorElTrimDeciDeg);
+  f.printf("ROTORAZREV=%d\n", cfg.rotorAzReverse ? 1 : 0);
 
   // Righe non riconosciute (chiavi di altri firmware/moduli): riscritte
   // intatte, cosi' la SD resta compatibile anche con l'altro dispositivo.

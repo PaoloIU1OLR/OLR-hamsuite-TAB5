@@ -24,7 +24,9 @@ class RotorPanel : public Panel {
 public:
   const char *name() const override { return "Rotore az/el"; }
 
-  void onEnter() override { rotornow::setScreenActive(true); }
+  // Vedi commento in panel_loop.h: idempotente, aggancia anche un pairing
+  // gia' salvato su SD (v0.81) appena si apre questo pannello.
+  void onEnter() override { espnow_loop_rotor_init(); rotornow::setScreenActive(true); }
   void onExit() override { rotornow::setScreenActive(false); }
 
   void draw(M5Canvas &canvas) override {

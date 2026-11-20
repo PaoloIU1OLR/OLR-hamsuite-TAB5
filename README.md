@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.80
+# OLR Suite Tab5 — v0.81
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -101,9 +101,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     Cluster — agganciarsi all'uno o all'altro stacca da qualunque rete
     di casa, perché il canale ESP-NOW deve restare fisso. Non si possono
     usare contemporaneamente.
-  - Pairing **non persiste su SD** in questa prima versione (si rifà ad
-    ogni riavvio con "Cerca ricevitore", richiede fino a 10s) — a
-    differenza del MAC dell'IC-705, non è ancora salvato in config.txt.
+  - Pairing **persistente su SD** (novità v0.81): chiavi `LOOPMAC`/
+    `ROTORMAC`/`ROTORTRIM`/`ROTORELTRIM`/`ROTORAZREV` in `config.txt`,
+    stesse della Cardputer. Aprire il pannello Loop, Rotore o Satelliti
+    riaggancia da solo un pairing già salvato (porta su ESP-NOW, nessun
+    "Cerca ricevitore" da ripetere) — non serve più ripetere il pairing
+    ad ogni riavvio.
   - *** Bug corretto in v0.70 ***: `mac()` (MAC del peer abbinato)
     restituiva un riferimento a `uint8_t` invece di un puntatore
     `uint8_t*` — usato in `memcpy`/`esp_now_send`/assegnazioni a
@@ -169,7 +172,6 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Ripristino radio **a piena fedeltà** dopo lo sgancio Doppler (oggi solo
   la frequenza del VFO selezionato, non l'intera fotografia come sulla
   Cardputer).
-- Pairing Loop/Rotore salvato su SD tra un riavvio e l'altro.
 - Quota stazione in Settaggi (per ora fissa a 0 m nel calcolo satelliti).
 
 ## Compilazione

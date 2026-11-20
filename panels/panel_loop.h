@@ -17,7 +17,10 @@ class LoopPanel : public Panel {
 public:
   const char *name() const override { return "Loop Magnetica"; }
 
-  void onEnter() override { loopnow::setScreenActive(true); }
+  // espnow_loop_rotor_init() e' idempotente: la prima volta (qui o nel pannello
+  // Rotore/Satelliti) porta su WiFi STA+ESP-NOW e aggancia subito un pairing
+  // gia' salvato su SD (novità v0.81) - senza aspettare "Cerca ricevitore".
+  void onEnter() override { espnow_loop_rotor_init(); loopnow::setScreenActive(true); }
   void onExit() override { loopnow::setScreenActive(false); }
 
   void draw(M5Canvas &canvas) override {
