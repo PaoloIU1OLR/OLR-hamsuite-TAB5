@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v0.60
+// OLR Suite Tab5 - v0.70
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -57,6 +57,7 @@
 #include "panels/panel_cw.h"
 #include "panels/panel_loop.h"
 #include "panels/panel_rotor.h"
+#include "panels/panel_sat.h"
 
 static M5Canvas canvas(&M5.Display);
 static Dashboard dashboard;
@@ -79,11 +80,11 @@ LogPanel logPanel(config);
 ClusterPanel clusterPanel(config, radio705);
 CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
-RotorPanel satPanel;  // nome variabile storico (slot sidebar "Satelliti/Rotore"); qui solo
-                      // il controllo manuale del Rotore - vedi panel_rotor.h per cosa manca
+RotorPanel rotorPanel;
+SatPanel satPanel(config);
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &satPanel, &settingsPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel
 };
 const SidebarItem sidebarItems[] = {
   {"Log / Cluster",    0},
@@ -91,7 +92,8 @@ const SidebarItem sidebarItems[] = {
   {"CW Trainer/Assist", 2},
   {"Loop Magnetica",   3},
   {"Rotore (manuale)", 4},
-  {"Settaggi",         5},
+  {"Satelliti",        5},
+  {"Settaggi",         6},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
@@ -303,7 +305,8 @@ void loop() {
   // la radio WiFi con IC-705-WiFi/Cluster - agganciarsi a Loop o Rotore stacca
   // da qualunque rete di casa, perche' il canale ESP-NOW deve restare fisso.
   loopPanel.tick();
-  satPanel.tick();
+  rotorPanel.tick();
+  satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
 
   uint8_t desiredRotation = computeRotation(lastRotation);
   uint8_t toApply = stableRotation(desiredRotation, lastRotation);

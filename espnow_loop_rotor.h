@@ -71,7 +71,7 @@ inline bool espnow_loop_rotor_init();
 // ===================== LOOP MAGNETICA =====================
 namespace loopnow {
 
-inline uint8_t  &mac()            { static uint8_t v[6] = {0,0,0,0,0,0}; return *v; }
+inline uint8_t  *mac()             { static uint8_t v[6] = {0,0,0,0,0,0}; return v; }
 inline bool     &paired()         { static bool v = false; return v; }
 inline bool     &pairing()        { static bool v = false; return v; }
 inline unsigned long &lastRecv()  { static unsigned long v = 0; return v; }
@@ -209,7 +209,7 @@ constexpr int16_t SERVO_CENTER = 1350;   // 135.0 gradi
 constexpr int16_t SERVO_MIN    = 0;
 constexpr int16_t SERVO_MAX    = 2700;
 
-inline uint8_t  &mac()            { static uint8_t v[6] = {0,0,0,0,0,0}; return *v; }
+inline uint8_t  *mac()             { static uint8_t v[6] = {0,0,0,0,0,0}; return v; }
 inline bool     &paired()         { static bool v = false; return v; }
 inline bool     &pairing()        { static bool v = false; return v; }
 inline unsigned long &lastRecv()  { static unsigned long v = 0; return v; }
@@ -223,6 +223,17 @@ inline int16_t  &remoteEl()       { static int16_t v = SERVO_CENTER; return v; }
 inline bool     &remoteParked()   { static bool v = true; return v; }
 inline bool     &passActive()     { static bool v = false; return v; }   // RFLAG_PASS nell'ultimo stato ricevuto
 inline unsigned long &heartbeatMs() { static unsigned long v = 0; return v; }
+
+// ---- Calibrazione meccanica (introdotta in v0.70 per il tracking satellitare) ----
+// Impostazioni fisiche del montaggio, PORTATE dalla Cardputer: non cambiano da un passaggio
+// all'altro. calibCenterAz()/calibrated()/trackedSatId() invece si riferiscono al passaggio
+// CORRENTE (quale direzione e' orientata la base adesso, e per quale satellite).
+inline bool    &azReverse()       { static bool v = true; return v; }     // confermato invertito sul rotore dell'utente (Cardputer)
+inline int16_t &trimDeciDeg()     { static int16_t v = 0; return v; }     // correzione fissa bussola/montaggio
+inline int16_t &elTrimDeciDeg()   { static int16_t v = 0; return v; }     // correzione fissa zero elevazione
+inline bool    &calibrated()      { static bool v = false; return v; }    // true se orientato per il passaggio CORRENTE
+inline float   &calibCenterAz()   { static float v = 0; return v; }       // bearing bussola a cui e' orientata la base
+inline int     &trackedSatId()    { static int v = -1; return v; }        // id opaco (indice satellite) per cui vale calibrated()
 
 inline void addPeer(const uint8_t *m) { espnow_shared::addPeer(m); }
 

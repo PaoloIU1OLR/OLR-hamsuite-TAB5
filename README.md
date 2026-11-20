@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v0.60
+# OLR Suite Tab5 — v0.70
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -96,16 +96,6 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     limiti min/max letti dalla ESP32 della Loop.
   - **Rotore**: pairing, comando manuale AZ/EL in gradi SERVO (±5° per
     tocco), VAI, PARK (centro 135°/135°), STOP.
-  - **NON portato** (deliberatamente): il calcolo automatico del
-    passaggio satellitare (SGP4, TLE, centro-arco, "flip", invio con
-    `RCMD_PASS_LOAD`) — è un sottosistema enorme della Cardputer (SGP4 +
-    ~2000 righe). L'utente ha già un percorso alternativo e completo per
-    questo, **indipendente dal Tab5**: l'app web satellitare che il
-    rotore stesso serve su `http://192.168.4.1/app` (TLE, calcolo del
-    passaggio, invio diretto a `/api/passload`), usabile da telefono
-    collegandosi al WiFi del rotore — vedi il firmware del rotore
-    `ESPNOW_Rotore_HTTP.ino` dell'utente. Possibile passo successivo se
-    si vuole anche dal Tab5.
   - *** ATTENZIONE (ereditata dal Cardputer, non un bug del porting) ***:
     Loop/Rotore via ESP-NOW condividono la radio WiFi con IC-705-WiFi e
     Cluster — agganciarsi all'uno o all'altro stacca da qualunque rete
@@ -114,6 +104,47 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   - Pairing **non persiste su SD** in questa prima versione (si rifà ad
     ogni riavvio con "Cerca ricevitore", richiede fino a 10s) — a
     differenza del MAC dell'IC-705, non è ancora salvato in config.txt.
+  - *** Bug corretto in v0.70 ***: `mac()` (MAC del peer abbinato)
+    restituiva un riferimento a `uint8_t` invece di un puntatore
+    `uint8_t*` — usato in `memcpy`/`esp_now_send`/assegnazioni a
+    `const uint8_t*`, non avrebbe compilato. Corretto prima di scrivere
+    il motore Satelliti, che si appoggia allo stesso `rotornow::mac()`.
+- **Satelliti** (novità v0.70) — `sat_core.h`, **PORTATO dal motore
+  satellitare della OLR Suite Cardputer v2.8** (sezione `FEAT_SAT` del
+  `.ino`: SGP4/TLE, ricerca passaggi, satellite DEMO, Doppler, glue col
+  Rotore). Pannello "Satelliti" con due schede:
+  - **Passaggi**: ricerca in background i prossimi passaggi (24h),
+    "Aggiorna TLE" scarica da Celestrak (fallback AMSAT, come
+    sull'originale), filtro "Solo preferiti", lista con AOS/durata/El.max,
+    tocca una riga per entrare nel tracking.
+  - **Tracking**: AZ/EL/range correnti, conto alla rovescia AOS/LOS,
+    El.max, downlink corretto per Doppler del transponder selezionato
+    (solo informativo: **non ancora inviato alla radio**, vedi sotto).
+    Se il Rotore è agganciato: calcola il centro-arco del passaggio
+    (stesso algoritmo dell'app web del rotore), e se la base non è
+    orientata per questo passaggio chiede di ruotare il TREPPIEDE (non i
+    servi) e di confermare — poi manda l'intero passaggio in un colpo
+    solo (`RCMD_PASS_LOAD`, come l'originale): da lì il rotore lo segue
+    da solo, libero il link ESP-NOW/radio per altro. Riutilizza
+    `rotornow::` (stesso motore del pairing manuale) con calibrazione
+    (inversione azimut, trim) persistente tra un passaggio e l'altro.
+  - Satellite **DEMO** (nessun TLE necessario, passaggio sintetico ogni
+    volta che serve, ~8 minuti dopo ~12s): per provare Rotore/tracking a
+    comando, identico all'originale.
+  - **NON ancora portato** (per scelta, non per svista — vedi `sat_core.h`
+    per i dettagli): il pilotaggio **automatico** della frequenza radio
+    durante il tracking (ricerca nel transponder lineare, aggiornamento
+    continuo del CI-V, ripristino VFO a fine passaggio — `dopplerStep()`/
+    `engState` sulla Cardputer). Il fattore/la frequenza Doppler sono già
+    calcolati (`trkDopK()`/`trkUpFor()`) e mostrati in pannello: manca
+    solo il collegamento al `radioLink` condiviso (lo stesso usato da
+    Cluster per "Vai in QRG" — il motore CAT è un servizio generale della
+    suite, non specifico dei satelliti, vedi nota sotto) per inviarla in
+    automatico. Non portati nemmeno `cwactx.h`-style niceties specifici
+    satellite (nessuno presente in origine oltre a quanto sopra).
+  - Quota stazione (altitudine) non ancora in Settaggi: default 0 m.
+  - Download TLE sincrono e bloccante: richiede WiFi già connesso (non
+    coordinato automaticamente con Cluster/ESP-NOW come sulla Cardputer).
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -127,9 +158,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Loop/Rotore **verificati con le ESP32 vere** (protocollo identico e già
   funzionante sul Cardputer, ma il pairing/ESP-NOW va comunque riconfermato
   sul Tab5/ESP32-P4).
-- Satelliti (calcolo automatico del passaggio, Doppler): non portato, vedi
-  sopra — disponibile dall'app web del rotore.
+- Satelliti **verificati** (nessun TLE/SGP4/pass-search testato su
+  hardware vero — stesso motore della Cardputer, ma mai compilato qui).
+- Doppler **automatico sulla radio** durante il tracking (calcolato, non
+  ancora inviato — vedi sopra).
 - Pairing Loop/Rotore salvato su SD tra un riavvio e l'altro.
+- Quota stazione in Settaggi (per ora fissa a 0 m nel calcolo satelliti).
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
@@ -147,6 +181,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
    che l'audio WiFi arrivi al CW Assist.
 3. Taratura del microfono del Tab5 per CW Assist (guadagno, frequenza,
    canale) una volta ascoltato un segnale CW vero.
-4. Primo pairing vero con le ESP32 di Loop e Rotore.
-5. Se utile: portare anche il calcolo satellitare automatico (SGP4/TLE)
-   dal Tab5, oppure tenerlo solo sull'app web del rotore come oggi.
+4. Primo pairing vero con le ESP32 di Loop e Rotore, poi un passaggio
+   satellitare vero (anche solo col satellite DEMO per cominciare).
+5. Agganciare il Doppler calcolato in Satelliti al `radioLink` condiviso
+   (stesso motore CAT usato da Cluster/Log), cosi' la radio segue in
+   automatico durante il tracking come sulla Cardputer.
+6. Quota stazione in Settaggi (oggi fissa a 0 m nel calcolo satelliti).
