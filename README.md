@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.16
+# OLR Suite Tab5 — v1.26
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -258,7 +258,7 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     in `dashboard.h` è diventato dinamico (si restringe solo se le voci
     non entrano più a 64px ciascuna) invece di fisso, per non sovrapporre
     l'ultima voce ai pulsanti "Rotazione"/"Doppio pannello" in fondo.
-- **Pannello "Spettro QMX" (v1.16)**: panadapter via I/Q USB per la QRP
+- **Pannello "Spettro QMX" (v1.26)**: panadapter via I/Q USB per la QRP
   Labs QMX — passo successivo esplicitamente concordato con l'utente dopo
   lo Spettro IC-705, visto come il più interessante dei due perché la QMX
   non ha un panadapter proprio.
@@ -377,7 +377,7 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   waterfall, tutto da confermare/correggere al primo collegamento (vedi
   elenco dettagliato più sopra).
 - Panadapter I/Q USB per la QMX **verificato su hardware vero** (novità
-  v1.16): implementato, ma streaming isocrono/FFT nostra mai provati su
+  v1.26): implementato, ma streaming isocrono/FFT nostra mai provati su
   una QMX reale — tutti i punti elencati più sopra restano da confermare.
 
 ## Compilazione
@@ -435,7 +435,7 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     serve la porta USB fisica con "CI-V USB Port" impostata su "Unlink
     from [REMOTE]" (condizione che il manuale lega esplicitamente alla
     porta USB per alcuni modelli).
-14. Panadapter QMX via I/Q USB (v1.16): al primo collegamento vero,
+14. Panadapter QMX via I/Q USB (v1.26): al primo collegamento vero,
     verificare in quest'ordine — (a) che `usbFindIq()` trovi davvero
     l'interfaccia Audio Streaming e scelga l'alt-setting giusta; (b) che
     i campioni arrivino affatto (contatore `iqSeq()` che cresce); (c) se
