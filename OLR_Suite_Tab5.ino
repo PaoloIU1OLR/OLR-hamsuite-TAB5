@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.26
+// OLR Suite Tab5 - v1.27
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -180,6 +180,30 @@
 // disegno (spettro/waterfall/overlay Cluster-POTA-SOTA) gia' scritto per
 // panel_spectrum.h (v1.06). Indipendente dalla fotografia/ripristino di
 // v1.16 qui sopra: setIqMode() non tocca frequenza/snapshot.
+// Novita' v1.27: pallino "CAT" verde/rosso/grigio nella barra di stato
+// (status_bar.h) al posto del Bluetooth (mai stato una radio vera, solo
+// stato persistito dalla v0.83 - rimosso insieme a config.btEnabled/
+// BTENABLED). Nuovo metodo comune RadioLink::lastErrorCode() (default 0,
+// override in Icom705Link/QmxLink che richiama il loro lastError() gia'
+// esistente) indica se la radio attiva (IC-705 o QMX/RedCorner, quale
+// sia) e' collegata, in errore o inattiva - indipendente dal trasporto
+// USB/WiFi, come richiesto dall'utente. Lavorata ORIGINARIAMENTE in una
+// terza sessione Claude in parallelo a questa e a quella di v1.16 (vedi
+// piano di progetto): quella sessione aveva scritto le modifiche sul PC
+// ma non era riuscita a pusharle su GitHub ("Unauthorized Access" dal
+// classificatore). Questa sessione, lavorando sul proprio pannello
+// Spettro QMX, ha dovuto sovrascrivere .ino/radio_qmx_link.h/README.md
+// sul PC per unire il proprio lavoro con quello di v1.16 (vedi commit
+// git) senza prima accorgersi che conteneva anche le modifiche v1.17 non
+// ancora arrivate su GitHub - radio_qmx_link.h e' stato quindi
+// ricostruito qui (override lastErrorCode(), nuovo metodo comune in
+// radio_link.h) dalla descrizione nel piano di progetto, non da una
+// copia byte-per-byte dell'originale: funzionalmente equivalente, ma
+// l'utente potrebbe notare piccole differenze di commento/stile rispetto
+// a quanto la sessione originale aveva scritto. status_bar.h/config.h/
+// config.cpp/radio_icom705_link.h NON sono stati toccati da questa
+// sessione (mai sovrascritti) e dovrebbero gia' contenere le modifiche
+// v1.17 originali intatte sul PC.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23

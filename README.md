@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.26
+# OLR Suite Tab5 — v1.27
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -334,6 +334,34 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     passaggio, non alla disconnessione).
   - Pannello Settaggi: mostra "Ripristino in corso..." mentre si aspetta
     la fine del ripristino dell'IC-705 prima di disconnettere davvero.
+- **Pallino "CAT" nella barra di stato, al posto del Bluetooth (v1.27)**:
+  l'utente ha chiesto di togliere il Bluetooth dalla barra (mai una radio
+  vera dietro l'icona, solo stato persistito dalla v0.83) e di sostituirlo
+  con un indicatore della radio CAT collegata.
+  - Tolti `status_bar.h` (box/icona BT, `Action::TOGGLE_BT`) e
+    `config.btEnabled`/chiave SD `BTENABLED` (una SD scritta da una
+    versione precedente con quella riga la conserva comunque intatta).
+  - Nuovo pallino verde (connessa)/rosso (errore recente)/grigio (inattiva
+    o in corso), indipendente dal trasporto USB/WiFi — nuovo metodo comune
+    `RadioLink::lastErrorCode()` (default 0, override in `Icom705Link`/
+    `QmxLink` che richiamano il loro `lastError()` già esistente). Quando
+    connessa, la scritta diventa "CAT (USB)"/"CAT (WiFi)"
+    (`RadioLink::transportName()`, già esistente).
+  - **Nota di processo**: questa funzionalità è stata scritta
+    ORIGINARIAMENTE in una terza sessione Claude, in parallelo a questa e
+    a quella della fotografia/ripristino (v1.16) — salvata sul PC ma mai
+    pushata su GitHub (bloccata da un classificatore). Questa sessione,
+    dovendo unire il proprio pannello Spettro QMX con la v1.16 già su
+    GitHub, ha sovrascritto `radio_qmx_link.h`/`OLR_Suite_Tab5.ino`/
+    `README.md` sul PC senza inizialmente accorgersi che contenevano
+    anche queste modifiche v1.17 non ancora su GitHub. Il pezzo perso
+    (override `lastErrorCode()` in `QmxLink` + il metodo comune in
+    `radio_link.h`) è stato **ricostruito qui dalla descrizione nel piano
+    di progetto**, non da una copia byte-per-byte dell'originale —
+    funzionalmente equivalente, ma possono esserci piccole differenze di
+    commento/stile. `status_bar.h`/`config.h`/`config.cpp`/
+    `radio_icom705_link.h` non sono mai stati toccati da questa sessione
+    e dovrebbero avere intatte le modifiche v1.17 originali sul PC.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -444,3 +472,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     rate non è 48 kHz, correggere `g_iqSampleRateHz`; (e) su sessioni
     lunghe, controllare se la mancanza di gestione del feedback endpoint
     produce una deriva visibile della frequenza mostrata.
+15. Fotografia/ripristino completo (v1.16): primo collegamento vero,
+    verificare che VFO A/B/modo/filtro/split/toni si ripristinino
+    davvero alla disconnessione, incluso il caso limite di riavvio/crash
+    con una fotografia a metà (file `/705SAT/radio_restore.txt`).
+16. Pallino "CAT" nella barra di stato (v1.27): verificare su schermo
+    vero posizione/larghezza del box e leggibilità di "CAT (WiFi)" nello
+    spazio disponibile; verificare che l'override `lastErrorCode()` di
+    `QmxLink`, ricostruito in questa sessione (vedi nota di processo più
+    sopra), sia equivalente a quello scritto originariamente — se chi ha
+    lavorato alla v1.17 ha ancora accesso alla sessione originale,
+    confrontare e pushare quella versione su GitHub al posto di questa.

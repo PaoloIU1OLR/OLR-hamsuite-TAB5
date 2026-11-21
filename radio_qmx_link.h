@@ -64,6 +64,7 @@ public:
 
   bool busy() const { return qmx::busy(); }
   int lastError() const { return qmx::g_err; }
+  int lastErrorCode() const override { return lastError(); } // per il pallino CAT (v1.17)
   const char *stateText() const { return qmx::stateText(qmx::g_state); }
   const char *errorText() const { return qmx::errText(qmx::g_err); }
   const char *transportName() const override { return "USB"; }
