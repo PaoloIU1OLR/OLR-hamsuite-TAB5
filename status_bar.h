@@ -44,7 +44,7 @@ inline void formatHms(time_t t, char *out, size_t outLen) {
 // ritorna le zone cliccabili calcolate, cosi' onTouch() non deve
 // ridisegnare per sapere dove sono i bottoni.
 struct Layout {
-  int xAct, xWifi, xCat, xSettings, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
+  int xBatt, xAct, xWifi, xCat, xSettings, boxW_batt, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
 };
 
 inline Layout computeLayout(int sw) {
@@ -53,11 +53,13 @@ inline Layout computeLayout(int sw) {
   L.boxW_cat      = 130;
   L.boxW_wifi     = 190;
   L.boxW_act      = 50;
+  L.boxW_batt     = 112;   // v1.48: icona batteria + percentuale
   const int gap = 8;
   L.xSettings = sw - L.boxW_settings;
   L.xCat      = L.xSettings - gap - L.boxW_cat;
   L.xWifi     = L.xCat - gap - L.boxW_wifi;
   L.xAct      = L.xWifi - gap - L.boxW_act;
+  L.xBatt     = L.xAct - gap - L.boxW_batt;
   return L;
 }
 
@@ -92,7 +94,55 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     String call = cfg.callsign.length() ? cfg.callsign : "(nominativo non impostato)";
-    canvas.drawRightString(call, L.xAct - 20, H / 2 - 6);
+    canvas.drawRightString(call, L.xBatt - 20, H / 2 - 6);
+  }
+
+  // --- Batteria: icona + percentuale + stato carica (novita' v1.48,
+  //     richiesta esplicita dell'utente: indicatore sempre visibile su
+  //     tutte le schermate, "cosa importantissima"). Il Tab5 ha batteria
+  //     integrata gestita da M5Unified (M5.Power) - niente hardware
+  //     aggiuntivo. getBatteryLevel() ritorna -1 se il fuel gauge non e'
+  //     leggibile (board/variante senza PMIC esposto): in quel caso si
+  //     disegna l'icona vuota/grigia con "--%" invece di un dato inventato. ---
+  {
+    int battLevel = M5.Power.getBatteryLevel();           // 0-100, oppure -1 se sconosciuto
+    bool charging = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+    bool known = (battLevel >= 0);
+    if (!known) battLevel = 0;
+    if (battLevel > 100) battLevel = 100;
+
+    uint32_t battCol;
+    if (charging)            battCol = Theme::COL_ACCENT;
+    else if (!known)         battCol = Theme::COL_TEXT_DIM;
+    else if (battLevel <= 15) battCol = Theme::COL_ERR;
+    else if (battLevel <= 35) battCol = Theme::COL_WARN;
+    else                       battCol = Theme::COL_OK;
+
+    // Corpo batteria (icona vettoriale stile telefono, stesso spirito
+    // delle freccette/barre WiFi qui sopra - niente icone RLE).
+    int bodyW = 34, bodyH = 20;
+    int bx0 = L.xBatt + 4;
+    int by0 = H / 2 - bodyH / 2;
+    canvas.drawRoundRect(bx0, by0, bodyW, bodyH, 3, battCol);
+    canvas.fillRect(bx0 + bodyW, by0 + 5, 4, bodyH - 10, battCol);   // "polo" positivo
+    int padding = 3;
+    int innerW = bodyW - padding * 2;
+    int fillW = known ? (innerW * battLevel) / 100 : 0;
+    if (fillW > 0) {
+      canvas.fillRoundRect(bx0 + padding, by0 + padding, fillW, bodyH - padding * 2, 2, battCol);
+    }
+    if (charging) {
+      // Fulmine stilizzato (due triangoli a zig-zag), colore di sfondo per
+      // restare leggibile sopra la barra di riempimento.
+      int cx = bx0 + bodyW / 2, cy = H / 2;
+      canvas.fillTriangle(cx + 3, by0 + 2, cx - 5, cy + 1, cx + 1, cy + 1, Theme::COL_SIDEBAR_BG);
+      canvas.fillTriangle(cx - 3, by0 + bodyH - 2, cx + 5, cy - 1, cx - 1, cy - 1, Theme::COL_SIDEBAR_BG);
+    }
+
+    canvas.setTextColor(battCol);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    String battTxt = known ? (String(battLevel) + "%") : String("--%");
+    canvas.drawString(battTxt, bx0 + bodyW + 10, H / 2 - 8);
   }
 
   // --- Scambio dati: due freccette, accese se c'e' stato traffico di

@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.47
+# OLR Suite Tab5 — v1.48
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -396,6 +396,22 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     commento/stile. `status_bar.h`/`config.h`/`config.cpp`/
     `radio_icom705_link.h` non sono mai stati toccati da questa sessione
     e dovrebbero avere intatte le modifiche v1.17 originali sul PC.
+- **Indicatore batteria nella barra di stato (v1.48)**: richiesta esplicita
+  dell'utente (21/11/2026) — "cosa importantissima!". Icona stile telefono
+  (corpo + "polo" + riempimento proporzionale) più percentuale, sempre
+  visibile su tutte le schermate perché vive nella barra di stato comune
+  (`status_bar.h`), non nei singoli pannelli.
+  - Dati da `M5.Power.getBatteryLevel()` (0-100%) e `M5.Power.isCharging()`
+    (M5Unified, già gestiti per il Tab5 senza aggiungere nulla all'hardware).
+  - Colore verde (>35%), arancio (≤35%), rosso (≤15%); blu + piccolo fulmine
+    stilizzato quando in carica (sovrascrive la soglia di colore).
+  - Se `getBatteryLevel()` ritorna -1 (fuel gauge non leggibile su questa
+    board/variante) l'icona resta grigia e mostra "--%" invece di un dato
+    inventato.
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** — mai renderizzato su
+    schermo reale: percentuale/colori plausibili ma solo la posizione e la
+    leggibilità contano davvero, e lo stato "in carica" va controllato USB-C
+    collegato/scollegato.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -451,6 +467,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   Il "Log QSO rapido" è anch'esso da provare end-to-end (apertura del
   Log, campi precompilati, salvataggio ADIF con i nuovi tag FREQ/
   FREQ_RX/SAT_NAME).
+- Indicatore batteria nella barra di stato **verificato su hardware
+  vero** (novità v1.48): `M5.Power.getBatteryLevel()`/`isCharging()` mai
+  chiamati su un Tab5 reale — da confermare che il fuel gauge risponda
+  (altrimenti resta sempre su "--%" grigio), che la percentuale sia
+  plausibile, e che lo stato "in carica" cambi davvero collegando/
+  staccando il cavo USB-C.
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
@@ -533,3 +555,13 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     larghezza del canvas è minore e il layout passa da due card
     affiancate a due card in colonna - mai provato finché non arriva il
     Tab5), e che nessun testo tocchi o superi il bordo di una card.
+18. Pannello Satelliti a card (v1.47): primo collegamento vero,
+    verificare budget verticale della card "Dati satellite", leggibilità
+    della vista polare, layout in doppio pannello, e il flusso completo
+    del "Log QSO rapido" (vedi sezione dedicata più sopra).
+19. Indicatore batteria nella barra di stato (v1.48): primo
+    collegamento vero, verificare che `M5.Power.getBatteryLevel()`/
+    `isCharging()` rispondano davvero su questo Tab5 (altrimenti resta
+    "--%" grigio permanente), la leggibilità dell'icona/percentuale
+    nello spazio disponibile della barra, e che lo stato "in carica"
+    cambi collegando/staccando il cavo USB-C.

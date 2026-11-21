@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.47
+// OLR Suite Tab5 - v1.48
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -240,6 +240,17 @@
 // davvero in primo piano il Log dopo aver premuto quel tasto. Nessuna
 // logica di pairing/Doppler/calibrazione toccata, solo il disegno e il
 // nuovo collegamento al Log.
+// Novita' v1.48: indicatore di batteria (icona + percentuale + stato
+// carica) nella barra di stato in ALTO (status_bar.h), su richiesta
+// esplicita dell'utente (21/11/2026: "inseriamo se non l'abbiamo fatto un
+// indicatore di stato e livello batteria, cosa importantissima!"). Essendo
+// la barra di stato comune a tutti i pannelli, l'indicatore compare
+// automaticamente su OGNI schermata senza toccare i singoli pannelli.
+// Letto via M5.Power.getBatteryLevel() (0-100%, gia' fornito da M5Unified
+// per il Tab5 - nessun sensore aggiuntivo) e M5.Power.isCharging(); colore
+// verde/arancio/rosso secondo soglie (35%/15%), blu + fulmine stilizzato
+// quando in carica, icona grigia con "--%" se il fuel gauge non e'
+// leggibile (nessun dato inventato in quel caso).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
