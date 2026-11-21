@@ -356,12 +356,15 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     `README.md` sul PC senza inizialmente accorgersi che contenevano
     anche queste modifiche v1.17 non ancora su GitHub. Il pezzo perso
     (override `lastErrorCode()` in `QmxLink` + il metodo comune in
-    `radio_link.h`) è stato **ricostruito qui dalla descrizione nel piano
-    di progetto**, non da una copia byte-per-byte dell'originale —
-    funzionalmente equivalente, ma possono esserci piccole differenze di
-    commento/stile. `status_bar.h`/`config.h`/`config.cpp`/
-    `radio_icom705_link.h` non sono mai stati toccati da questa sessione
-    e dovrebbero avere intatte le modifiche v1.17 originali sul PC.
+    `radio_link.h`) è stato prima **ricostruito dalla descrizione nel
+    piano di progetto**, poi sostituito con `status_bar.h`/`config.h`/
+    `config.cpp`/`radio_icom705_link.h`/`panels/panel_settings.h` letti
+    direttamente dal PC (mai toccati a mano da questa sessione, quindi
+    intatti): quella lettura ha confermato che la ricostruzione era
+    funzionalmente equivalente all'originale, e ha permesso di pushare
+    anche questi file su GitHub, che prima non l'avevano mai ricevuta.
+    A questo punto PC e GitHub sono di nuovo allineati su tutta la
+    funzionalità.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo

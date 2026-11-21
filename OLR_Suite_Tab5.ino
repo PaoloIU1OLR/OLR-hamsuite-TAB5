@@ -197,13 +197,13 @@
 // git) senza prima accorgersi che conteneva anche le modifiche v1.17 non
 // ancora arrivate su GitHub - radio_qmx_link.h e' stato quindi
 // ricostruito qui (override lastErrorCode(), nuovo metodo comune in
-// radio_link.h) dalla descrizione nel piano di progetto, non da una
-// copia byte-per-byte dell'originale: funzionalmente equivalente, ma
-// l'utente potrebbe notare piccole differenze di commento/stile rispetto
-// a quanto la sessione originale aveva scritto. status_bar.h/config.h/
-// config.cpp/radio_icom705_link.h NON sono stati toccati da questa
-// sessione (mai sovrascritti) e dovrebbero gia' contenere le modifiche
-// v1.17 originali intatte sul PC.
+// radio_link.h), prima dalla descrizione nel piano di progetto, poi
+// confermato e sostituito leggendo status_bar.h/config.h/config.cpp/
+// radio_icom705_link.h/panels/panel_settings.h direttamente dal PC (mai
+// toccati a mano da questa sessione): quella lettura ha confermato
+// l'equivalenza della ricostruzione e ha permesso di pushare anche
+// questi file su GitHub, che prima non li aveva mai ricevuti. PC e
+// GitHub sono ora allineati su tutta la funzionalita' v1.17.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
