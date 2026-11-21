@@ -44,12 +44,11 @@
 //    a partire dall'interfaccia 5) - usbFindCdc() sotto prende la PRIMA
 //    trovata, che e' quella giusta per il CAT; nota qui solo per non
 //    sorprendersi se in futuro serve la seconda porta.
-//  - Comando non ancora usato qui ma utile per un futuro panadapter (fuori
-//    scope ora, vedi piano di progetto): "Q9 1;" abilita l'uscita I/Q grezza
-//    sulla scheda audio USB della QMX (classe UAC, 48kHz) al posto
-//    dell'audio demodulato - andrebbe verificato con un riscontro "Q9n;"
-//    prima di fidarsi (scrittura USB riuscita non garantisce che il
-//    comando sia stato accettato).
+//  - Comando "Q9 1;" (abilita l'uscita I/Q grezza sulla scheda audio USB
+//    della QMX, classe UAC 48kHz, al posto dell'audio demodulato): quando
+//    annotato qui (v0.96) era ancora un'idea futura fuori scope; da v1.16 e'
+//    davvero implementato - vedi il blocco "I/Q USB (panadapter QMX)" piu'
+//    sotto per il motore completo (CAT + streaming isocrono + FFT nostra).
 //
 // *** ATTENZIONE (stessa regola "static vs inline" di v0.82/v0.83) ***:
 // questo modulo usa variabili `static` (non `inline`) - va incluso SOLO
@@ -62,8 +61,10 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
+#include <math.h>
 #include "usb/usb_host.h"
 #include "esp_intr_alloc.h"
+#include "fft_lite.h"
 
 namespace qmx {
 
@@ -97,6 +98,132 @@ static volatile bool     g_tx = false;
 // l'iconina "scambio dati" della barra di stato (status_bar.h, vedi
 // RadioLink::recentActivity() - stesso schema di radio_icom705.h v0.83).
 static volatile uint32_t s_lastTx = 0, s_lastRx = 0;
+
+// ---------------------------------------------------------------------------
+//  I/Q USB (panadapter QMX) - v1.16: NUOVO, prima vera FFT del progetto
+// ---------------------------------------------------------------------------
+// La QMX/QMX+ espone, sulla stessa presa USB-C usata per il CAT, anche una
+// seconda interfaccia USB Audio Class (UAC) standard - confermato dalla
+// pagina prodotto QRP Labs pubblica ("24-bit 48 ksps USB sound card") e da
+// una segnalazione pubblica su un forum SDR di un utente QMX+ che la vede
+// come dispositivo audio USB generico in gqrx/SDR++. Normalmente quella
+// interfaccia porta l'audio demodulato; il comando CAT "Q9 1;" (manuale CAT
+// QRP Labs ufficiale, pubblico: "Q9: Get/Set IQ Mode - Set IQ Mode: 1
+// enables IQ Mode... In IQ Mode, the raw I & Q samples...") la commuta sui
+// campioni I/Q grezzi invece dell'audio - stesso meccanismo usato dal
+// progetto GPLv3 "QMX+ Panadapter" di Steffen Lav OZ1LAV, letto (non
+// copiato, vedi nota v0.96 sopra) solo come conferma indipendente che
+// l'interfaccia e' davvero una UAC standard e non qualcosa di proprietario.
+//
+// *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun hardware
+// disponibile, tutto scritto "alla cieca" come il resto del progetto prima
+// di dicembre 2026) - questo e' il punto PIU' incerto del progetto finora,
+// piu' ancora dello scope CI-V del 705 (v1.06), perche' qui si parla
+// direttamente con un endpoint USB isocrono scritto da zero, mai testato:
+//  - quale alt-setting dell'interfaccia AudioStreaming sia quella "giusta"
+//    (qui si prende semplicemente la prima con banda > 0 in usbFindIq() -
+//    l'alt-setting 0 e' quasi sempre "zero banda", usata da UAC per
+//    disattivare lo stream quando non in uso, quindi va scartata, ma non e'
+//    garantito che la prima alternativa utile sia quella attiva di default);
+//  - se il canale sinistro sia davvero I e il destro Q (assunto dalle
+//    convenzioni generiche SDR-su-USB-audio trovate online, NON confermato
+//    in modo specifico per la QMX - se lo spettro risultasse "specchiato"
+//    rispetto alla frequenza sintonizzata, provare a scambiare i due canali
+//    in iqXferDone() sotto);
+//  - se 48000 Hz sia davvero il sample rate attivo di default o se serva
+//    mandare un comando UAC SET_CUR esplicito (qui NON mandato, si assume il
+//    default - vedi g_iqSampleRateHz);
+//  - l'endpoint di feedback per la sincronizzazione del clock campioni (UAC
+//    "synchronous"/"asynchronous"/"adaptive", bmAttributes dell'endpoint)
+//    NON e' gestito qui: si assume un flusso semplice senza correzione di
+//    deriva. Su sessioni brevi (qualche minuto) probabilmente non e' un
+//    problema visibile; su sessioni lunghe potrebbe accumulare un offset
+//    di frequenza visualizzata - da verificare quanto conti in pratica;
+//  - se la risposta "Q9n;" al comando Q9 arrivi davvero nel formato assunto
+//    da parseLine() sotto (un solo carattere numerico dopo "Q9").
+//
+// Risultato: 256 bin (fftshift, DC/VFO al centro), stile identico a
+// icom705::scopeData() cosi' il pannello Spettro QMX riusa quasi parola per
+// parola il disegno gia' scritto per il pannello Spettro IC-705 (v1.06).
+static const int IQ_FFT_N = 256;
+static volatile bool     g_iqRequested = false;   // richiesto dall'utente (setIqMode) - letto solo dentro usbTask()
+static volatile bool     g_iqEnabled   = false;   // stato effettivo (transfer isocroni in volo)
+static volatile bool     g_iqConfirmed = false;   // risposta "Q9n;" vista e coerente con g_iqEnabled
+static volatile bool     g_iqAvail     = false;   // interfaccia audio USB trovata su questo dispositivo
+static volatile uint32_t g_iqSeq       = 0;
+static uint8_t  g_iqMag[IQ_FFT_N];                 // spettro pronto, 0-255, fftshift (centro = VFO)
+static volatile double   g_iqSampleRateHz = 48000.0;  // *** DA VERIFICARE: assunto, vedi nota sopra ***
+
+static float s_iqRe[IQ_FFT_N], s_iqIm[IQ_FFT_N];
+static int   s_iqFill = 0;
+static fftlite::Plan s_iqPlan;
+
+// Seconda interfaccia (Audio Streaming) dello STESSO dispositivo USB CDC
+// gia' aperto da usbFindCdc()/usbTask() - non un device/client separato.
+static uint8_t  s_iqIntf = 0, s_iqAlt = 0, s_iqEp = 0;
+static uint16_t s_iqMps = 0;
+static bool     s_iqClaimed = false;
+static const int IQ_XFERS = 3, IQ_PKTS = 4;        // qualche transfer in volo, valore di comodo
+static usb_transfer_t *s_iqXfer[IQ_XFERS] = {nullptr, nullptr, nullptr};
+
+static void iqRunFft() {
+  fftlite::planInit(s_iqPlan, IQ_FFT_N);
+  fftlite::hannWindow(s_iqRe, IQ_FFT_N);
+  fftlite::hannWindow(s_iqIm, IQ_FFT_N);
+  fftlite::transform(s_iqPlan, s_iqRe, s_iqIm);
+  float mags[IQ_FFT_N];
+  float maxV = 1.0f;
+  for (int i = 0; i < IQ_FFT_N; i++) {
+    float m = sqrtf(s_iqRe[i] * s_iqRe[i] + s_iqIm[i] * s_iqIm[i]);
+    mags[i] = m;
+    if (m > maxV) maxV = m;
+  }
+  // Scala relativa al picco del blocco corrente (nessuna media tra blocchi,
+  // nessuna calibrazione assoluta in dB/S-unit) - *** DA VERIFICARE se serva
+  // qualcosa di piu' stabile una volta visto come si comporta su hardware
+  // vero ***, stesso spirito "semplificazione dichiarata" di altre parti
+  // del progetto (es. ripristino Doppler in v0.80).
+  for (int i = 0; i < IQ_FFT_N; i++) {
+    int shifted = (i + IQ_FFT_N / 2) % IQ_FFT_N;   // fftshift: bin centrale = DC = frequenza VFO
+    float db = 20.0f * log10f(mags[shifted] / maxV + 1e-6f);  // <= 0 dB
+    float norm = (db + 60.0f) / 60.0f;              // -60..0 dB -> 0..1 (intervallo arbitrario)
+    if (norm < 0) norm = 0;
+    if (norm > 1) norm = 1;
+    g_iqMag[i] = (uint8_t) (norm * 255.0f);
+  }
+  g_iqSeq = g_iqSeq + 1;
+}
+
+static void iqXferDone(usb_transfer_t *t) {
+  if (g_iqEnabled && t->status == USB_TRANSFER_STATUS_COMPLETED) {
+    for (int k = 0; k < t->num_isoc_packets; k++) {
+      int n = t->isoc_packet_desc[k].actual_num_bytes;
+      if (n <= 0) continue;
+      uint8_t *d = t->data_buffer + k * s_iqMps;
+      // 16 bit stereo LE: sinistro=I destro=Q, *** DA VERIFICARE, vedi nota
+      // sopra *** (se lo spettro risulta "ribaltato", scambiare li<->qi).
+      int pairs = n / 4;
+      for (int i = 0; i < pairs; i++) {
+        int16_t li = (int16_t) (d[i * 4 + 0] | (d[i * 4 + 1] << 8));
+        int16_t qi = (int16_t) (d[i * 4 + 2] | (d[i * 4 + 3] << 8));
+        if (s_iqFill < IQ_FFT_N) {
+          s_iqRe[s_iqFill] = (float) li;
+          s_iqIm[s_iqFill] = (float) qi;
+          s_iqFill++;
+        }
+        if (s_iqFill >= IQ_FFT_N) {
+          iqRunFft();
+          s_iqFill = 0;
+        }
+      }
+    }
+  }
+  if (g_iqEnabled && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
+    t->num_bytes = s_iqMps * IQ_PKTS;
+    for (int k = 0; k < IQ_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_iqMps;
+    usb_host_transfer_submit(t);
+  }
+}
 
 // ---------------------------------------------------------------------------
 //  USB CDC-ACM
@@ -164,6 +291,11 @@ static void parseLine(const char* s, int n) {
         g_tx = true;
     } else if (s[0] == 'R' && s[1] == 'X') {
         g_tx = false;
+    } else if (s[0] == 'Q' && s[1] == '9' && n >= 3) {
+        // Riscontro al comando "Q9 x;" (novità v1.16) - *** DA VERIFICARE:
+        // formato della risposta assunto "Q9n;" (un solo carattere dopo
+        // Q9), vedi nota "I/Q USB" piu' sopra ***.
+        g_iqConfirmed = (s[2] == (g_iqRequested ? '1' : '0'));
     }
     g_rxFrames++;
     s_lastRx = millis();
@@ -239,9 +371,38 @@ static bool usbFindCdc(const usb_config_desc_t* cfg) {
     s_usbMps = mps ? mps : 64; return true;
 }
 
+// Cerca, nello STESSO descrittore di configurazione gia' letto da
+// usbFindCdc() sopra, un'interfaccia Audio Streaming (classe 0x01) con un
+// endpoint isocrono IN a banda non nulla (l'alt-setting 0 di UAC e' quasi
+// sempre "zero banda", usata per disattivare lo stream - va scartata, vedi
+// nota "I/Q USB" piu' sopra per i punti ancora da verificare).
+static bool usbFindIq(const usb_config_desc_t* cfg) {
+    const uint8_t* p = (const uint8_t*)cfg; int total = cfg->wTotalLength;
+    int curIntf = -1, curAlt = -1, curClass = -1;
+    uint8_t bestIntf = 0, bestAlt = 0, bestEp = 0; uint16_t bestMps = 0;
+    for (int off = 0; off + 2 <= total; off += p[off]) {
+        uint8_t len = p[off], type = p[off + 1]; if (len < 2) break;
+        if (type == 0x04 && off + 9 <= total) {
+            curIntf = p[off + 2]; curAlt = p[off + 3]; curClass = p[off + 5];
+        } else if (type == 0x05 && off + 7 <= total && curClass == 0x01 /* AUDIO */) {
+            uint8_t addr = p[off + 2], attr = p[off + 3] & 0x03;
+            uint16_t m = p[off + 4] | (p[off + 5] << 8);
+            if (attr == 0x01 && (addr & 0x80) && m > bestMps) {
+                bestIntf = (uint8_t) curIntf; bestAlt = (uint8_t) curAlt; bestEp = addr; bestMps = m;
+            }
+        }
+    }
+    if (bestMps == 0) return false;
+    s_iqIntf = bestIntf; s_iqAlt = bestAlt; s_iqEp = bestEp; s_iqMps = bestMps;
+    return true;
+}
+
 static void usbCloseDevice() {
     if (s_usbIn) { usb_host_endpoint_halt(s_usbDev, s_usbEpIn); usb_host_endpoint_flush(s_usbDev, s_usbEpIn); usb_host_endpoint_clear(s_usbDev, s_usbEpIn); }
     for (int i = 0; i < 20; i++) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(5));
+    if (s_iqClaimed && s_usbDev) { usb_host_interface_release(s_usbClient, s_usbDev, s_iqIntf); s_iqClaimed = false; }
+    for (int i = 0; i < IQ_XFERS; i++) if (s_iqXfer[i]) { usb_host_transfer_free(s_iqXfer[i]); s_iqXfer[i] = nullptr; }
+    g_iqEnabled = false; g_iqRequested = false; g_iqAvail = false;
     if (s_usbDev) {
         usb_host_interface_release(s_usbClient, s_usbDev, s_usbIntfData);
         usb_host_device_close(s_usbClient, s_usbDev);
@@ -250,6 +411,44 @@ static void usbCloseDevice() {
     if (s_usbIn) { usb_host_transfer_free(s_usbIn); s_usbIn = nullptr; }
     if (s_usbOut) { usb_host_transfer_free(s_usbOut); s_usbOut = nullptr; }
     if (s_usbCtrl) { usb_host_transfer_free(s_usbCtrl); s_usbCtrl = nullptr; }
+}
+
+// Avvia/ferma davvero lo streaming isocrono - chiamate SOLO da dentro
+// usbTask() (vedi poll di g_iqRequested nel suo loop principale piu' sotto):
+// usb_host_client_*/usb_host_interface_claim operano sullo stesso client
+// usato da quel task, quindi tutte le chiamate USB vere restano in un solo
+// task, stessa disciplina "static vs inline/una sola translation unit" gia'
+// documentata altrove nel progetto - qui si applica anche alla proprieta'
+// del thread, non solo alla visibilita' delle variabili.
+static bool iqStart() {
+    if (!s_usbDev || !s_usbClient || !g_iqAvail) return false;
+    if (!s_iqClaimed) {
+        if (usb_host_interface_claim(s_usbClient, s_usbDev, s_iqIntf, s_iqAlt) != ESP_OK) return false;
+        s_iqClaimed = true;
+    }
+    fftlite::planInit(s_iqPlan, IQ_FFT_N);
+    s_iqFill = 0;
+    for (int i = 0; i < IQ_XFERS; i++) {
+        if (!s_iqXfer[i]) {
+            if (usb_host_transfer_alloc(s_iqMps * IQ_PKTS, IQ_PKTS, &s_iqXfer[i]) != ESP_OK) return false;
+        }
+        usb_transfer_t* t = s_iqXfer[i];
+        t->device_handle = s_usbDev;
+        t->bEndpointAddress = s_iqEp;
+        t->callback = iqXferDone;
+        t->num_bytes = s_iqMps * IQ_PKTS;
+        for (int k = 0; k < IQ_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_iqMps;
+        g_iqEnabled = true;   // va messo a true PRIMA di submit: il callback lo controlla
+        if (usb_host_transfer_submit(t) != ESP_OK) { g_iqEnabled = false; return false; }
+    }
+    return true;
+}
+
+static void iqStop() {
+    g_iqEnabled = false;
+    // Niente usb_host_interface_release() qui apposta: resta "claimed" cosi'
+    // non va ri-fatto ad ogni accensione/spegnimento dal pannello - viene
+    // rilasciata solo alla disconnessione completa, in usbCloseDevice().
 }
 
 static void usbTask(void*) {
@@ -291,6 +490,11 @@ static void usbTask(void*) {
                     strcpy(g_radioName, "QMX");
                 else
                     strcpy(g_radioName, "QMX/RedCorner (CDC generico)");
+                // Novità v1.16: la stessa descrizione USB puo' contenere anche
+                // l'interfaccia audio I/Q (vedi blocco "I/Q USB" sopra) - se non
+                // c'e' (es. RedCorner/uSDX+ senza UAC), il pannello Spettro QMX
+                // lo segnala e basta, nessun impatto sul CAT.
+                g_iqAvail = usbFindIq(cd);
                 ok = true;
             } else usb_host_device_close(s_usbClient, h);
         }
@@ -328,6 +532,13 @@ static void usbTask(void*) {
     }
     while (!g_stop && !s_usbGone) {
         usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(5));
+        // Novità v1.16: accende/spegne davvero lo streaming I/Q qui, nel
+        // task che possiede il client USB (vedi nota su iqStart()/iqStop()
+        // sopra) - setIqMode() nell'API pubblica si limita a marcare
+        // g_iqRequested e mandare il comando CAT.
+        if (g_iqRequested != g_iqEnabled) {
+            if (g_iqRequested) iqStart(); else iqStop();
+        }
         uint8_t m[1 + CAT_MAX];
         if (!s_usbOutBusy && xQueueReceive(g_txq, m, 0) == pdTRUE) {
             memcpy(s_usbOut->data_buffer, m + 1, m[0]);
@@ -390,10 +601,32 @@ static uint32_t getFreq() { return g_freq; }
 static uint8_t  getMode() { return g_mode; }
 static bool     isTx()    { return g_tx; }
 
+// API I/Q (novità v1.16, panadapter QMX) - vedi blocco "I/Q USB" piu' sopra.
+// setIqMode() si limita a mandare il comando CAT e a marcare la richiesta:
+// l'accensione/spegnimento vera dello streaming isocrono avviene dentro
+// usbTask() (stessa disciplina "una sola translation unit possiede le
+// chiamate USB" di tutto il resto del file).
+static void setIqMode(bool on) {
+    sendCat(on ? "Q9 1;" : "Q9 0;");
+    g_iqConfirmed = false;
+    g_iqRequested = on;
+}
+static bool     iqAvailable()     { return g_iqAvail; }
+static bool     iqEnabled()       { return g_iqEnabled; }
+static bool     iqConfirmed()     { return g_iqConfirmed; }
+static uint32_t iqSeq()           { return g_iqSeq; }
+static double   iqSampleRateHz()  { return g_iqSampleRateHz; }
+static int iqData(uint8_t* out, int maxLen) {
+    int n = IQ_FFT_N; if (n > maxLen) n = maxLen;
+    if (n > 0) memcpy(out, g_iqMag, (size_t) n);
+    return n;
+}
+
 static void start(const Config& cfg) {
     if (g_task) return;
     g_cfg = cfg; g_err = E_NONE; g_stop = false; g_rxFrames = 0;
     g_freq = 0; g_mode = 0; g_tx = false; g_radioName[0] = 0;
+    g_iqRequested = false; g_iqEnabled = false; g_iqConfirmed = false; g_iqAvail = false;
     if (!g_txq) g_txq = xQueueCreate(16, 1 + CAT_MAX);
     if (!g_rxq) g_rxq = xQueueCreate(16, 1 + CAT_MAX);
     xTaskCreatePinnedToCore(usbTask, "qmxcat", 6144, nullptr, 4, &g_task, 1);

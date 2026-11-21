@@ -30,6 +30,10 @@
 // qmx::getFreq(), nessuna coda/persistenza SD necessaria: e' un singolo
 // valore, gia' pronto non appena la radio e' ready()) e si ripristina
 // alla richiesta di disconnessione, prima di chiudere davvero.
+//
+// v1.26 (21/11/2026): panadapter via I/Q USB (comando CAT "Q9 1;") - vedi
+// blocco "I/Q USB" in qmx.h. Indipendente dalla fotografia/ripristino qui
+// sopra: nessuna interazione tra le due funzionalità.
 #pragma once
 #include "radio_link.h"
 #include "qmx.h"
@@ -97,6 +101,23 @@ public:
     qmx::setFreq((uint32_t) (hz + 0.5));
     return true;
   }
+
+  // Panadapter I/Q (novità v1.26) - vedi blocco "I/Q USB" in qmx.h per il
+  // motore (comando CAT "Q9 1;" + streaming isocrono UAC + FFT nostra, dato
+  // che la QMX - a differenza del 705 - non calcola lo spettro da sola).
+  // Indipendente dalla fotografia/ripristino v1.16 qui sopra: setIqMode()
+  // non tocca frequenza/snapshot, solo lo streaming I/Q.
+  bool setIqMode(bool on) {
+    if (!qmx::ready()) return false;
+    qmx::setIqMode(on);
+    return true;
+  }
+  bool iqAvailable() const    { return qmx::iqAvailable(); }
+  bool iqEnabled() const      { return qmx::iqEnabled(); }
+  bool iqConfirmed() const    { return qmx::iqConfirmed(); }
+  uint32_t iqSeq() const      { return qmx::iqSeq(); }
+  int iqData(uint8_t *out, int maxLen) const { return qmx::iqData(out, maxLen); }
+  double iqSampleRateHz() const { return qmx::iqSampleRateHz(); }
 
 private:
   bool wasConnected_ = false;

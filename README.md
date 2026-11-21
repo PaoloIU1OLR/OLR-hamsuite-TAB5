@@ -258,6 +258,47 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     in `dashboard.h` è diventato dinamico (si restringe solo se le voci
     non entrano più a 64px ciascuna) invece di fisso, per non sovrapporre
     l'ultima voce ai pulsanti "Rotazione"/"Doppio pannello" in fondo.
+- **Pannello "Spettro QMX" (v1.16)**: panadapter via I/Q USB per la QRP
+  Labs QMX — passo successivo esplicitamente concordato con l'utente dopo
+  lo Spettro IC-705, visto come il più interessante dei due perché la QMX
+  non ha un panadapter proprio.
+  - A DIFFERENZA del 705, qui la radio non calcola nulla: manda solo
+    campioni I/Q grezzi sulla sua interfaccia USB Audio Class (UAC)
+    standard, abilitata dal comando CAT `Q9 1;` (manuale CAT QRP Labs
+    ufficiale, pubblico) invece dell'audio demodulato. La FFT la facciamo
+    noi: `fft_lite.h` (nuovo file, radice-2 Cooley-Tukey scritta da zero —
+    prima vera FFT del progetto; per il 705 non serviva, la radio manda
+    già lo spettro pronto).
+  - Nuovo blocco "I/Q USB" in `qmx.h`: trova la seconda interfaccia USB
+    (Audio Streaming) sullo stesso dispositivo già apera per il CAT,
+    la reclama e avvia un piccolo streaming isocrono con l'API raw
+    ESP-IDF `usb_host.h` già usata per il CDC-ACM — nessuna libreria o
+    componente di terzi aggiunta (niente `usb_host_uac`: quel componente
+    richiede un progetto ESP-IDF con component manager, non compatibile
+    con una build Arduino come questa). Finestra FFT a 256 campioni,
+    Hann, fftshift (centro = frequenza VFO), scala relativa al picco del
+    blocco corrente (nessuna calibrazione assoluta in dB/S-unit).
+  - `radio_qmx_link.h`: `setIqMode()`/`iqAvailable()`/`iqConfirmed()`/
+    `iqSeq()`/`iqData()`/`iqSampleRateHz()`, stesso schema dei metodi
+    scope di `Icom705Link` (v1.06).
+  - `panels/panel_spectrum_qmx.h` (nuovo): stesso disegno (spettro,
+    waterfall, overlay Cluster/POTA/SOTA) di `panels/panel_spectrum.h`,
+    riusato quasi parola per parola — qui lo span mostrato è fisso (il
+    sample rate I/Q) e il centro è la frequenza VFO corrente, invece del
+    centro/span mandato dal 705 via CI-V.
+  - La sidebar passa da 9 a 10 voci: nessuna modifica necessaria a
+    `dashboard.h`, il passo verticale dinamico introdotto in v1.06 si
+    stringe già da solo.
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** — il punto più
+    incerto del progetto finora, più ancora dello scope CI-V del 705:
+    quale alt-setting dell'interfaccia Audio Streaming sia quella giusta
+    (si prende la prima a banda non nulla), se il canale sinistro sia
+    davvero I e il destro Q (assunto dalle convenzioni SDR generiche, non
+    confermato per la QMX), se 48 kHz sia davvero il sample rate attivo
+    di default, e l'assenza totale di gestione del feedback endpoint per
+    la sincronizzazione del clock campioni (nessuna correzione di deriva
+    — potrebbe non essere un problema su sessioni brevi, da verificare).
+    Vedi i commenti in `qmx.h` (blocco "I/Q USB") per l'elenco completo.
 
 - **Fotografia/ripristino completo della radio alla connessione/
   disconnessione** (novità v1.16) — richiesta esplicita dell'utente:
@@ -335,8 +376,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   campi frequenza/span e del byte di livello, verso dello scroll del
   waterfall, tutto da confermare/correggere al primo collegamento (vedi
   elenco dettagliato più sopra).
-- Panadapter nostro per la QMX via I/Q USB: idea futura, non affrontata
-  (vedi nota v0.96 su `qmx.h`).
+- Panadapter I/Q USB per la QMX **verificato su hardware vero** (novità
+  v1.16): implementato, ma streaming isocrono/FFT nostra mai provati su
+  una QMX reale — tutti i punti elencati più sopra restano da confermare.
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
@@ -385,14 +427,7 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     arrivano provare il baud 38400 invece di 115200 (vedi commento in
     `qmx.h`); verificare anche che l'etichetta diagnostica VID/PID
     distingua davvero QMX da RedCorner con l'hardware reale.
-13. Idea futura, deliberatamente NON affrontata ora (su richiesta
-    esplicita dell'utente, 20/11/2026): un panadapter/waterfall nostro per
-    la QMX via audio I/Q USB (classe UAC, comando `Q9 1;`), citando come
-    riferimento di protocollo il manuale CAT QRP Labs e, solo come fatti
-    verificati indipendentemente mai come codice, il progetto "QMX+
-    Panadapter" di Steffen Lav OZ1LAV (GPLv3 — da reimplementare da zero,
-    non portare).
-14. Spettro/Waterfall IC-705 (v1.06): al primo collegamento vero,
+13. Spettro/Waterfall IC-705 (v1.06): al primo collegamento vero,
     verificare/correggere il formato dei campi frequenza/span e del byte
     di livello nel comando CI-V `27 00` (ipotesi non confermate - vedi
     sezione dedicata più sopra), e il verso dello scroll del waterfall.
@@ -400,3 +435,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     serve la porta USB fisica con "CI-V USB Port" impostata su "Unlink
     from [REMOTE]" (condizione che il manuale lega esplicitamente alla
     porta USB per alcuni modelli).
+14. Panadapter QMX via I/Q USB (v1.16): al primo collegamento vero,
+    verificare in quest'ordine — (a) che `usbFindIq()` trovi davvero
+    l'interfaccia Audio Streaming e scelga l'alt-setting giusta; (b) che
+    i campioni arrivino affatto (contatore `iqSeq()` che cresce); (c) se
+    lo spettro appare "specchiato" rispetto alla frequenza sintonizzata,
+    scambiare i canali I/Q in `qmx.h::iqXferDone()`; (d) se il sample
+    rate non è 48 kHz, correggere `g_iqSampleRateHz`; (e) su sessioni
+    lunghe, controllare se la mancanza di gestione del feedback endpoint
+    produce una deriva visibile della frequenza mostrata.

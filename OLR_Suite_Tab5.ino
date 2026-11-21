@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.16
+// OLR Suite Tab5 - v1.26
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -164,6 +164,22 @@
 // l'interfaccia RadioLink comune espongono). Il pannello Settaggi mostra
 // "Ripristino in corso..." mentre si aspetta la fine del ripristino
 // dell'IC-705 prima di disconnettere davvero (timeout di sicurezza: 4s).
+// Novita' v1.26: pannello "Spettro QMX" - panadapter via I/Q USB (comando
+// CAT "Q9 1;" dal manuale QRP Labs ufficiale, pubblico), passo successivo
+// esplicitamente concordato con l'utente dopo lo Spettro IC-705: qui, A
+// DIFFERENZA del 705, la radio manda solo campioni I/Q grezzi (via la
+// stessa interfaccia USB Audio Class/UAC usata anche per l'audio demodulato)
+// - la FFT la facciamo noi (fft_lite.h, radice-2 Cooley-Tukey scritta da
+// zero, prima vera FFT del progetto). Nuovo blocco "I/Q USB" in qmx.h
+// (streaming isocrono con l'API raw ESP-IDF usb_host.h gia' usata per il
+// CDC-ACM, nessuna libreria/componente di terzi aggiunta) - vedi quel file
+// per tutte le ipotesi *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***
+// (alt-setting giusta, ordine canali I/Q, sample rate, nessuna gestione
+// del feedback di sincronizzazione: il punto piu' incerto del progetto
+// finora). panels/panel_spectrum_qmx.h riusa quasi parola per parola il
+// disegno (spettro/waterfall/overlay Cluster-POTA-SOTA) gia' scritto per
+// panel_spectrum.h (v1.06). Indipendente dalla fotografia/ripristino di
+// v1.16 qui sopra: setIqMode() non tocca frequenza/snapshot.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -205,6 +221,7 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_sat.h"
 #include "panels/panel_contest.h"
 #include "panels/panel_spectrum.h"
+#include "panels/panel_spectrum_qmx.h"
 
 static M5Canvas canvas(&M5.Display);
 static Dashboard dashboard;
@@ -249,9 +266,10 @@ RotorPanel rotorPanel;
 SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluster/CW Assist
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
+SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
@@ -264,6 +282,7 @@ const SidebarItem sidebarItems[] = {
   {"Settaggi",         6},
   {"Contest",          7},
   {"Spettro IC-705",   8},
+  {"Spettro QMX",      9},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
