@@ -33,13 +33,12 @@ public:
   // l'iconina "scambio dati" della barra di stato (v0.83). Default false.
   virtual bool recentActivity() const { return false; }
 
-  // Codice di errore dell'ultimo tentativo di collegamento (0 = nessun
-  // errore) - per il pallino "CAT" verde/rosso/grigio della barra di
-  // stato (v1.17, lavorata in un'altra sessione Claude in parallelo:
-  // vedi radio_icom705_link.h/radio_qmx_link.h per gli override concreti,
-  // entrambi richiamano il loro lastError() già esistente). Default 0:
-  // nessuna implementazione concreta che non lo sovrascrive mostra mai
-  // il pallino rosso.
+  // Codice dell'ultimo errore di collegamento (0 = nessuno) - per il
+  // pallino "CAT" della barra di stato (v1.17): verde se isConnected(),
+  // rosso se non connessa ma con un errore recente (lastErrorCode()!=0),
+  // grigio altrimenti (inattiva o tentativo in corso). Default 0:
+  // Icom705Link/QmxLink lo riempiono davvero (vedi lastError() in
+  // ciascuna classe).
   virtual int lastErrorCode() const { return 0; }
 
   // Frequenza in Hz. setFrequencyHz invia il comando CI-V 0x05.

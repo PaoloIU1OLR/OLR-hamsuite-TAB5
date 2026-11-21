@@ -62,15 +62,12 @@ struct OlrConfig {
   // automatico ora legale/solare - va aggiornato a mano quando serve.
   int16_t utcOffsetMin = 0;
 
-  // Bluetooth acceso/spento (novità v0.83): non lo usa ancora nessun
-  // modulo della suite (come sulla Cardputer). La barra di stato mostra
-  // questo stato e lo cambia col tocco, ma NON chiama ancora una vera API
-  // radio BT (btStart()/btStop()): il Tab5/ESP32-P4 non ha un controller
-  // BT integrato, passa dal coprocessore ESP32-C6 via ESP-Hosted, e non è
-  // verificato se/come questa versione del core lo esponga - vedi
-  // status_bar.h. Per ora e' solo uno stato persistito, pronto per il
-  // giorno in cui si scoprira' come controllare davvero il BT.
-  bool btEnabled = false;
+  // Bluetooth: campo e chiave SD (BTENABLED) rimossi in v1.17 su richiesta
+  // dell'utente - il Tab5/ESP32-P4 non ha un controller BT integrato,
+  // quindi l'icona/toggle nella barra di stato non controllava nessuna
+  // radio vera (vedi status_bar.h). Una SD scritta da una versione
+  // precedente (v0.83-v0.96) con una riga BTENABLED=... la conserva
+  // comunque intatta come riga "sconosciuta" (vedi unknownLines sotto).
 
   // Quota stazione in metri sul livello del mare (novità v0.84), usata dal
   // modulo Satelliti (satcore::qthAltM()) per il calcolo di AOS/LOS/

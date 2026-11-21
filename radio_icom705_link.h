@@ -151,6 +151,7 @@ public:
   }
 
   bool isConnected() const override { return icom705::ready(); }
+  int lastErrorCode() const override { return lastError(); } // per il pallino CAT (v1.17)
 
   // true se la radio sta usando il WiFi per conto proprio (modo AP del
   // 705: la rete e' la radio stessa, non quella di casa) - usato da

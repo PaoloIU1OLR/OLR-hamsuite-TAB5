@@ -2,20 +2,20 @@
 // (novità v0.83, richiesta dall'utente: "un sistema simile a come succede
 // sui cellulari"). Mostra ora locale + UTC, un'iconina "scambio dati" (si
 // accende quando CAT/Cluster/ESP-NOW hanno scambiato qualcosa di recente),
-// WiFi, Bluetooth, e una scorciatoia per i Settaggi. Disegno vettoriale
-// semplice (niente icone RLE), stesso spirito del resto della UI - vedi
-// theme.h.
+// WiFi, un pallino "CAT" verde/rosso/grigio per la radio collegata (novità
+// v1.17, qualunque sia il trasporto USB/WiFi - vedi sotto), e una
+// scorciatoia per i Settaggi. Disegno vettoriale semplice (niente icone
+// RLE), stesso spirito del resto della UI - vedi theme.h.
 //
-// *** DA VERIFICARE SUL TAB5 REALE: Bluetooth ***
-// Il Tab5 (ESP32-P4) non ha un controller BT/WiFi integrato: entrambi
-// passano dal coprocessore ESP32-C6 via ESP-Hosted (vedi nota in
-// wifi_mgr.h). Non e' chiaro se/come questa versione di ESP-Hosted/Arduino
-// core esponga il Bluetooth attraverso quel coprocessore, quindi QUI NON
-// si chiama nessuna vera API radio BT (es. btStart()/btStop(), pensate per
-// un controller integrato che il P4 non ha - avrebbero potuto anche non
-// compilare). L'iconina e il toggle sono reali (stato persistito su SD),
-// ma per ora accendono/spengono solo un flag, pronto per il giorno in cui
-// si scoprira' come controllare davvero il BT su questo hardware.
+// *** RIMOSSO in v1.17: icona/toggle Bluetooth ***
+// Tolti su richiesta dell'utente: il Tab5 (ESP32-P4) non ha un controller
+// BT integrato (passerebbe dal coprocessore ESP32-C6 via ESP-Hosted, non
+// verificato se/come questa versione di ESP-Hosted/Arduino core lo esponga
+// - vedi nota in wifi_mgr.h), quindi non c'era nessuna radio BT vera dietro
+// l'icona, solo uno stato persistito senza effetto. Tolto per ora; se in
+// futuro si scoprirà come controllare davvero il BT su questo hardware, si
+// potrà rimettere con la stessa logica di prima (icona + toggle + campo
+// persistito su SD).
 #pragma once
 #include <M5GFX.h>
 #include <time.h>
@@ -27,7 +27,7 @@
 
 namespace StatusBar {
 
-enum class Action { NONE, OPEN_SETTINGS, TOGGLE_BT };
+enum class Action { NONE, OPEN_SETTINGS };
 
 // Soglia di sanità per l'epoch NTP, stessa convenzione usata altrove nella
 // OLR Suite (Cardputer: ntpApply() in OLR_Suite_v2.8.ino) - sotto questa
@@ -44,19 +44,19 @@ inline void formatHms(time_t t, char *out, size_t outLen) {
 // ritorna le zone cliccabili calcolate, cosi' onTouch() non deve
 // ridisegnare per sapere dove sono i bottoni.
 struct Layout {
-  int xAct, xWifi, xBt, xSettings, boxW_act, boxW_wifi, boxW_bt, boxW_settings;
+  int xAct, xWifi, xCat, xSettings, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
 };
 
 inline Layout computeLayout(int sw) {
   Layout L;
   L.boxW_settings = 150;
-  L.boxW_bt       = 90;
+  L.boxW_cat      = 130;
   L.boxW_wifi     = 190;
   L.boxW_act      = 50;
   const int gap = 8;
   L.xSettings = sw - L.boxW_settings;
-  L.xBt       = L.xSettings - gap - L.boxW_bt;
-  L.xWifi     = L.xBt - gap - L.boxW_wifi;
+  L.xCat      = L.xSettings - gap - L.boxW_cat;
+  L.xWifi     = L.xCat - gap - L.boxW_wifi;
   L.xAct      = L.xWifi - gap - L.boxW_act;
   return L;
 }
@@ -120,14 +120,22 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   if (wifiTxt.length() > 14) wifiTxt = wifiTxt.substring(0, 13) + "..";
   canvas.drawString(wifiTxt, bx + 46, H / 2 - 8);
 
-  // --- Bluetooth: cerchio pieno colorato + "BT" (vedi nota in testa al
-  //     file: oggi solo uno stato persistito, non una radio vera accesa) ---
-  uint32_t btCol = cfg.btEnabled ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM;
-  int btcx = L.xBt + 22, btcy = H / 2;
-  canvas.fillCircle(btcx, btcy, 16, btCol);
-  canvas.setTextColor(Theme::COL_BG);
+  // --- CAT: pallino verde/rosso/grigio + scritta "CAT" (novità v1.17,
+  //     richiesta dall'utente) - indicatore unico per la radio CAT attiva
+  //     (IC-705 o QMX/RedCorner, quale sia), indipendente dal trasporto
+  //     USB/WiFi: il modulo non lo sa e non gli interessa, parla solo con
+  //     l'interfaccia comune RadioLink (isConnected()/lastErrorCode()). ---
+  bool catOk = radio.isConnected();
+  bool catErr = !catOk && radio.lastErrorCode() != 0;
+  uint32_t catCol = catOk ? Theme::COL_OK : (catErr ? Theme::COL_ERR : Theme::COL_TEXT_DIM);
+  int catR = 9;
+  int catcx = L.xCat + catR + 6, catcy = H / 2;
+  canvas.fillCircle(catcx, catcy, catR, catCol);
+  canvas.setTextColor(catCol);
   canvas.setTextSize(Theme::TXT_SMALL);
-  canvas.drawCenterString("BT", btcx, btcy - 8);
+  String catTxt = "CAT";
+  if (catOk) catTxt += String(" (") + radio.transportName() + ")";
+  canvas.drawString(catTxt, catcx + catR + 8, H / 2 - 8);
 
   // --- Scorciatoia Settaggi ---
   canvas.fillRoundRect(L.xSettings + 10, H / 2 - 18, L.boxW_settings - 20, 36, 8, Theme::COL_PANEL_BG);
@@ -141,12 +149,12 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
 // hit-test del tocco, perche' sta sopra a tutto il resto (sidebar e pannelli
 // partono tutti da y = Theme::TOPBAR_H in giu', dalla v0.83).
 inline Action onTouch(int x, int y, OlrConfig &cfg) {
+  (void) cfg; // non più usato qui da quando il toggle BT è stato tolto (v1.17); tenuto per compatibilità di firma
   if (y < 0 || y >= Theme::TOPBAR_H) return Action::NONE;
   int sw = Theme::screenW();
   Layout L = computeLayout(sw);
   if (x >= L.xSettings) return Action::OPEN_SETTINGS;
   if (x >= L.xWifi) return Action::OPEN_SETTINGS;   // tocco sul WiFi -> stessa scorciatoia (Settaggi)
-  if (x >= L.xBt) { cfg.btEnabled = !cfg.btEnabled; configSave(cfg); return Action::TOGGLE_BT; }
   return Action::NONE;
 }
 

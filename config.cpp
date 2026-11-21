@@ -50,7 +50,6 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "SLEEP") cfg.standbySeconds = (uint16_t) max(0L, val.toInt());
   else if (key == "ROTATION_MODE") cfg.rotationMode = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "UTCOFFMIN") cfg.utcOffsetMin = (int16_t) constrain(val.toInt(), -12 * 60, 14 * 60);
-  else if (key == "BTENABLED") cfg.btEnabled = val.toInt() != 0;
   else if (key == "QTHALT") cfg.stationAltM = (int16_t) constrain(val.toInt(), -500, 9000);
   else if (key == "CONTEST") cfg.logContest = val.toInt() != 0;
   else if (key == "CONTESTSER") cfg.contestSerial = (int) constrain(val.toInt(), 1, 999);
@@ -130,7 +129,6 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("SLEEP=%u\n", cfg.standbySeconds);
   f.printf("ROTATION_MODE=%u\n", cfg.rotationMode);
   f.printf("UTCOFFMIN=%d\n", cfg.utcOffsetMin);
-  f.printf("BTENABLED=%d\n", cfg.btEnabled ? 1 : 0);
   f.printf("QTHALT=%d\n", cfg.stationAltM);
   f.printf("CONTEST=%d\n", cfg.logContest ? 1 : 0);
   f.printf("CONTESTSER=%d\n", cfg.contestSerial);
