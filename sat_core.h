@@ -609,6 +609,13 @@ inline void rotorTrackTick() {
     rotornow::goTo(azDeci, elDeci);
 }
 
+// Eta' del TLE in giorni (v1.4x, per la schermata Satelliti arricchita sul Tab5):
+// stesso calcolo della Cardputer (tleAgeDays), qui dall'epoca gia' nel Model (sgp4lite.h).
+inline float tleAgeDays(int si) {
+    if (si < 0 || si >= nSats() || !clockSet()) return 0.0f;
+    return (float)((nowT() - sats()[si].m.epoch) / 86400.0);
+}
+
 inline int trkXpCount() { int c = 0; for (int i = 0; i < nXp(); i++) if (xps()[i].sat == trkSat()) c++; return c; }
 inline int trkXpIndex(int k) { int c = 0; for (int i = 0; i < nXp(); i++) if (xps()[i].sat == trkSat()) { if (c == k) return i; c++; } return -1; }
 

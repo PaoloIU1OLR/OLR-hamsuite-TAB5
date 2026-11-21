@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.37
+// OLR Suite Tab5 - v1.47
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -217,6 +217,29 @@
 // era già vicina a quella della web app. Nessuna logica toccata (ESP-NOW,
 // pairing, protocollo Loop/Rotore identici); solo il disegno dei due
 // pannelli e' cambiato, restando su un'unica schermata senza scrolling.
+// Novita' v1.47: pannello Satelliti RIDISEGNATO a card (stesso stile di
+// v1.37), su richiesta esplicita dell'utente (21/11/2026): in cima un
+// selettore a tendina dei prossimi passaggi (gia' ordinati per AOS
+// crescente da sat_core.h, qui solo presentati), con selezione automatica
+// del piu' vicino; sotto, card "Dati satellite" con TUTTI i dati che sulla
+// Cardputer erano su due pagine separate (AZ/EL, direzione/range/range-
+// rate, fase AOS/LOS, punto sotto il satellite, AOS/MAX/LOS con azimut e
+// durata, NORAD+eta' TLE - nuovo satcore::tleAgeDays() - transponder e
+// RX/TX corretti per Doppler) PIU' la vista polare (stessa della
+// Cardputer, drawPolar/polarXY, qui con la palette del progetto); in
+// fondo tre card - Rotore (invio/calibrazione passaggio, E la posizione
+// live del rotore, mai mostrata qui prima - rotornow::remoteAz()/
+// remoteEl() arrivava gia' dal heartbeat ma restava inutilizzata),
+// Radio/Doppler (aggancia/sgancia/blocca, come prima) e la new entry
+// "Log QSO rapido": apre il Log gia' precompilato con banda/modo/
+// frequenze TX-RX corrette e nome satellite, cosi' resta solo da digitare
+// il nominativo. Nuovo file condiviso qso_log.h (struct QsoEntry+scrittura
+// ADIF, prima dentro panel_log.h, ora usato anche da SatPanel) e
+// PanelNav::requestSwitch() in panel_base.h (un pannello puo' chiedere di
+// passare a un altro, consumato in handleTouch() del .ino) per portare
+// davvero in primo piano il Log dopo aver premuto quel tasto. Nessuna
+// logica di pairing/Doppler/calibrazione toccata, solo il disegno e il
+// nuovo collegamento al Log.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23
@@ -294,13 +317,15 @@ void setActiveRadioType(uint8_t radioType) {
   g_activeRadio = (radioType == 0) ? (RadioLink *) &radioLink : (RadioLink *) &qmxRadioLink;
 }
 
+constexpr int PANEL_LOG = 0;   // indice in panels[]/sidebarItems - usato dal "Log QSO rapido" di SatPanel (v1.4x)
+
 SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
 LogPanel logPanel(config);
 ClusterPanel clusterPanel(config, &g_activeRadio);
 CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
 RotorPanel rotorPanel;
-SatPanel satPanel(config, &radioLink);   // stesso radioLink condiviso di Cluster/CW Assist
+SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG);   // v1.4x: stesso radioLink condiviso di Cluster/CW Assist, + puntatore al Log per "Log QSO rapido"
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
 SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
@@ -492,6 +517,14 @@ void handleTouch() {
   } else if (activePanel[1] >= 0) {
     focusedSlot = 1;
     panels[activePanel[1]]->onTouch(localX, localY);
+  }
+
+  // v1.4x: un pannello puo' aver chiesto (PanelNav::requestSwitch(), vedi panel_base.h)
+  // di passare a un altro pannello - es. "Log QSO rapido" di Satelliti verso il Log.
+  if (PanelNav::pendingSwitch >= 0) {
+    int idx = PanelNav::pendingSwitch;
+    PanelNav::pendingSwitch = -1;
+    selectPanel(idx);
   }
 }
 

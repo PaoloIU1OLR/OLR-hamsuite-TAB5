@@ -15,29 +15,21 @@
 // incrementa da solo ad ogni QSO salvato in questo modo - editabile a
 // mano come gli altri campi, non con tasti +/- dedicati come sulla
 // Cardputer: qui ogni campo si edita allo stesso modo, touch+tastiera).
+// v1.4x: struct QsoEntry e scrittura ADIF spostate in qso_log.h (condiviso
+// col pannello Satelliti, vedi quel file), con l'aggiunta di freqTxMHz/
+// freqRxMHz/satName per i QSO loggati dal nuovo tasto "Log QSO rapido" di
+// quel pannello - quickLogSatQso() qui sotto e' il punto d'ingresso.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
 #include "../config.h"
 #include "../text_input.h"
+#include "../qso_log.h"
 #include <SD.h>
 #include <time.h>
 #include <vector>
 
-struct QsoEntry {
-  String dateUtc;   // YYYYMMDD, "00000000" se orario non sincronizzato (NTP)
-  String timeUtc;   // HHMM
-  String call;
-  String band;
-  String mode;
-  String rstTx;
-  String rstRx;
-  String locator;
-  String pota;      // codice parco POTA (es. IT-1234), vuoto se non attivazione
-  String notes;
-  String exchR;     // scambio ricevuto (solo modo Contest) - ADIF SRX_STRING
-  String serial;    // progressivo inviato (solo modo Contest) - ADIF STX
-};
+using QsoEntry = qsolog::QsoEntry;
 
 class LogPanel : public Panel {
 public:
@@ -118,6 +110,19 @@ public:
         break;
       default: break;
     }
+  }
+
+  // v1.4x: punto d'ingresso per il tasto "Log QSO rapido" del pannello
+  // Satelliti - apre il modulo di inserimento gia' precompilato (banda,
+  // modo, frequenze TX/RX corrette per Doppler, nome satellite) e pronto
+  // per digitare il nominativo (che il satellite non puo' fornire da solo).
+  // Richiede PanelNav::requestSwitch(PANEL_LOG) lato chiamante per portare
+  // davvero questo pannello in primo piano (vedi panel_base.h/.ino).
+  void quickLogSatQso(const QsoEntry &prefill) {
+    if (editingField_ >= 0) cancelFieldEdit();
+    draft_ = prefill;
+    formOpen_ = true;
+    startFieldEdit(0);   // nominativo, pronto per digitare
   }
 
 private:
@@ -349,32 +354,14 @@ private:
       else if (tag == "MY_SIG_INFO") cur.pota = val;
       else if (tag == "STX") cur.serial = val;         // v0.95
       else if (tag == "SRX_STRING") cur.exchR = val;   // v0.95
+      else if (tag == "FREQ") cur.freqTxMHz = val;     // v1.4x
+      else if (tag == "FREQ_RX") cur.freqRxMHz = val;  // v1.4x
+      else if (tag == "SAT_NAME") cur.satName = val;   // v1.4x
       else if (tag == "COMMENT") cur.notes = val;
     }
   }
 
-  String logPath() {
-    String d = entries_.empty() ? "00000000" : entries_.back().dateUtc;
-    if (d == "00000000" || d.length() == 0) return "/OLR_TAB5/LOG/log_nosync.adi";
-    return "/OLR_TAB5/LOG/log_" + d + ".adi";
-  }
-
   void appendToFile(const QsoEntry &e) {
-    if (!SD.exists("/OLR_TAB5")) SD.mkdir("/OLR_TAB5");
-    if (!SD.exists("/OLR_TAB5/LOG")) SD.mkdir("/OLR_TAB5/LOG");
-    File f = SD.open(logPath(), FILE_APPEND);
-    if (!f) return;
-    f.printf("<CALL:%d>%s <QSO_DATE:8>%s <TIME_ON:4>%s <BAND:%d>%s <MODE:%d>%s "
-             "<RST_SENT:%d>%s <RST_RCVD:%d>%s",
-             e.call.length(), e.call.c_str(), e.dateUtc.c_str(), e.timeUtc.c_str(),
-             e.band.length(), e.band.c_str(), e.mode.length(), e.mode.c_str(),
-             e.rstTx.length(), e.rstTx.c_str(), e.rstRx.length(), e.rstRx.c_str());
-    if (e.locator.length()) f.printf(" <GRIDSQUARE:%d>%s", e.locator.length(), e.locator.c_str());
-    if (e.pota.length()) f.printf(" <MY_SIG:4>POTA <MY_SIG_INFO:%d>%s", e.pota.length(), e.pota.c_str());
-    if (e.serial.length()) f.printf(" <STX:%d>%s", e.serial.length(), e.serial.c_str());       // progressivo inviato (v0.95)
-    if (e.exchR.length()) f.printf(" <SRX_STRING:%d>%s", e.exchR.length(), e.exchR.c_str());    // scambio ricevuto (v0.95)
-    if (e.notes.length()) f.printf(" <COMMENT:%d>%s", e.notes.length(), e.notes.c_str());
-    f.printf(" <EOR>\n");
-    f.close();
+    qsolog::appendToFile(e);   // v1.4x: scrittura ADIF condivisa, vedi qso_log.h
   }
 };

@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.37
+# OLR Suite Tab5 — v1.47
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -222,6 +222,32 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     (usata davvero nel calcolo AOS/LOS/elevazione, prima fissa a 0 m).
   - Download TLE sincrono e bloccante: richiede WiFi già connesso (non
     coordinato automaticamente con Cluster/ESP-NOW come sulla Cardputer).
+  - **Pannello RIDISEGNATO a card in v1.47** (stesso stile di Loop/Rotore,
+    v1.37), su richiesta esplicita dell'utente: non più due schede
+    "Passaggi"/"Tracking" separate, ma un'unica schermata. In cima un
+    **selettore a tendina** dei prossimi passaggi (già ordinati per AOS
+    crescente dal motore, qui solo presentati), con **selezione
+    automatica del più vicino**. Sotto, card "Dati satellite" con tutti i
+    dati di entrambe le vecchie schede insieme (AZ/EL, direzione/range/
+    range-rate, fase AOS/LOS, punto sotto il satellite, AOS/MAX/LOS con
+    azimut e durata, NORAD + età del TLE — nuovo `satcore::tleAgeDays()`
+    — transponder e RX/TX corretti per Doppler) e card "Vista polare"
+    (stessa vista della Cardputer, ridisegnata con la palette del
+    progetto). In fondo tre card: **Rotore** (invio/calibrazione del
+    passaggio, e — novità assoluta, il dato arrivava già dal heartbeat
+    ESP-NOW ma non veniva mai mostrato qui — la **posizione live del
+    rotore** e il suo stato di collegamento), **Radio/Doppler**
+    (aggancia/sgancia/blocca, come prima) e **"Log QSO rapido"**: apre il
+    pannello Log già precompilato con banda, modo, frequenze TX/RX
+    corrette per Doppler e nome satellite, pronto per digitare solo il
+    nominativo. Nuovo file condiviso `qso_log.h` (struct `QsoEntry` e
+    scrittura ADIF, prima dentro `panel_log.h`, ora usata anche da
+    `SatPanel` — nuovi tag ADIF `FREQ`/`FREQ_RX`/`SAT_NAME`/
+    `PROP_MODE:SAT`) e `PanelNav::requestSwitch()` in `panel_base.h` (un
+    pannello può chiedere di passare a un altro, consumato in
+    `handleTouch()` del `.ino`) per portare davvero in primo piano il Log
+    dopo aver premuto quel tasto. Nessuna logica di pairing/Doppler/
+    calibrazione toccata, solo il disegno e il nuovo collegamento al Log.
 
 - **Spettro / Waterfall per l'IC-705** (novità v1.06) — nuovo pannello
   "Spettro IC-705": spettro live + waterfall scorrevole dai comandi CI-V
@@ -415,6 +441,16 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 - Panadapter I/Q USB per la QMX **verificato su hardware vero** (novità
   v1.26): implementato, ma streaming isocrono/FFT nostra mai provati su
   una QMX reale — tutti i punti elencati più sopra restano da confermare.
+- Pannello Satelliti a card **verificato su schermo vero** (novità
+  v1.47): mai renderizzato prima dell'hardware — da controllare in
+  particolare che il budget verticale scelto a occhio basti davvero per
+  tutte le righe della card "Dati satellite" senza sovrapporsi al bordo
+  della card (nessun compilatore/schermo disponibile per verificarlo),
+  la leggibilità della vista polare alle dimensioni reali, e il layout
+  in modalità doppio pannello (soglia <760px, mai vista renderizzata).
+  Il "Log QSO rapido" è anch'esso da provare end-to-end (apertura del
+  Log, campi precompilati, salvataggio ADIF con i nuovi tag FREQ/
+  FREQ_RX/SAT_NAME).
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
