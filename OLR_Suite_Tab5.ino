@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.27
+// OLR Suite Tab5 - v1.37
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -197,13 +197,26 @@
 // git) senza prima accorgersi che conteneva anche le modifiche v1.17 non
 // ancora arrivate su GitHub - radio_qmx_link.h e' stato quindi
 // ricostruito qui (override lastErrorCode(), nuovo metodo comune in
-// radio_link.h), prima dalla descrizione nel piano di progetto, poi
-// confermato e sostituito leggendo status_bar.h/config.h/config.cpp/
-// radio_icom705_link.h/panels/panel_settings.h direttamente dal PC (mai
-// toccati a mano da questa sessione): quella lettura ha confermato
-// l'equivalenza della ricostruzione e ha permesso di pushare anche
-// questi file su GitHub, che prima non li aveva mai ricevuti. PC e
-// GitHub sono ora allineati su tutta la funzionalita' v1.17.
+// radio_link.h) dalla descrizione nel piano di progetto, non da una
+// copia byte-per-byte dell'originale: funzionalmente equivalente, ma
+// l'utente potrebbe notare piccole differenze di commento/stile rispetto
+// a quanto la sessione originale aveva scritto. status_bar.h/config.h/
+// config.cpp/radio_icom705_link.h NON sono stati toccati da questa
+// sessione (mai sovrascritti) e dovrebbero gia' contenere le modifiche
+// v1.17 originali intatte sul PC.
+// Novita' v1.37: grafica di Loop Magnetica e Rotore az/el RIDISEGNATA a
+// card (richiesta esplicita dell'utente, 21/11/2026), a somiglianza della
+// web app del rotore satellitare (http://192.168.4.1/app, vedi
+// ESPNOW_Rotore_HTTP.ino): card scure con bordo sottile, badge "pill"
+// colorati per lo stato (verde/ambra/grigio), bottoni primari/secondari/
+// warn/danger - nuovo file condiviso ui_widgets.h (namespace UI), pensato
+// come base di stile anche per i prossimi pannelli ("uno stile che
+// manterremo in tutte le schermate", istruzione dell'utente). Aggiunti
+// anche pochi colori a theme.h (COL_BORDER/COL_PANEL2/COL_*_DIM) che
+// mancavano per questo stile - la palette di base (BG/ACCENT/OK/WARN/ERR)
+// era già vicina a quella della web app. Nessuna logica toccata (ESP-NOW,
+// pairing, protocollo Loop/Rotore identici); solo il disegno dei due
+// pannelli e' cambiato, restando su un'unica schermata senza scrolling.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.2.23

@@ -7,9 +7,18 @@
 // limiti min/max letti dalla Loop stessa. Tutta l'intelligenza (posizione, limiti, memorie,
 // anti-gioco/backlash) resta sulla ESP32 della Loop, come sul Cardputer: questo pannello e'
 // solo un telecomando.
+//
+// v1.37: RIDISEGNATO a card (ui_widgets.h), su richiesta esplicita dell'utente (21/11/2026) per
+// somigliare alla web app del rotore (http://192.168.4.1/app) - card scure con bordo, badge
+// "pill" di stato, bottoni colorati per funzione. Stesso layout logico di prima (header con
+// stato+pairing, posizione, movimento, memorie), solo il disegno e' cambiato: nessuna logica
+// ESP-NOW toccata. Tutto in un'unica schermata, nessuno scrolling - gia' cosi' nella versione
+// precedente (il contenuto non arrivava a riempire i ~664px disponibili sotto la barra di
+// stato), qui il margine e' stato usato per card piu' leggibili invece che per stringere.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../ui_widgets.h"
 #include "../espnow_loop_rotor.h"
 #include <M5Unified.h>
 
@@ -24,92 +33,82 @@ public:
   void onExit() override { loopnow::setScreenActive(false); }
 
   void draw(M5Canvas &canvas) override {
-    canvas.fillScreen(Theme::COL_PANEL_BG);
-    canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Loop Magnetica", 20, 20);
+    layout(canvas.width(), canvas.height());
+    canvas.fillScreen(Theme::COL_BG);
 
     bool linked = loopnow::isLinked();
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(linked ? Theme::COL_OK : (loopnow::isPaired() ? Theme::COL_WARN : Theme::COL_TEXT_DIM));
-    canvas.drawString(linked ? "Collegata" : (loopnow::isPaired() ? "Agganciata (link assente)" : "Non agganciata"),
-                       260, 24);
+    bool paired = loopnow::isPaired();
+    bool searching = loopnow::pairing();
 
-    // Pulsante pair/scollega
-    cButtonX_ = canvas.width() - 220;
+    // --- Header: titolo + pill di stato + pulsante pairing ---
+    UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.fillRoundRect(cButtonX_, 16, 200, 44, 8, loopnow::pairing() ? Theme::COL_WARN : Theme::COL_ACCENT_DIM);
-    canvas.drawString(loopnow::pairing() ? "Ricerca..." : (loopnow::isPaired() ? "Scollega" : "Cerca ricevitore"),
-                       cButtonX_ + 14, 28);
-
-    // Posizione attuale / limiti
-    int y = 90;
     canvas.setTextSize(Theme::TXT_TITLE);
+    canvas.drawString("Loop Magnetica", hdr_.x + 16, hdr_.y + 16);
+    UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
+    String stTxt = linked ? "Collegata" : (paired ? "Agganciata (link assente)" : "Non agganciata");
+    UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
+    UI::button(canvas, pairBtn_,
+               searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
+               searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+
+    // --- Card Posizione ---
+    int cy = UI::card(canvas, posCard_, "Posizione");
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString(String(loopnow::remotePos()), 20, y);
+    canvas.setTextSize(2.4f);
+    canvas.drawString(String(loopnow::remotePos()), posCard_.x + 16, cy);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("posizione   limiti " + String(loopnow::remoteMin()) + " .. " + String(loopnow::remoteMax()) +
-                       (loopnow::remoteMoving() ? "   *** IN MOVIMENTO ***" : ""),
-                       20, y + 42);
+    canvas.drawString("limiti " + String(loopnow::remoteMin()) + " .. " + String(loopnow::remoteMax()),
+                       posCard_.x + 16, cy + 56);
+    if (loopnow::remoteMoving()) {
+      UI::pill(canvas, posCard_.x + 16, cy + 92, "IN MOVIMENTO", UI::Pill::WARN);
+    }
 
-    // Step corrente + pulsanti muovi
-    int rowY = y + 80;
-    canvas.setTextSize(Theme::TXT_BODY);
+    // --- Card Movimento manuale ---
+    cy = UI::card(canvas, mvCard_, "Movimento manuale");
     const int steps[5] = {1, 10, 50, 200, 1000};
     int step = steps[stepIdx_];
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("Passo: " + String(step), 20, rowY);
-    canvas.fillRoundRect(stepBtnX_, rowY - 8, 90, 44, 8, Theme::COL_ACCENT_DIM);
-    canvas.drawString("cambia", stepBtnX_ + 10, rowY + 4);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("Passo: " + String(step), mvCard_.x + 16, cy + 8);
+    UI::button(canvas, stepBtn_, "cambia", UI::Btn::SECONDARY);
+    UI::button(canvas, mvMinus_, "- " + String(step));
+    UI::button(canvas, mvPlus_,  "+ " + String(step));
+    UI::button(canvas, zeroBtn_, "Azzera qui", UI::Btn::SECONDARY);
+    UI::button(canvas, stopBtn_, "STOP", UI::Btn::DANGER);
 
-    int mvY = rowY + 56;
-    drawBtn(canvas, mvMinusX_, mvY, 90, 56, "- " + String(step));
-    drawBtn(canvas, mvPlusX_, mvY, 90, 56, "+ " + String(step));
-    drawBtn(canvas, zeroX_, mvY, 150, 56, "Azzera qui");
-    drawBtn(canvas, stopX_, mvY, 110, 56, "STOP");
-
-    // Memorie (8 slot: banda -> posizione)
-    int memY = mvY + 80;
-    canvas.setTextSize(Theme::TXT_SMALL);
+    // --- Card Memorie ---
+    cy = UI::card(canvas, memCard_, "Memorie (banda -> posizione)");
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Memorie (tocca il nome per andare, tocca SALVA per registrare la posizione attuale)", 20, memY);
-    memY += 30;
-    memRowY_ = memY;
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Tocca il nome per andare, SALVA per registrare la posizione attuale", memCard_.x + 16, cy);
     for (int i = 0; i < LOOP_MEM_N; i++) {
-      int rx = 20 + (i % 4) * 300;
-      int ry = memY + (i / 4) * 64;
       const char *nm = loopnow::memories()[i].name;
-      String label = (nm[0] ? String(nm) : String("mem" ) + String(i));
-      canvas.fillRoundRect(rx, ry, 190, 52, 8, Theme::COL_ACCENT_DIM);
-      canvas.setTextColor(Theme::COL_TEXT);
-      canvas.drawString(label + " (" + String(loopnow::memories()[i].position) + ")", rx + 10, ry + 16);
-      canvas.fillRoundRect(rx + 200, ry, 90, 52, 8, 0x3A2A1E);
-      canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("SALVA", rx + 212, ry + 16);
+      String label = (nm[0] ? String(nm) : String("mem") + String(i)) +
+                      " (" + String(loopnow::memories()[i].position) + ")";
+      UI::button(canvas, memGo_[i], label);
+      UI::button(canvas, memSave_[i], "SALVA", UI::Btn::WARN);
     }
   }
 
   void onTouch(int x, int y) override {
-    if (hit(x, y, cButtonX_, 16, 200, 44)) {
+    layout(lastW_, lastH_);
+    if (UI::hit(x, y, pairBtn_)) {
       if (loopnow::isPaired()) loopnow::unpair(); else loopnow::startPairing();
       return;
     }
-    int rowY = 90 + 80;
-    if (hit(x, y, stepBtnX_, rowY - 8, 90, 44)) { stepIdx_ = (stepIdx_ + 1) % 5; return; }
+    if (UI::hit(x, y, stepBtn_)) { stepIdx_ = (stepIdx_ + 1) % 5; return; }
     const int steps[5] = {1, 10, 50, 200, 1000};
     int step = steps[stepIdx_];
-    int mvY = rowY + 56;
-    if (hit(x, y, mvMinusX_, mvY, 90, 56)) { loopnow::sendCmd(LCMD_MOVE, -step); return; }
-    if (hit(x, y, mvPlusX_, mvY, 90, 56))  { loopnow::sendCmd(LCMD_MOVE, step);  return; }
-    if (hit(x, y, zeroX_, mvY, 150, 56))   { loopnow::sendCmd(LCMD_SET_ZERO, 0); return; }
-    if (hit(x, y, stopX_, mvY, 110, 56))   { loopnow::sendCmd(LCMD_STOP, 0);     return; }
+    if (UI::hit(x, y, mvMinus_)) { loopnow::sendCmd(LCMD_MOVE, -step); return; }
+    if (UI::hit(x, y, mvPlus_))  { loopnow::sendCmd(LCMD_MOVE, step);  return; }
+    if (UI::hit(x, y, zeroBtn_)) { loopnow::sendCmd(LCMD_SET_ZERO, 0); return; }
+    if (UI::hit(x, y, stopBtn_)) { loopnow::sendCmd(LCMD_STOP, 0);     return; }
 
     for (int i = 0; i < LOOP_MEM_N; i++) {
-      int rx = 20 + (i % 4) * 300;
-      int ry = memRowY_ + (i / 4) * 64;
-      if (hit(x, y, rx, ry, 190, 52)) { loopnow::sendMemGo((uint8_t)i); return; }
-      if (hit(x, y, rx + 200, ry, 90, 52)) {
+      if (UI::hit(x, y, memGo_[i]))   { loopnow::sendMemGo((uint8_t)i); return; }
+      if (UI::hit(x, y, memSave_[i])) {
         loopnow::sendMemSet((uint8_t)i, loopnow::memories()[i].name, LOOP_POS_CURRENT);
         return;
       }
@@ -127,20 +126,74 @@ public:
   }
 
 private:
-  int cButtonX_ = 0;
-  int stepBtnX_ = 140;
-  int mvMinusX_ = 20, mvPlusX_ = 120;
-  int zeroX_ = 230, stopX_ = 400;
+  using Rect = UI::Rect;
+  int lastW_ = 0, lastH_ = 0;
+  Rect hdr_, pairBtn_, posCard_, mvCard_, memCard_;
+  Rect stepBtn_, mvMinus_, mvPlus_, zeroBtn_, stopBtn_;
+  Rect memGo_[LOOP_MEM_N], memSave_[LOOP_MEM_N];
   int stepIdx_ = 2;  // default 50
-  int memRowY_ = 0;
 
-  void drawBtn(M5Canvas &canvas, int x, int y, int w, int h, const String &label) {
-    canvas.fillRoundRect(x, y, w, h, 8, Theme::COL_ACCENT_DIM);
-    canvas.setTextColor(Theme::COL_TEXT);
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(label, x + 10, y + 16);
+  // Calcola tutti i rettangoli (card + bottoni) a partire dalla dimensione
+  // reale del canvas - chiamato sia da draw() che da onTouch(), cosi' i due
+  // restano sempre d'accordo (stesso schema di Dashboard::rowStep()/
+  // hitTestSidebar()). Pensato per restare leggibile anche se il pannello e'
+  // piu' stretto (modalita' doppio pannello): le card di riga 1 passano in
+  // colonna se non c'e' spazio per affiancarle.
+  void layout(int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    lastW_ = w; lastH_ = h;
+    const int M = 16;
+
+    hdr_ = {M, M, w - 2 * M, 64};
+    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + 12, 200, 40};
+
+    int row1Y = hdr_.y + hdr_.h + M;
+    bool sideBySide = (w - 2 * M) >= 760;  // sotto questa larghezza le due card vanno in colonna
+    int row1H = sideBySide ? 220 : 180;
+
+    if (sideBySide) {
+      int posW = (w - 2 * M - M) * 42 / 100;
+      int mvW  = (w - 2 * M - M) - posW;
+      posCard_ = {M, row1Y, posW, row1H};
+      mvCard_  = {M + posW + M, row1Y, mvW, row1H};
+    } else {
+      posCard_ = {M, row1Y, w - 2 * M, row1H};
+      mvCard_  = {M, row1Y + row1H + M, w - 2 * M, row1H};
+      row1H = 2 * row1H + M;  // altezza totale occupata dalla riga 1 (ora due righe)
+    }
+
+    canvasRow1H_ = row1H;
+
+    // Riga bottoni dentro la card Movimento: passo / -step / +step / azzera / stop
+    int mvInnerY = mvCard_.y + 46;
+    stepBtn_ = {mvCard_.x + mvCard_.w - 150, mvInnerY - 6, 134, 44};
+    int by = mvInnerY + 54;
+    int avail = mvCard_.w - 2 * 16 - 3 * 12;  // 4 bottoni, 3 spazi tra loro
+    int bw = avail / 4; if (bw < 90) bw = 90;
+    int bx = mvCard_.x + 16;
+    mvMinus_ = {bx, by, bw, 56};
+    mvPlus_  = {bx + 1 * (bw + 12), by, bw, 56};
+    zeroBtn_ = {bx + 2 * (bw + 12), by, bw, 56};
+    stopBtn_ = {bx + 3 * (bw + 12), by, bw, 56};
+
+    int row2Y = row1Y + canvasRow1H_ + M;
+    int row2H = h - row2Y - M;
+    if (row2H < 100) row2H = 100;  // margine di sicurezza, non dovrebbe capitare a 1280x720
+    memCard_ = {M, row2Y, w - 2 * M, row2H};
+
+    int cols = (memCard_.w - 32) / 300; if (cols < 1) cols = 1; if (cols > 4) cols = 4;
+    int cellW = (memCard_.w - 32 - (cols - 1) * 16) / cols;
+    int goW = cellW * 2 / 3;
+    int svW = cellW - goW - 8;
+    int startY = memCard_.y + 60;
+    for (int i = 0; i < LOOP_MEM_N; i++) {
+      int col = i % cols, row = i / cols;
+      int rx = memCard_.x + 16 + col * (cellW + 16);
+      int ry = startY + row * 64;
+      memGo_[i]   = {rx, ry, goW, 52};
+      memSave_[i] = {rx + goW + 8, ry, svW, 52};
+    }
   }
-  bool hit(int x, int y, int bx, int by, int bw, int bh) {
-    return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
-  }
+
+  int canvasRow1H_ = 220;
 };

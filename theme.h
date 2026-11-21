@@ -21,10 +21,12 @@ namespace Theme {
   constexpr int SIDEBAR_W = 220;
 
   // Barra di stato IN ALTO (vedi status_bar.h): ora locale + UTC, scambio
-  // dati, WiFi, Bluetooth, scorciatoia Settaggi - sempre visibile, comune
-  // a tutti i pannelli. Prima della v0.83 questo spazio era riservato ma
-  // disegnato in fondo allo schermo (drawTopBar() nel .ino, nome storico
-  // non più corretto dopo lo spostamento).
+  // dati, WiFi, pallino "CAT" radio collegata (v1.17), scorciatoia
+  // Settaggi - sempre visibile, comune a tutti i pannelli. Prima della
+  // v0.83 questo spazio era riservato ma disegnato in fondo allo schermo
+  // (drawTopBar() nel .ino, nome storico non più corretto dopo lo
+  // spostamento). Il Bluetooth, presente in v0.83-v0.96, è stato tolto in
+  // v1.17 (il Tab5 non ha un controller BT integrato).
   constexpr int TOPBAR_H = 56;
 
   // Colori (stile scuro, alto contrasto, leggibile anche con sole diretto in POTA)
@@ -39,6 +41,20 @@ namespace Theme {
   constexpr uint32_t COL_ERR        = 0xFF4F4F;
   constexpr uint32_t COL_OK         = 0x4FE080;
   constexpr uint32_t COL_RST        = 0x4FE080; // evidenziazione RST (come CW Assist su Cardputer)
+
+  // v1.37: colori aggiunti per lo stile "a card" (ui_widgets.h), pensato per
+  // somigliare alla web app del rotore (http://192.168.4.1/app, vedi
+  // ESPNOW_Rotore_HTTP.ino): bordo sottile delle card e varianti "dim" per lo
+  // sfondo dei badge pill di stato (equivalente ai rgba(...,0.15) della CSS,
+  // qui approssimati con un colore pieno scuro perche' M5GFX non ha alpha
+  // blending su fillRoundRect). La palette base (BG/ACCENT/OK/WARN/ERR) qui
+  // sopra era già casualmente molto vicina a quella della web app - qui si
+  // aggiunge solo quello che mancava.
+  constexpr uint32_t COL_BORDER     = 0x263544; // = --border della web app
+  constexpr uint32_t COL_PANEL2     = 0x1D2A36; // = --panel2 (bottoni secondari/input)
+  constexpr uint32_t COL_OK_DIM     = 0x1C3326;
+  constexpr uint32_t COL_WARN_DIM   = 0x3A2E12;
+  constexpr uint32_t COL_ERR_DIM    = 0x3A1414;
 
   // Dimensioni testo (M5GFX setTextSize equivalenti su schermo 1280x720)
   constexpr float TXT_TITLE = 1.6f;

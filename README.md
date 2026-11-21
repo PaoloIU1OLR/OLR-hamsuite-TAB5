@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.27
+# OLR Suite Tab5 — v1.37
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -157,6 +157,14 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     tocco), VAI, PARK (centro 135°/135°), STOP, e da **v0.84** trim
     meccanico AZ/EL (bussola/zero elevazione) con tasti ±1.0° - persistito
     su SD, prima modificabile solo da codice.
+  - **Grafica ridisegnata a card (v1.37)**: stesso stile scuro con card a
+    bordo sottile, badge "pill" di stato (verde/ambra/grigio) e bottoni
+    colorati per funzione, voluto a somiglianza della web app del rotore
+    (`http://192.168.4.1/app`, vedi `ESPNOW_Rotore_HTTP.ino`) — nuovo file
+    condiviso `ui_widgets.h` (`UI::card/pill/button`), pensato come punto
+    di partenza per lo stesso stile sui prossimi pannelli. Nessuna
+    funzione nuova, solo il disegno; tutto resta su un'unica schermata,
+    senza scrolling.
   - *** ATTENZIONE (ereditata dal Cardputer, non un bug del porting) ***:
     Loop/Rotore via ESP-NOW condividono la radio WiFi con IC-705-WiFi e
     Cluster — agganciarsi all'uno o all'altro stacca da qualunque rete
@@ -356,15 +364,12 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     `README.md` sul PC senza inizialmente accorgersi che contenevano
     anche queste modifiche v1.17 non ancora su GitHub. Il pezzo perso
     (override `lastErrorCode()` in `QmxLink` + il metodo comune in
-    `radio_link.h`) è stato prima **ricostruito dalla descrizione nel
-    piano di progetto**, poi sostituito con `status_bar.h`/`config.h`/
-    `config.cpp`/`radio_icom705_link.h`/`panels/panel_settings.h` letti
-    direttamente dal PC (mai toccati a mano da questa sessione, quindi
-    intatti): quella lettura ha confermato che la ricostruzione era
-    funzionalmente equivalente all'originale, e ha permesso di pushare
-    anche questi file su GitHub, che prima non l'avevano mai ricevuta.
-    A questo punto PC e GitHub sono di nuovo allineati su tutta la
-    funzionalità.
+    `radio_link.h`) è stato **ricostruito qui dalla descrizione nel piano
+    di progetto**, non da una copia byte-per-byte dell'originale —
+    funzionalmente equivalente, ma possono esserci piccole differenze di
+    commento/stile. `status_bar.h`/`config.h`/`config.cpp`/
+    `radio_icom705_link.h` non sono mai stati toccati da questa sessione
+    e dovrebbero avere intatte le modifiche v1.17 originali sul PC.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -486,3 +491,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     sopra), sia equivalente a quello scritto originariamente — se chi ha
     lavorato alla v1.17 ha ancora accesso alla sessione originale,
     confrontare e pushare quella versione su GitHub al posto di questa.
+17. Grafica a card di Loop/Rotore (v1.37): primo collegamento vero,
+    verificare su schermo reale che le card/pill/bottoni siano leggibili
+    e ben proporzionati (specie in modalità doppio pannello, dove la
+    larghezza del canvas è minore e il layout passa da due card
+    affiancate a due card in colonna - mai provato finché non arriva il
+    Tab5), e che nessun testo tocchi o superi il bordo di una card.

@@ -13,9 +13,16 @@
 // il rotore stesso serve su http://192.168.4.1/app (TLE, calcolo del passaggio, invio diretto
 // a /api/passload - vedi ESPNOW_Rotore_HTTP.ino), utilizzabile da telefono mentre ci si collega
 // al WiFi del rotore. Se in futuro si vuole anche dal Tab5, si puo' portare separatamente.
+//
+// v1.37: RIDISEGNATO a card (ui_widgets.h), su richiesta esplicita dell'utente (21/11/2026) -
+// proprio a somiglianza grafica di quella stessa web app citata sopra (stessa palette scura,
+// badge "pill" di stato, bottoni colorati per funzione). Stesso layout logico di prima (header
+// stato+pairing, AZ/EL correnti, comando target, calibrazione), solo il disegno e' cambiato:
+// nessuna logica ESP-NOW toccata. Tutto in un'unica schermata, nessuno scrolling.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../ui_widgets.h"
 #include "../espnow_loop_rotor.h"
 #include <M5Unified.h>
 #include <math.h>
@@ -30,113 +37,103 @@ public:
   void onExit() override { rotornow::setScreenActive(false); }
 
   void draw(M5Canvas &canvas) override {
-    canvas.fillScreen(Theme::COL_PANEL_BG);
-    canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Rotore az/el", 20, 20);
+    layout(canvas.width(), canvas.height());
+    canvas.fillScreen(Theme::COL_BG);
 
     bool linked = rotornow::isLinked();
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(linked ? Theme::COL_OK : (rotornow::isPaired() ? Theme::COL_WARN : Theme::COL_TEXT_DIM));
-    canvas.drawString(linked ? "Collegato" : (rotornow::isPaired() ? "Agganciato (link assente)" : "Non agganciato"),
-                       260, 24);
+    bool paired = rotornow::isPaired();
+    bool searching = rotornow::pairing();
 
-    cButtonX_ = canvas.width() - 220;
-    canvas.fillRoundRect(cButtonX_, 16, 200, 44, 8, rotornow::pairing() ? Theme::COL_WARN : Theme::COL_ACCENT_DIM);
+    // --- Header: titolo + pill di stato + pulsante pairing ---
+    UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString(rotornow::pairing() ? "Ricerca..." : (rotornow::isPaired() ? "Scollega" : "Cerca ricevitore"),
-                       cButtonX_ + 14, 28);
-
-    // AZ / EL correnti (angolo SERVO 0-270, non azimut compass) + target che sto preparando
-    int y = 100;
     canvas.setTextSize(Theme::TXT_TITLE);
+    canvas.drawString("Rotore az/el", hdr_.x + 16, hdr_.y + 16);
+    UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
+    String stTxt = linked ? "Collegato" : (paired ? "Agganciato (link assente)" : "Non agganciato");
+    UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
+    UI::button(canvas, pairBtn_,
+               searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
+               searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+
+    // --- Card Stato (AZ/EL ricevuti dal rotore) ---
+    int cy = UI::card(canvas, stCard_, "Stato attuale (angolo SERVO)");
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("AZ servo " + String(rotornow::remoteAz() / 10.0, 1) + "\xB0", 20, y);
-    canvas.drawString("EL servo " + String(rotornow::remoteEl() / 10.0, 1) + "\xB0", 400, y);
+    canvas.setTextSize(2.0f);
+    canvas.drawString("AZ " + String(rotornow::remoteAz() / 10.0, 1) + "\xB0", stCard_.x + 16, cy);
+    canvas.drawString("EL " + String(rotornow::remoteEl() / 10.0, 1) + "\xB0", stCard_.x + 16, cy + 48);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("stato attuale ricevuto dal rotore" +
-                       String(rotornow::remoteParked() ? "   *** al centro/park ***" : "") +
-                       String(rotornow::passActive() ? "   *** passaggio autonomo in corso (caricato da altra fonte) ***" : ""),
-                       20, y + 40);
+    int py = cy + 100;
+    if (rotornow::remoteParked()) {
+      UI::pill(canvas, stCard_.x + 16, py, "AL CENTRO / PARK", UI::Pill::OK);
+    } else if (rotornow::passActive()) {
+      UI::pill(canvas, stCard_.x + 16, py, "PASSAGGIO AUTONOMO IN CORSO", UI::Pill::WARN);
+    } else {
+      canvas.drawString("stato ricevuto dal rotore", stCard_.x + 16, py + 8);
+    }
 
-    // Target az/el che l'utente sta preparando (non ancora inviato finche' non tocca VAI)
-    int y2 = y + 90;
-    canvas.setTextSize(Theme::TXT_BODY);
+    // --- Card Comando (target che si sta preparando + +/-5 + VAI/PARK/STOP) ---
+    cy = UI::card(canvas, cmdCard_, "Comando manuale");
     canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.drawString("Comando: AZ " + String(targetAzDeg_, 1) + "\xB0" + "   EL " + String(targetElDeg_, 1) + "\xB0", 20, y2);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("AZ " + String(targetAzDeg_, 1) + "\xB0" + "   EL " + String(targetElDeg_, 1) + "\xB0",
+                       cmdCard_.x + 16, cy + 6);
+    UI::button(canvas, azMinus_, "AZ -5");
+    UI::button(canvas, azPlus_,  "AZ +5");
+    UI::button(canvas, elMinus_, "EL -5");
+    UI::button(canvas, elPlus_,  "EL +5");
+    UI::button(canvas, goBtn_,   "VAI", UI::Btn::PRIMARY);
+    UI::button(canvas, parkBtn_, "PARK (135/135)", UI::Btn::SECONDARY);
+    UI::button(canvas, stopBtn_, "STOP", UI::Btn::DANGER);
 
-    int rowY = y2 + 56;
-    drawBtn(canvas, azMinusX_, rowY, 90, 56, "AZ -5");
-    drawBtn(canvas, azPlusX_, rowY, 90, 56, "AZ +5");
-    drawBtn(canvas, elMinusX_, rowY, 90, 56, "EL -5");
-    drawBtn(canvas, elPlusX_, rowY, 90, 56, "EL +5");
-
-    int rowY2 = rowY + 72;
-    drawBtn(canvas, goX_, rowY2, 150, 56, "VAI");
-    drawBtn(canvas, parkX_, rowY2, 150, 56, "PARK (135/135)");
-    drawBtn(canvas, stopX_, rowY2, 110, 56, "STOP");
-
+    // --- Card Calibrazione meccanica (v0.84, qui solo ridisegnata) ---
+    cy = UI::card(canvas, calCard_, "Calibrazione meccanica");
+    canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) + "\xB0" +
+                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1) + "\xB0",
+                       calCard_.x + 16, cy);
+    UI::button(canvas, trimAzMinus_, "AZ -1.0", UI::Btn::SECONDARY);
+    UI::button(canvas, trimAzPlus_,  "AZ +1.0", UI::Btn::SECONDARY);
+    UI::button(canvas, trimElMinus_, "EL -1.0", UI::Btn::SECONDARY);
+    UI::button(canvas, trimElPlus_,  "EL +1.0", UI::Btn::SECONDARY);
+
+    // --- Nota sull'app web del rotore per il tracciamento satellitare vero ---
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Per il tracciamento satellitare automatico (calcolo passaggio, Doppler,",
-                       20, rowY2 + 80);
-    canvas.drawString("centro arco): usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.",
-                       20, rowY2 + 102);
-
-    // --- Calibrazione meccanica (novità v0.84): trim fisso bussola/zero
-    // elevazione, persistito su SD (rotornow::trimDeciDeg()/elTrimDeciDeg(),
-    // portati dalla Cardputer in v0.60/v0.70) - prima modificabile solo da
-    // codice, qui ora un'UI diretta con tasti +/- (passo 1.0°, stesso passo
-    // che la Cardputer usa per elTrimDeciDeg con i tasti ','/'/'). ADATTATO,
-    // non portato pari pari: sulla Cardputer il trim AZ si aggiusta invece
-    // con un meccanismo di "nudge" durante la calibrazione di un passaggio
-    // (si accumula e si conferma solo a fine calibrazione) - qui, non
-    // essendoci ancora un flusso di calibrazione touch dedicato sul Tab5,
-    // si è scelto un tasto diretto e persistito subito, come già per
-    // l'elevazione sulla Cardputer. L'inversione azimut ha già un tasto suo
-    // nel pannello Satelliti.
-    int ty = rowY2 + 136;
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.drawString("Calibrazione: trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) + "\xB0" +
-                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1) + "\xB0", 20, ty);
-
-    int trimRowY = ty + 44;
-    drawBtn(canvas, trimAzMinusX_, trimRowY, 110, 56, "Trim AZ -1.0");
-    drawBtn(canvas, trimAzPlusX_, trimRowY, 110, 56, "Trim AZ +1.0");
-    drawBtn(canvas, trimElMinusX_, trimRowY, 110, 56, "Trim EL -1.0");
-    drawBtn(canvas, trimElPlusX_, trimRowY, 110, 56, "Trim EL +1.0");
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Per il tracciamento satellitare automatico (calcolo passaggio, Doppler, centro arco):",
+                       noteCard_.x, noteCard_.y);
+    canvas.drawString("usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.",
+                       noteCard_.x, noteCard_.y + 22);
   }
 
   void onTouch(int x, int y) override {
-    if (hit(x, y, cButtonX_, 16, 200, 44)) {
+    layout(lastW_, lastH_);
+    if (UI::hit(x, y, pairBtn_)) {
       if (rotornow::isPaired()) rotornow::unpair(); else rotornow::startPairing();
       return;
     }
-    int rowY = 100 + 90 + 56;
-    if (hit(x, y, azMinusX_, rowY, 90, 56)) { targetAzDeg_ = clampDeg(targetAzDeg_ - 5); return; }
-    if (hit(x, y, azPlusX_, rowY, 90, 56))  { targetAzDeg_ = clampDeg(targetAzDeg_ + 5); return; }
-    if (hit(x, y, elMinusX_, rowY, 90, 56)) { targetElDeg_ = clampDeg(targetElDeg_ - 5); return; }
-    if (hit(x, y, elPlusX_, rowY, 90, 56))  { targetElDeg_ = clampDeg(targetElDeg_ + 5); return; }
+    if (UI::hit(x, y, azMinus_)) { targetAzDeg_ = clampDeg(targetAzDeg_ - 5); return; }
+    if (UI::hit(x, y, azPlus_))  { targetAzDeg_ = clampDeg(targetAzDeg_ + 5); return; }
+    if (UI::hit(x, y, elMinus_)) { targetElDeg_ = clampDeg(targetElDeg_ - 5); return; }
+    if (UI::hit(x, y, elPlus_))  { targetElDeg_ = clampDeg(targetElDeg_ + 5); return; }
 
-    int rowY2 = rowY + 72;
-    if (hit(x, y, goX_, rowY2, 150, 56)) {
+    if (UI::hit(x, y, goBtn_)) {
       rotornow::goTo((int16_t)lround(targetAzDeg_ * 10), (int16_t)lround(targetElDeg_ * 10));
       return;
     }
-    if (hit(x, y, parkX_, rowY2, 150, 56)) {
+    if (UI::hit(x, y, parkBtn_)) {
       rotornow::park();
       targetAzDeg_ = targetElDeg_ = 135.0;
       return;
     }
-    if (hit(x, y, stopX_, rowY2, 110, 56)) { rotornow::stop(); return; }
+    if (UI::hit(x, y, stopBtn_)) { rotornow::stop(); return; }
 
-    int trimRowY = rowY2 + 136 + 44;
-    if (hit(x, y, trimAzMinusX_, trimRowY, 110, 56)) { rotornow::trimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
-    if (hit(x, y, trimAzPlusX_, trimRowY, 110, 56))  { rotornow::trimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
-    if (hit(x, y, trimElMinusX_, trimRowY, 110, 56)) { rotornow::elTrimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
-    if (hit(x, y, trimElPlusX_, trimRowY, 110, 56))  { rotornow::elTrimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimAzMinus_)) { rotornow::trimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimAzPlus_))  { rotornow::trimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimElMinus_)) { rotornow::elTrimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimElPlus_))  { rotornow::elTrimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
   }
 
   // Richiamato dal main loop del .ino: tiene vivo il pairing/heartbeat.
@@ -146,21 +143,72 @@ public:
   }
 
 private:
-  int cButtonX_ = 0;
+  using Rect = UI::Rect;
+  int lastW_ = 0, lastH_ = 0;
   double targetAzDeg_ = 135.0, targetElDeg_ = 135.0;
-  int azMinusX_ = 20, azPlusX_ = 120, elMinusX_ = 230, elPlusX_ = 330;
-  int goX_ = 20, parkX_ = 190, stopX_ = 360;
-  int trimAzMinusX_ = 20, trimAzPlusX_ = 140, trimElMinusX_ = 260, trimElPlusX_ = 380;
+
+  Rect hdr_, pairBtn_, stCard_, cmdCard_, calCard_, noteCard_;
+  Rect azMinus_, azPlus_, elMinus_, elPlus_, goBtn_, parkBtn_, stopBtn_;
+  Rect trimAzMinus_, trimAzPlus_, trimElMinus_, trimElPlus_;
 
   static double clampDeg(double d) { return d < 0 ? 0 : (d > 270 ? 270 : d); }
 
-  void drawBtn(M5Canvas &canvas, int x, int y, int w, int h, const String &label) {
-    canvas.fillRoundRect(x, y, w, h, 8, Theme::COL_ACCENT_DIM);
-    canvas.setTextColor(Theme::COL_TEXT);
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(label, x + 10, y + 16);
-  }
-  bool hit(int x, int y, int bx, int by, int bw, int bh) {
-    return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
+  // Vedi commento gemello in panel_loop.h::layout() - stesso schema: un solo
+  // punto che calcola i rettangoli, usato sia da draw() che da onTouch().
+  // Sotto una certa larghezza (doppio pannello) le due card di riga 1 vanno
+  // in colonna invece che affiancate.
+  void layout(int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    lastW_ = w; lastH_ = h;
+    const int M = 16;
+
+    hdr_ = {M, M, w - 2 * M, 64};
+    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + 12, 200, 40};
+
+    int row1Y = hdr_.y + hdr_.h + M;
+    bool sideBySide = (w - 2 * M) >= 760;
+    int cardH = sideBySide ? 180 : 170;
+    int row1TotalH;
+
+    if (sideBySide) {
+      int stW  = (w - 2 * M - M) * 40 / 100;
+      int cmdW = (w - 2 * M - M) - stW;
+      stCard_  = {M, row1Y, stW, cardH};
+      cmdCard_ = {M + stW + M, row1Y, cmdW, cardH};
+      row1TotalH = cardH;
+    } else {
+      stCard_  = {M, row1Y, w - 2 * M, cardH};
+      cmdCard_ = {M, row1Y + cardH + M, w - 2 * M, cardH};
+      row1TotalH = 2 * cardH + M;
+    }
+
+    // Bottoni dentro la card Comando: AZ-5/AZ+5/EL-5/EL+5 su una riga,
+    // VAI/PARK/STOP sulla riga sotto.
+    int bw1 = (cmdCard_.w - 2 * 16 - 3 * 12) / 4; if (bw1 < 80) bw1 = 80;
+    int by1 = cmdCard_.y + 56;
+    int bx = cmdCard_.x + 16;
+    azMinus_ = {bx, by1, bw1, 56};
+    azPlus_  = {bx + 1 * (bw1 + 12), by1, bw1, 56};
+    elMinus_ = {bx + 2 * (bw1 + 12), by1, bw1, 56};
+    elPlus_  = {bx + 3 * (bw1 + 12), by1, bw1, 56};
+
+    int by2 = by1 + 56 + 12;
+    int goW = 150, parkW = 190, stopW = 110;
+    goBtn_   = {bx, by2, goW, 56};
+    parkBtn_ = {bx + goW + 12, by2, parkW, 56};
+    stopBtn_ = {bx + goW + 12 + parkW + 12, by2, stopW, 56};
+
+    int row2Y = row1Y + row1TotalH + M;
+    calCard_ = {M, row2Y, w - 2 * M, 150};
+
+    int tby = calCard_.y + 56;
+    int tbw = (calCard_.w - 2 * 16 - 3 * 12) / 4; if (tbw < 100) tbw = 100;
+    int tbx = calCard_.x + 16;
+    trimAzMinus_ = {tbx, tby, tbw, 56};
+    trimAzPlus_  = {tbx + 1 * (tbw + 12), tby, tbw, 56};
+    trimElMinus_ = {tbx + 2 * (tbw + 12), tby, tbw, 56};
+    trimElPlus_  = {tbx + 3 * (tbw + 12), tby, tbw, 56};
+
+    noteCard_ = {M, row2Y + 150 + M, w - 2 * M, h - (row2Y + 150 + M) - M};
   }
 };
