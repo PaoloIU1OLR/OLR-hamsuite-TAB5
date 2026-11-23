@@ -439,7 +439,7 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     che Orizzontale/Verticale bloccata diano davvero l'orientamento
     giusto (si aggiunge così al punto già aperto sul segno/asse IMU, non
     lo sostituisce).
-  - Pushato su GitHub: vedi sezione GitHub.
+  - Pushato su GitHub: commit `6d34ec7`.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
