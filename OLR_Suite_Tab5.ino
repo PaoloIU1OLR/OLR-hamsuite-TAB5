@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.48
+// OLR Suite Tab5 - v1.49
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -251,10 +251,28 @@
 // verde/arancio/rosso secondo soglie (35%/15%), blu + fulmine stilizzato
 // quando in carica, icona grigia con "--%" se il fuel gauge non e'
 // leggibile (nessun dato inventato in quel caso).
+// Novita' v1.49: aggiornamento librerie M5GFX/M5Unified a 0.3.0 (richiesto
+// dall'utente). M5GFX 0.3.0 rinumera le rotazioni (rotazione 0 e' ora
+// "dritta" su ogni board, dove prima lo era la rotazione 1: un vecchio
+// setRotation(n) diventa setRotation((n+3)%4)) - cambio che tocca in pieno
+// la nostra Automatica/Orizzontale/Verticale (v0.21/v0.83), mai verificata
+// su hardware vero. Compensato in applyRotation() con lo stesso identico
+// shift (rot+3)%4, cosi' la mappatura segno/asse IMU->rotazione resta
+// quella gia' annotata (e ancora da verificare) in computeRotation(),
+// invece di aggiungerci un secondo spostamento sconosciuto sopra. Altri
+// cambi "breaking" di M5GFX 0.3.0 (DMA asincrono per gli sprite in PSRAM
+// su S3/C5/C61/P4, rimozione di autodetect()) NON toccano questo progetto:
+// nessun nostro pushSprite() e' racchiuso in un startWrite()/endWrite()
+// manuale (verificato: nessuna occorrenza nel codice), quindi ogni
+// pushSprite() resta "semplice" e si blocca da solo fino a fine DMA prima
+// di tornare al chiamante (vedi note di rilascio M5GFX 0.3.0); nessun
+// nostro codice chiama M5GFX::autodetect() direttamente. M5Unified 0.3.0
+// non introduce rotture per le API che usiamo (M5.Power/M5.Imu/M5.Display)
+// - solo requisito di versione abbinata a M5GFX 0.3.0.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
-//   - M5Unified  >= 0.2.23
-//   - M5GFX      >= 0.2.30
+//   - M5Unified  >= 0.3.0
+//   - M5GFX      >= 0.3.0
 //   - M5Unit-KEYBOARD + M5UnitUnified + M5Utility + M5HAL (driver tastiera A164)
 // La SD condivisa con OLR Suite Cardputer / 705-Sat usa lo stesso formato
 // di config.txt (vedi config.h/.cpp).
@@ -360,7 +378,12 @@ const SidebarItem sidebarItems[] = {
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
 void applyRotation(uint8_t rot) {
-  M5.Display.setRotation(rot);
+  // v1.49/M5GFX 0.3.0: le rotazioni sono state rinumerate (rotazione 0 ora
+  // "dritta" su ogni board, dove prima lo era la 1). "rot" qui resta il
+  // nostro valore logico di sempre (vedi computeRotation()); lo shiftiamo
+  // di conseguenza solo nella chiamata vera alla libreria, cosi' il resto
+  // del progetto (stableRotation, dashboard, ecc.) non deve cambiare.
+  M5.Display.setRotation((rot + 3) % 4);
   canvas.deleteSprite();
   canvas.createSprite(M5.Display.width(), M5.Display.height());
   lastRotation = rot;

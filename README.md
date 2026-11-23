@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.48
+# OLR Suite Tab5 — v1.49
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -412,6 +412,34 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     schermo reale: percentuale/colori plausibili ma solo la posizione e la
     leggibilità contano davvero, e lo stato "in carica" va controllato USB-C
     collegato/scollegato.
+- **Aggiornamento librerie M5GFX/M5Unified a 0.3.0 (v1.49)**: richiesto
+  dall'utente (21/11/2026). Letti i changelog ufficiali di entrambe le
+  librerie prima di toccare codice.
+  - **M5GFX 0.3.0 rinumera le rotazioni** (rotazione 0 è ora "dritta" su
+    ogni board, dove prima lo era la rotazione 1 — un vecchio
+    `setRotation(n)` diventa `setRotation((n+3)%4)`). Tocca in pieno la
+    nostra Automatica/Orizzontale/Verticale (v0.21/v0.83): compensato in
+    `applyRotation()` con lo stesso shift, così la mappatura segno/asse
+    IMU→rotazione resta quella già annotata (e ancora da verificare su
+    hardware) in `computeRotation()`, invece di somme a un secondo
+    spostamento ignoto.
+  - Gli altri cambi "breaking" della 0.3.0 (DMA asincrono per sprite in
+    PSRAM su ESP32-S3/C5/C61/P4, rimozione di `autodetect()`) **non ci
+    toccano**: nessun `pushSprite()` del progetto è racchiuso in un
+    `startWrite()`/`endWrite()` manuale (verificato con una ricerca nel
+    codice — nessuna occorrenza), quindi resta "semplice" e si blocca da
+    solo fino a fine DMA prima di tornare al chiamante; nessun nostro
+    codice chiama `M5GFX::autodetect()`.
+  - M5Unified 0.3.0 non introduce rotture per le API usate qui
+    (`M5.Power`/`M5.Imu`/`M5.Display`) — richiede solo di essere abbinata
+    a M5GFX 0.3.0, cosa già fatta.
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** — la compensazione
+    di rotazione è una traduzione meccanica della formula pubblicata nel
+    changelog, ma non è mai stata provata su schermo vero: va confermato
+    che Orizzontale/Verticale bloccata diano davvero l'orientamento
+    giusto (si aggiunge così al punto già aperto sul segno/asse IMU, non
+    lo sostituisce).
+  - Pushato su GitHub: vedi sezione GitHub.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -476,8 +504,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
-- Librerie: `M5Unified` ≥ 0.2.23, `M5GFX` ≥ 0.2.30, `M5Unit-KEYBOARD` +
-  `M5UnitUnified` + `M5Utility` + `M5HAL` (driver tastiera A164)
+- Librerie: `M5Unified` ≥ 0.3.0, `M5GFX` ≥ 0.3.0 (v1.49: aggiornate da
+  0.2.x, vedi nota dedicata più sopra per il breaking change di
+  rotazione già compensato), `M5Unit-KEYBOARD` + `M5UnitUnified` +
+  `M5Utility` + `M5HAL` (driver tastiera A164)
 - **Non ancora compilata** da v0.20 in poi: nessun Arduino IDE/hardware
   disponibile per testarla in questa finestra di lavoro.
 
@@ -565,3 +595,11 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     "--%" grigio permanente), la leggibilità dell'icona/percentuale
     nello spazio disponibile della barra, e che lo stato "in carica"
     cambi collegando/staccando il cavo USB-C.
+20. Aggiornamento M5GFX/M5Unified a 0.3.0 (v1.49): primo collegamento
+    vero, verificare che la compensazione di rotazione in
+    `applyRotation()` ((rot+3)%4) dia davvero l'orientamento corretto in
+    Orizzontale/Verticale bloccata e in Automatica (si somma, non
+    sostituisce, al punto già aperto sul segno/asse IMU in
+    `computeRotation()`); controllare anche che la compilazione con le
+    nuove versioni delle librerie non segnali altri avvisi/errori non
+    previsti qui.
