@@ -55,6 +55,7 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "CONTESTSER") cfg.contestSerial = (int) constrain(val.toInt(), 1, 999);
   else if (key == "CLHOST") cfg.clusterHost = val;
   else if (key == "CLPORT") cfg.clusterPort = (uint16_t) constrain(val.toInt(), 1, 65535);
+  else if (key == "LOGBACKURL") cfg.logBackupUrl = val;
   else if (key == "LOOPMAC") { uint8_t m[6]; if (strToMac(val.c_str(), m)) { memcpy(cfg.loopMac, m, 6); cfg.loopPaired = true; } }
   else if (key == "ROTORMAC") { uint8_t m[6]; if (strToMac(val.c_str(), m)) { memcpy(cfg.rotorMac, m, 6); cfg.rotorPaired = true; } }
   else if (key == "ROTORTRIM") cfg.rotorTrimDeciDeg = (int16_t) val.toInt();
@@ -134,6 +135,7 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("CONTESTSER=%d\n", cfg.contestSerial);
   f.printf("CLHOST=%s\n", cfg.clusterHost.c_str());
   f.printf("CLPORT=%u\n", cfg.clusterPort);
+  f.printf("LOGBACKURL=%s\n", cfg.logBackupUrl.c_str());
   if (cfg.loopPaired) f.printf("LOOPMAC=%s\n", macToStr(cfg.loopMac).c_str());
   if (cfg.rotorPaired) f.printf("ROTORMAC=%s\n", macToStr(cfg.rotorMac).c_str());
   f.printf("ROTORTRIM=%d\n", cfg.rotorTrimDeciDeg);

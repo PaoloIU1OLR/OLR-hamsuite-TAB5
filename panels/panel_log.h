@@ -25,6 +25,7 @@
 #include "../config.h"
 #include "../text_input.h"
 #include "../qso_log.h"
+#include "../log_backup.h"
 #include <SD.h>
 #include <time.h>
 #include <vector>
@@ -362,6 +363,7 @@ private:
   }
 
   void appendToFile(const QsoEntry &e) {
-    qsolog::appendToFile(e);   // v1.4x: scrittura ADIF condivisa, vedi qso_log.h
+    qsolog::appendToFile(e);        // v1.4x: scrittura ADIF condivisa, vedi qso_log.h
+    logbackup::onQsoSaved(cfg_, e); // v1.5x: copia di backup locale + coda upload opzionale, vedi log_backup.h
   }
 };

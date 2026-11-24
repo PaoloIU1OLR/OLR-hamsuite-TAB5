@@ -41,29 +41,62 @@ inline String pathForDate(const String &dateUtc) {
   return "/OLR_TAB5/LOG/log_" + dateUtc + ".adi";
 }
 
-// Scrive una riga ADIF (semplificata, stesso formato "<TAG:len>valore ... <EOR>"
-// usato finora dal solo Log) in append nel file del giorno dell'entry.
-inline void appendToFile(const QsoEntry &e) {
-  if (!SD.exists("/OLR_TAB5")) SD.mkdir("/OLR_TAB5");
-  if (!SD.exists("/OLR_TAB5/LOG")) SD.mkdir("/OLR_TAB5/LOG");
-  File f = SD.open(pathForDate(e.dateUtc), FILE_APPEND);
-  if (!f) return;
-  f.printf("<CALL:%d>%s <QSO_DATE:8>%s <TIME_ON:4>%s <BAND:%d>%s <MODE:%d>%s "
+// v1.5x: la riga ADIF vera e propria, FATTORIZZATA fuori da appendToFile() perche'
+// ora serve anche al backup automatico (log_backup.h) - sia per la copia ridondante
+// locale sia per la coda di upload HTTP - senza rischiare che il formato diverga tra
+// originale e backup (stesso principio gia' seguito quando QsoEntry/appendToFile
+// sono state estratte da LogPanel in v1.4x, vedi intestazione del file). Nessun
+// cambiamento al formato: stesso "<TAG:len>valore ... <EOR>" di sempre, qui solo
+// costruito come String invece di scritto direttamente su un File aperto.
+inline String buildAdifLine(const QsoEntry &e) {
+  char hdr[220];
+  snprintf(hdr, sizeof(hdr),
+           "<CALL:%d>%s <QSO_DATE:8>%s <TIME_ON:4>%s <BAND:%d>%s <MODE:%d>%s "
            "<RST_SENT:%d>%s <RST_RCVD:%d>%s",
            e.call.length(), e.call.c_str(), e.dateUtc.c_str(), e.timeUtc.c_str(),
            e.band.length(), e.band.c_str(), e.mode.length(), e.mode.c_str(),
            e.rstTx.length(), e.rstTx.c_str(), e.rstRx.length(), e.rstRx.c_str());
-  if (e.locator.length()) f.printf(" <GRIDSQUARE:%d>%s", e.locator.length(), e.locator.c_str());
-  if (e.pota.length()) f.printf(" <MY_SIG:4>POTA <MY_SIG_INFO:%d>%s", e.pota.length(), e.pota.c_str());
-  if (e.serial.length()) f.printf(" <STX:%d>%s", e.serial.length(), e.serial.c_str());       // progressivo inviato (v0.95)
-  if (e.exchR.length()) f.printf(" <SRX_STRING:%d>%s", e.exchR.length(), e.exchR.c_str());    // scambio ricevuto (v0.95)
-  if (e.freqTxMHz.length()) f.printf(" <FREQ:%d>%s", e.freqTxMHz.length(), e.freqTxMHz.c_str());             // v1.4x
+  String s = hdr;
+  if (e.locator.length()) s += " <GRIDSQUARE:" + String(e.locator.length()) + ">" + e.locator;
+  if (e.pota.length()) s += " <MY_SIG:4>POTA <MY_SIG_INFO:" + String(e.pota.length()) + ">" + e.pota;
+  if (e.serial.length()) s += " <STX:" + String(e.serial.length()) + ">" + e.serial;       // progressivo inviato (v0.95)
+  if (e.exchR.length()) s += " <SRX_STRING:" + String(e.exchR.length()) + ">" + e.exchR;    // scambio ricevuto (v0.95)
+  if (e.freqTxMHz.length()) s += " <FREQ:" + String(e.freqTxMHz.length()) + ">" + e.freqTxMHz;             // v1.4x
   if (e.freqRxMHz.length() && e.freqRxMHz != e.freqTxMHz)
-    f.printf(" <FREQ_RX:%d>%s", e.freqRxMHz.length(), e.freqRxMHz.c_str());                                   // v1.4x
-  if (e.satName.length()) f.printf(" <PROP_MODE:3>SAT <SAT_NAME:%d>%s", e.satName.length(), e.satName.c_str()); // v1.4x
-  if (e.notes.length()) f.printf(" <COMMENT:%d>%s", e.notes.length(), e.notes.c_str());
-  f.printf(" <EOR>\n");
+    s += " <FREQ_RX:" + String(e.freqRxMHz.length()) + ">" + e.freqRxMHz;                                   // v1.4x
+  if (e.satName.length()) s += " <PROP_MODE:3>SAT <SAT_NAME:" + String(e.satName.length()) + ">" + e.satName; // v1.4x
+  if (e.notes.length()) s += " <COMMENT:" + String(e.notes.length()) + ">" + e.notes;
+  s += " <EOR>";
+  return s;
+}
+
+// Crea la sottocartella "sub" di /OLR_TAB5 se manca (e /OLR_TAB5 stesso, se manca).
+// v1.5x: fattorizzata per essere riusata anche da log_backup.h (prima viveva solo,
+// in due righe, dentro appendToFile() qui sotto).
+inline void ensureLogDir(const char *sub) {
+  if (!SD.exists("/OLR_TAB5")) SD.mkdir("/OLR_TAB5");
+  String full = String("/OLR_TAB5/") + sub;
+  if (!SD.exists(full)) SD.mkdir(full);
+}
+
+// Appende una riga ADIF gia' costruita (buildAdifLine()) al file indicato, creando
+// la sottocartella "sub" di /OLR_TAB5 se manca. v1.5x: generalizzata da
+// appendToFile() per essere riusata dal backup (path/cartella diversi, stessa
+// logica di scrittura) - nessun comportamento diverso per il Log originale.
+inline bool appendLineToFile(const char *sub, const String &filePath, const String &line) {
+  ensureLogDir(sub);
+  File f = SD.open(filePath, FILE_APPEND);
+  if (!f) return false;
+  f.print(line);
+  f.print('\n');
   f.close();
+  return true;
+}
+
+// Scrive una riga ADIF (semplificata, stesso formato "<TAG:len>valore ... <EOR>"
+// usato finora dal solo Log) in append nel file del giorno dell'entry.
+inline void appendToFile(const QsoEntry &e) {
+  appendLineToFile("LOG", pathForDate(e.dateUtc), buildAdifLine(e));
 }
 
 } // namespace qsolog

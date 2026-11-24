@@ -308,6 +308,7 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_loop.h"
 #include "panels/panel_rotor.h"
 #include "panels/panel_sat.h"
+#include "panels/panel_radar.h"
 #include "panels/panel_contest.h"
 #include "panels/panel_spectrum.h"
 #include "panels/panel_spectrum_qmx.h"
@@ -347,6 +348,7 @@ void setActiveRadioType(uint8_t radioType) {
 }
 
 constexpr int PANEL_LOG = 0;   // indice in panels[]/sidebarItems - usato dal "Log QSO rapido" di SatPanel (v1.4x)
+constexpr int PANEL_SAT = 5;   // indice in panels[]/sidebarItems - usato dal "tocca una barra" di RadarPanel (v1.5x)
 
 SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
 LogPanel logPanel(config);
@@ -358,9 +360,10 @@ SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG);   // v1.4x: stesso 
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
 SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
+RadarPanel radarPanel(&satPanel, PANEL_SAT);   // novità v1.5x: vista d'insieme su tutti i satelliti/passaggi, "tocca una barra" rimanda a Satelliti
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
@@ -374,6 +377,7 @@ const SidebarItem sidebarItems[] = {
   {"Contest",          7},
   {"Spettro IC-705",   8},
   {"Spettro QMX",      9},
+  {"Radar Satelliti", 10},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
@@ -634,6 +638,7 @@ void loop() {
   loopPanel.tick();
   rotorPanel.tick();
   satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+  logbackup::pump(config);   // v1.5x: avanza la coda di upload del backup log (non bloccante, max 1 tentativo/30s)
 
   // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su
   // pair/unpair (e sull'inversione azimut, vedi panel_sat.h) - controllato ogni

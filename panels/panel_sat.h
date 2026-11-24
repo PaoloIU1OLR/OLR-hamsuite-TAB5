@@ -141,6 +141,12 @@ public:
     onTouchLog(x, y);
   }
 
+  // v1.5x: usato dal nuovo pannello "Radar Satelliti" (panel_radar.h) per aprire qui
+  // direttamente un passaggio scelto la', senza duplicare la logica di selezione/
+  // calibrazione gia' scritta in selectPass() - stesso schema del "Log QSO rapido"
+  // (PanelNav), ma nel verso opposto (Radar -> Satelliti invece di Satelliti -> Log).
+  void focusPass(int passSlot) { selectPass(passSlot); }
+
   // Richiamato dal main loop del .ino, sempre (come Loop/Rotore): ricerca passaggi in
   // background e inseguimento continuo del rotore quando serve.
   void tick() {

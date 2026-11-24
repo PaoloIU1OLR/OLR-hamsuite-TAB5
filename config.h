@@ -49,6 +49,15 @@ struct OlrConfig {
   String clusterHost;
   uint16_t clusterPort = 7300; // porta telnet tipica (DXSpider/AR-Cluster variano)
 
+  // Backup log automatico (novità v1.5x, "idea per il futuro" scelta il 24/11/2026):
+  // URL di un endpoint HTTP/HTTPS scelto dall'utente (es. un servizio casalingo, un
+  // webhook, Home Assistant...) a cui ogni QSO viene mandato via POST (corpo = riga
+  // ADIF) oltre al log principale - vedi log_backup.h. Vuoto (default) = upload
+  // disattivato: resta comunque sempre attiva, senza bisogno di questo campo, la
+  // copia ridondante locale su SD in /OLR_TAB5/LOG_BACKUP/ (il Tab5 ha un solo slot
+  // SD come la Cardputer, quindi "un'altra SD" fisica non è possibile qui).
+  String logBackupUrl;
+
   // Schermo
   uint8_t brightness = 180; // 0-255
   uint16_t standbySeconds = 120;

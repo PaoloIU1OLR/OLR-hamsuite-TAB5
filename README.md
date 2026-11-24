@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.49
+# OLR Suite Tab5 — v1.69
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -440,6 +440,52 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     giusto (si aggiunge così al punto già aperto sul segno/asse IMU, non
     lo sostituisce).
   - Pushato su GitHub: commit `6d34ec7`.
+- **Pannello "Radar Satelliti" (v1.59)**: NUOVO, scelto dall'utente il
+  24/11/2026 tra le idee annotate in precedenza, per portarsi avanti prima
+  che arrivi il Tab5. Vista d'insieme su TUTTI i satelliti/passaggi, non
+  solo quello tracciato dal pannello Satelliti — riusa esclusivamente dati
+  già calcolati da `sat_core.h` (nessuna nuova logica di predizione).
+  - **"Vista radar (adesso)"**: stessa vista polare N/E/S/O del pannello
+    Satelliti, ma mostra la posizione ATTUALE di ogni satellite sopra
+    l'orizzonte in questo momento (puntino verde se preferito, azzurro
+    altrimenti, etichetta col nominativo) invece della sola traccia di un
+    satellite scelto.
+  - **"Prossimi passaggi"**: diagramma a barre orizzontali (Gantt) nel
+    tempo — una riga per passaggio (da `satcore::passBuildView()`, già
+    ordinata per AOS crescente), barra da AOS a LOS colorata per
+    elevazione massima (verde ≥40°, arancio ≥15°, rosso sotto). Tocco su
+    una barra → passa al pannello Satelliti con quel passaggio già
+    selezionato (nuovo `SatPanel::focusPass()`, stessa indirezione
+    `PanelNav` già usata dal "Log QSO rapido", qui nel verso opposto).
+  - Stessi tre bottoni header del pannello Satelliti (Cerca passaggi/
+    Aggiorna TLE/Solo preferiti): il motore di ricerca è condiviso via
+    `satcore::`, quindi un tocco qui ha lo stesso effetto di un tocco là.
+  - Nuovo file `panels/panel_radar.h`; indice 10 in `panels[]`/
+    `sidebarItems` nel `.ino`.
+- **Backup log automatico (v1.69)**: NUOVO, seconda idea scelta il
+  24/11/2026. Il Tab5 ha un solo slot SD (come la Cardputer): "un'altra
+  SD" fisica non è possibile, quindi la protezione è su due livelli
+  indipendenti (vedi `log_backup.h`):
+  1. **Copia ridondante locale, sempre attiva**, nessuna configurazione:
+     ogni QSO salvato (dal Log normale o dal "Log QSO rapido" dei
+     Satelliti — stesso unico punto d'ingresso, `LogPanel::appendToFile()`)
+     viene scritto anche in `/OLR_TAB5/LOG_BACKUP/` (stesso formato/nome
+     file per data del log principale). Protegge da un file principale
+     troncato/corrotto, senza bisogno di WiFi.
+  2. **Upload HTTP opzionale** (disattivato di default — serve un URL in
+     Settaggi, nuovo campo "Backup log (URL, vuoto=OFF)"): ogni QSO viene
+     accodato (non inviato subito, per non bloccare l'interfaccia) e
+     mandato via POST (corpo = riga ADIF) a un endpoint scelto
+     dall'utente — un servizio casalingo, un webhook, Home Assistant...
+     Stesso schema HTTPClient già usato per TLE/contest. Un tentativo
+     ogni 30s al massimo (`logbackup::pump()`, chiamato dal loop
+     principale come gli altri `tick()`), FIFO, righe non ancora inviate
+     restano in coda (tetto di 300 righe sulla sola coda — il backup
+     locale di cui sopra non ha questo limite ed è il backup "vero").
+  - La riga ADIF è ora costruita da una funzione condivisa
+    (`qsolog::buildAdifLine()`, estratta da `appendToFile()`) per evitare
+    che il formato diverga tra log principale, backup locale e upload.
+  - Nuova chiave SD `LOGBACKURL` in `config.h`/`config.cpp`.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -501,6 +547,16 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   (altrimenti resta sempre su "--%" grigio), che la percentuale sia
   plausibile, e che lo stato "in carica" cambi davvero collegando/
   staccando il cavo USB-C.
+- Radar Satelliti **verificato su schermo vero** (novità v1.59): mai
+  renderizzato prima dell'hardware — leggibilità delle etichette quando
+  più satelliti sono vicini nella vista radar, numero di righe del Gantt
+  che entra davvero nella card senza scrolling, leggibilità della
+  percentuale di elevazione nelle barre strette.
+- Backup log automatico **verificato su hardware vero** (novità v1.69):
+  mai provato — che la copia locale in `/OLR_TAB5/LOG_BACKUP/` si scriva
+  correttamente insieme al log principale, e (se configurato un URL) che
+  l'upload HTTP/HTTPS arrivi davvero a un endpoint reale, con WiFi
+  casalingo vero e un server di prova.
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
@@ -603,3 +659,15 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     `computeRotation()`); controllare anche che la compilazione con le
     nuove versioni delle librerie non segnali altri avvisi/errori non
     previsti qui.
+21. Radar Satelliti (v1.59): primo collegamento vero, verificare
+    leggibilità della vista radar con più satelliti sopra l'orizzonte
+    insieme, quante righe entrano davvero nel Gantt "Prossimi passaggi"
+    senza scrolling (nessuno implementato), e che il tocco su una barra
+    passi correttamente al pannello Satelliti col passaggio giusto
+    selezionato (`SatPanel::focusPass()`).
+22. Backup log automatico (v1.69): primo collegamento vero, verificare
+    che la copia locale in `/OLR_TAB5/LOG_BACKUP/` si scriva ad ogni QSO
+    (Log normale e "Log QSO rapido" dei Satelliti), e — se si configura
+    un URL di test in Settaggi — che l'upload HTTP arrivi davvero, che la
+    coda si svuoti quando il server risponde 2xx e che una riga non
+    inviata resti in coda e venga ritentata al giro successivo.

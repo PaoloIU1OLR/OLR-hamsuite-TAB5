@@ -47,6 +47,10 @@ public:
     drawField(canvas, 20, "Cluster host", cfg_.clusterHost, y); y += rowH_;
     drawField(canvas, 21, "Cluster porta", String(cfg_.clusterPort), y); y += rowH_;
     drawField(canvas, 22, "Quota stazione (m)", String(cfg_.stationAltM), y); y += rowH_;
+    // v1.5x: URL opzionale per il backup automatico del log (vedi log_backup.h) -
+    // vuoto (default) = upload disattivato, resta comunque sempre attiva la copia
+    // locale su SD in /OLR_TAB5/LOG_BACKUP/, che non ha bisogno di nessun campo qui.
+    drawField(canvas, 25, "Backup log (URL, vuoto=OFF)", cfg_.logBackupUrl, y); y += rowH_;
 
     y += 10;
     static const char *radioTypeNames[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
@@ -81,7 +85,7 @@ public:
     int row = (y - 100) / rowH_;
     if (row == 2) { cycleRotation(); return; }
     if (row == 3) { cycleUtcOffset(); return; }
-    if (row >= 0 && row <= 10) {
+    if (row >= 0 && row <= 11) {
       int fieldId = rowFieldId(row);
       if (fieldId >= 0) startEdit(fieldId);
       return;
@@ -117,12 +121,12 @@ private:
   // Righe in ordine di disegno: 0=nominativo,1=locatore,2=rotazione,
   // 3=fuso orario locale (novità v0.83, per la barra di stato),
   // 4..7=wifi,8=cluster host,9=cluster porta,10=quota stazione (novità
-  // v0.84, per il modulo Satelliti),poi radio modo/ssid/wpass/
-  // (ip solo se modo Rete)/utente/password/connetti. Per via dei campi
-  // che appaiono/scompaiono secondo radioMode, il tocco e' instradato per
-  // fieldId invece di ricalcolare l'indice di riga esatto: vedi
-  // drawField/drawRadioModeField/drawConnectRow, che memorizzano la y di
-  // ciascun campo cliccabile.
+  // v0.84, per il modulo Satelliti),11=URL backup log (novità v1.5x), poi
+  // radio modo/ssid/wpass/ (ip solo se modo Rete)/utente/password/connetti.
+  // Per via dei campi che appaiono/scompaiono secondo radioMode, il tocco
+  // e' instradato per fieldId invece di ricalcolare l'indice di riga esatto:
+  // vedi drawField/drawRadioModeField/drawConnectRow, che memorizzano la y
+  // di ciascun campo cliccabile.
   int rowFieldId(int row) {
     if (row == 0) return 0;
     if (row == 1) return 1;
@@ -130,6 +134,7 @@ private:
     if (row == 8) return 20;
     if (row == 9) return 21;
     if (row == 10) return 22;
+    if (row == 11) return 25;
     return -1; // righe radio: gestite da hitRow_ (vedi draw*)
   }
 
@@ -144,6 +149,7 @@ private:
     if (fieldId >= 10 && fieldId < 10 + OlrConfig::MAX_WIFI_SLOTS)
       return &cfg_.wifi[fieldId - 10].ssid;
     if (fieldId == 20) return &cfg_.clusterHost;
+    if (fieldId == 25) return &cfg_.logBackupUrl;
     if (fieldId == 31) return &cfg_.radioSsid;
     if (fieldId == 32) return &cfg_.radioWpass;
     if (fieldId == 33) return &cfg_.radioIp;
