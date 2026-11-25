@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.79
+# OLR Suite Tab5 — v1.80
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -511,6 +511,23 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
   - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun hardware/
     compilatore disponibile): leggibilità del nuovo arancio su schermo
     reale rispetto all'azzurro/bianco già in uso.
+- **Elenco Cluster accanto allo Spettro (v1.80)**: l'utente, dopo aver
+  visto un mockup del pannello Spettro, ha chiesto di vedere lì anche
+  l'elenco testuale degli spot Cluster, non solo i triangolini overlay sul
+  grafico.
+  - **`panels/panel_spectrum.h`**: nuovo `drawSpotList()`, chiamato subito
+    dopo spettro+waterfall — colonna a destra, stessa altezza di
+    plot+waterfall, stessa codifica colore della lista nel pannello
+    Cluster (verde POTA, arancio-avviso SOTA, testo normale altrimenti).
+  - Sola lettura di `ClusterPanel::spots()` (stesso accesso read-only già
+    usato da `drawOverlaySpots()` dalla v1.06) — nessuna modifica al
+    Cluster, nessuna nuova dipendenza.
+  - Sfrutta lo spazio che restava vuoto a destra: plot e waterfall sono
+    limitati a `WF_W=480px` anche su schermo pieno (limite interno del
+    buffer, non uno stiramento voluto — vedi nota a inizio file).
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***: leggibilità/
+    lunghezza delle righe su schermo reale (il troncamento del commento è
+    una stima a 7px/carattere, non calcolata sul font vero).
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -703,3 +720,9 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     eventuale slider) ad altri pannelli non ancora a card (Log, Cluster,
     CW, Contest, Spettri) e/o collegare `UI::slider()` a un vero controllo
     di luminosità in Settaggi (oggi non esiste ancora).
+24. Elenco Cluster nel pannello Spettro (v1.80): primo collegamento vero,
+    verificare che le righe non siano troppo lunghe/corte per la colonna
+    reale (il troncamento è una stima, non calcolata sul font vero) e che
+    l'elenco resti leggibile insieme a spettro+waterfall sullo stesso
+    schermo. Se utile, si potrebbe filtrare l'elenco alla sola banda/span
+    corrente invece di mostrare sempre gli ultimi spot di qualsiasi banda.

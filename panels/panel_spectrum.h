@@ -101,6 +101,20 @@ public:
       waterfall_.pushSprite(&canvas, plotX, wfY);
     }
 
+    // v1.80: elenco spot Cluster accanto allo spettro, a destra - richiesto
+    // dall'utente dopo aver visto un mockup del pannello: prima gli spot
+    // comparivano solo come triangolini overlay sul grafico (drawOverlaySpots,
+    // solo quelli dentro lo span corrente), qui si vede anche l'elenco
+    // testuale completo (ultimi spot, qualunque frequenza). Sola lettura di
+    // cluster_->spots() - nessuna logica nuova, nessuna modifica al Cluster.
+    // Lo spazio usato e' esattamente quello che restava vuoto a destra del
+    // plot/waterfall (entrambi limitati a WF_W=480px, vedi nota sopra).
+    int listX = plotX + plotW + 24;
+    int listW = canvas.width() - listX - 20;
+    if (listW > 160) {
+      drawSpotList(canvas, listX, plotY - 18, listW, (wfY + wfH) - (plotY - 18));
+    }
+
     if (g_rawLen_ == 0) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.drawString("Scope acceso ma nessun dato ancora arrivato (normale nei primi secondi).", 20, canvas.height() - 24);
@@ -232,6 +246,47 @@ private:
       int py = y + h - 1 - (lvl * (h - 1) / 255);
       if (prevX >= 0) canvas.drawLine(x + prevX, prevY, x + sx, py, Theme::COL_ACCENT);
       prevX = sx; prevY = py;
+    }
+  }
+
+  // v1.80: elenco testuale degli spot Cluster, nella colonna a destra dello
+  // spettro/waterfall. Mostra gli spot piu' recenti per primi (stesso ordine
+  // di cluster_->spots(), che li inserisce in testa - vedi parseLine() in
+  // panel_cluster.h), troncando il commento se non ci sta in larghezza.
+  // Stessa codifica colore della lista nel pannello Cluster: verde=POTA,
+  // arancio-avviso=SOTA, testo normale altrimenti.
+  void drawSpotList(M5Canvas &canvas, int x, int y, int w, int h) {
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Cluster", x, y);
+
+    if (!cluster_) {
+      canvas.drawString("(nessun Cluster collegato)", x, y + 24);
+      return;
+    }
+    const std::vector<ClusterSpot> &spots = cluster_->spots();
+    if (spots.empty()) {
+      canvas.drawString("(nessuno spot)", x, y + 24);
+      return;
+    }
+
+    const int rowH = 26;
+    int maxRows = (h - 24) / rowH;
+    if (maxRows < 1) return;
+    // Caratteri circa 7px a TXT_SMALL: stima grezza per troncare il
+    // commento, non serve essere esatti (overflow al massimo di 1-2 lettere).
+    int maxChars = w / 7;
+    if (maxChars < 10) maxChars = 10;
+
+    int shown = 0;
+    for (size_t i = 0; i < spots.size() && shown < maxRows; i++, shown++) {
+      const ClusterSpot &s = spots[i];
+      uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
+      String line = s.timeUtc + " " + s.call + " " + String(s.freqKHz, 1);
+      if (s.comment.length()) line += " " + s.comment;
+      if ((int) line.length() > maxChars) line = line.substring(0, maxChars - 3) + "...";
+      canvas.setTextColor(col);
+      canvas.drawString(line, x, y + 24 + shown * rowH);
     }
   }
 

@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.79
+// OLR Suite Tab5 - v1.80
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -289,6 +289,15 @@
 // toccata, nessun layout cambiato. Resta disegno diretto M5GFX (non LVGL,
 // non LCD Wizard): l'utente ha scelto esplicitamente di riprendere solo lo
 // stile, non lo strumento/libreria.
+// Novita' v1.80: elenco testuale degli spot Cluster accanto allo
+// spettro/waterfall nel pannello Spettro IC-705 (panel_spectrum.h,
+// drawSpotList()) - l'utente ha visto un mockup del pannello e ha chiesto
+// di vedere li' anche l'elenco, non solo i triangolini overlay sul grafico.
+// Sola lettura di ClusterPanel::spots() (stesso accesso read-only gia'
+// usato da drawOverlaySpots() dalla v1.06), nessuna modifica al Cluster.
+// Usa lo spazio che restava vuoto a destra del plot/waterfall, entrambi
+// limitati a WF_W=480px (vedi nota scope/waterfall sopra) anche su schermo
+// pieno.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
