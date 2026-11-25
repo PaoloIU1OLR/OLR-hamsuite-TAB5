@@ -238,7 +238,7 @@ private:
   // ---------------- intestazione ----------------
   void drawHeader(M5Canvas &canvas) {
     UI::card(canvas, hdr_);
-    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("Satelliti", hdr_.x + 16, hdr_.y + 16);
     UI::button(canvas, favBtn_, favOnly_ ? "Solo preferiti: SI" : "Solo preferiti: NO",

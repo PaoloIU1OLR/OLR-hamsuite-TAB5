@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v1.69
+# OLR Suite Tab5 — v1.79
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
@@ -486,6 +486,31 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     (`qsolog::buildAdifLine()`, estratta da `appendToFile()`) per evitare
     che il formato diverga tra log principale, backup locale e upload.
   - Nuova chiave SD `LOGBACKURL` in `config.h`/`config.cpp`.
+- **Accento arancio in stile "Smart Desk Display" (v1.79)**: l'utente ha
+  mostrato (25/11/2026) uno screenshot di un progetto LCD Wizard/
+  VolosProjects il cui stile gli piace (card scure, titoli/cifre in
+  risalto arancio, slider a gradiente) — chiesto esplicitamente di
+  portare SOLO lo stile nel codice attuale (M5GFX diretto), non di
+  passare a LVGL/LCD Wizard come strumento.
+  - **`theme.h`**: nuovo `COL_ACCENT2` (arancio, `0xFF8C3C`) e
+    `COL_ACCENT2_DIM` — accento "di richiamo" per titoli/cifre
+    importanti, separato da `COL_ACCENT` (azzurro, resta per link/stato/
+    radio) e dai colori semantici ok/warn/err (invariati).
+  - **`ui_widgets.h`**: due nuovi helper condivisi, pensati per i
+    prossimi pannelli — `UI::header()` (titolo in risalto + barra
+    colorata sotto, con sottotitolo opzionale) e `UI::slider()` +
+    `UI::sliderValueFromX()` (slider a gradiente con manopola, per
+    controlli continui come luminosità/volume — nessun campo del
+    progetto lo usa ancora, non esiste oggi un controllo di luminosità
+    da convertire).
+  - **Applicato subito, solo ricolorando testo già esistente** (nessun
+    layout cambiato, nessuna logica toccata): titoli dei pannelli già a
+    card in `COL_ACCENT2` (Loop `panel_loop.h`, Rotore `panel_rotor.h`,
+    Satelliti `panel_sat.h`, stile v1.37/v1.47) e orario UTC della barra
+    di stato (`status_bar.h`) in `COL_ACCENT2`.
+  - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun hardware/
+    compilatore disponibile): leggibilità del nuovo arancio su schermo
+    reale rispetto all'azzurro/bianco già in uso.
 
 ## Cosa NON c'è ancora
 - Collegamento IC-705 **verificato su hardware vero** (il codice è lo
@@ -671,3 +696,10 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     un URL di test in Settaggi — che l'upload HTTP arrivi davvero, che la
     coda si svuoti quando il server risponde 2xx e che una riga non
     inviata resti in coda e venga ritentata al giro successivo.
+23. Accento arancio in stile "Smart Desk Display" (v1.79): primo
+    collegamento vero, verificare la leggibilità di `COL_ACCENT2` sui
+    titoli dei pannelli a card e sull'orario UTC della barra di stato; se
+    l'utente vuole, estendere lo stesso stile (header con barra colorata,
+    eventuale slider) ad altri pannelli non ancora a card (Log, Cluster,
+    CW, Contest, Spettri) e/o collegare `UI::slider()` a un vero controllo
+    di luminosità in Settaggi (oggi non esiste ancora).

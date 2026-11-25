@@ -56,6 +56,16 @@ namespace Theme {
   constexpr uint32_t COL_WARN_DIM   = 0x3A2E12;
   constexpr uint32_t COL_ERR_DIM    = 0x3A1414;
 
+  // v1.79: accento secondario arancio, ispirato allo stile "Smart Desk
+  // Display" (LCD Wizard, VolosProjects) mostrato dall'utente - titoli,
+  // valori numerici in evidenza (grandi, es. orologio) e controlli a
+  // slider (luminosità). COL_ACCENT (azzurro) resta il colore primario
+  // per link/stato/radio; COL_ACCENT2 è il nuovo colore "di richiamo" per
+  // intestazioni e cifre importanti, da NON usare per ok/warn/err (quelli
+  // restano semantici: verde/arancio-avviso/rosso come già sono).
+  constexpr uint32_t COL_ACCENT2     = 0xFF8C3C;
+  constexpr uint32_t COL_ACCENT2_DIM = 0x3A2A18;
+
   // Dimensioni testo (M5GFX setTextSize equivalenti su schermo 1280x720)
   constexpr float TXT_TITLE = 1.6f;
   constexpr float TXT_BODY  = 1.2f;

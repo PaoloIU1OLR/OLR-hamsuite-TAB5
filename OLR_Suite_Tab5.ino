@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.49
+// OLR Suite Tab5 - v1.79
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -269,6 +269,26 @@
 // nostro codice chiama M5GFX::autodetect() direttamente. M5Unified 0.3.0
 // non introduce rotture per le API che usiamo (M5.Power/M5.Imu/M5.Display)
 // - solo requisito di versione abbinata a M5GFX 0.3.0.
+//
+// Nota di processo (25/11/2026): tra v1.49 e questa versione il README.md
+// documenta già v1.59 (pannello "Radar Satelliti") e v1.69 (log backup,
+// vedi panel_settings.h/log_backup.h - già presenti sul PC a inizio
+// sessione, scritti da un'altra sessione Claude) - MAI riportate qui nel
+// commento di testa del .ino. Gap segnalato esplicitamente, non colmato in
+// questa sessione (richiederebbe ricostruire changelog non proprio): si
+// riparte dalla v1.69 reale (titolo README) per questa voce.
+// Novita' v1.79: nuovo accento secondario COL_ACCENT2 (arancio) in
+// theme.h e due widget condivisi in ui_widgets.h - UI::header() (titolo in
+// risalto + barra colorata sotto) e UI::slider()/UI::sliderValueFromX()
+// (slider a gradiente con manopola, per controlli continui come
+// luminosita'/volume, non ancora collegato a nessun campo reale) - presi
+// da uno screenshot di riferimento condiviso dall'utente ("Smart Desk
+// Display", LCD Wizard/VolosProjects). Applicato subito solo ai titoli dei
+// pannelli già a card (Loop/Rotore/Satelliti, v1.37/v1.47) e all'orario
+// UTC della barra di stato, ridipinti in COL_ACCENT2: nessuna logica
+// toccata, nessun layout cambiato. Resta disegno diretto M5GFX (non LVGL,
+// non LCD Wizard): l'utente ha scelto esplicitamente di riprendere solo lo
+// stile, non lo strumento/libreria.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

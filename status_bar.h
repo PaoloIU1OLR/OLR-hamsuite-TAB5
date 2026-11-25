@@ -78,7 +78,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
     canvas.drawString("UTC --:--:--  ·  Locale --:--:--", 20, H / 2 - 10);
   } else {
     formatHms(now, buf, sizeof(buf));
-    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: ora UTC in accento arancio (stile "Smart Desk Display")
     String line = String("UTC ") + buf;
     canvas.drawString(line, 20, H / 2 - 10);
     time_t localT = now + (time_t) cfg.utcOffsetMin * 60;

@@ -91,4 +91,57 @@ namespace UI {
     // (1.2f) - sufficiente per i bottoni usati finora (etichette corte).
     canvas.drawString(label, r.x + 12, r.y + r.h / 2 - 11);
   }
+
+  // v1.79: intestazione in stile "Smart Desk Display" (LCD Wizard/
+  // VolosProjects, mostrato dall'utente come riferimento) - titolo in
+  // risalto (COL_ACCENT2, arancio) con una sottile barra colorata sotto,
+  // ed eventuale sottotitolo attenuato sopra la barra. Pensata per la testata
+  // di un pannello o di una card importante (non sostituisce i titoli
+  // "piccoli" già gestiti da UI::card()). Ritorna la y da cui continuare a
+  // disegnare sotto la barra.
+  inline int header(M5Canvas &canvas, const Rect &r, const String &title, const String &subtitle = "") {
+    canvas.setTextColor(Theme::COL_ACCENT2);
+    canvas.setTextSize(Theme::TXT_TITLE);
+    canvas.drawString(title, r.x, r.y);
+    int y = r.y + 30;
+    if (subtitle.length()) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString(subtitle, r.x, y);
+      y += 20;
+    }
+    y += 6;
+    canvas.fillRoundRect(r.x, y, r.w, 4, 2, Theme::COL_ACCENT2);
+    return y + 14;
+  }
+
+  // v1.79: slider orizzontale (traccia + manopola rotonda), stesso stile del
+  // controllo "Display backlight" dello screenshot di riferimento. value e'
+  // 0-100; la traccia percorsa e' in COL_ACCENT2, il resto in COL_PANEL2, la
+  // manopola e' un cerchio pieno COL_TEXT con un piccolo bordo COL_ACCENT2.
+  // Pensato per sostituire i controlli numerici +/- dove un trascinamento
+  // continuo ha senso (luminosita', volume) - i tasti +/- restano preferibili
+  // per step fissi/precisi (es. trim meccanico del Rotore).
+  inline void slider(M5Canvas &canvas, const Rect &r, int value /*0-100*/) {
+    int v = value < 0 ? 0 : (value > 100 ? 100 : value);
+    int trackY = r.y + r.h / 2 - 4;
+    canvas.fillRoundRect(r.x, trackY, r.w, 8, 4, Theme::COL_PANEL2);
+    int fillW = (r.w - 8) * v / 100;
+    if (fillW > 0) canvas.fillRoundRect(r.x, trackY, fillW + 8, 8, 4, Theme::COL_ACCENT2);
+    int knobX = r.x + 4 + fillW;
+    int knobY = trackY + 4;
+    canvas.fillCircle(knobX, knobY, 14, Theme::COL_TEXT);
+    canvas.drawCircle(knobX, knobY, 14, Theme::COL_ACCENT2);
+  }
+
+  // Converte una coordinata x di tocco in un valore 0-100 per lo slider
+  // definito sullo stesso Rect passato a slider() - va chiamato dal
+  // pannello durante il drag (touch down/move), non al solo tocco iniziale,
+  // per un trascinamento fluido.
+  inline int sliderValueFromX(const Rect &r, int touchX) {
+    int x = touchX - r.x;
+    if (x < 0) x = 0;
+    if (x > r.w) x = r.w;
+    return (r.w > 0) ? (x * 100 / r.w) : 0;
+  }
 }
