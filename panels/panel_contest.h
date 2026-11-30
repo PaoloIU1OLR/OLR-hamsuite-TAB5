@@ -54,7 +54,7 @@ public:
     if (cstcore::status().length()) {
       canvas.setTextColor(cstcore::statusCol());
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(cstcore::status(), 20, 76);
+      canvas.drawString(cstcore::status(), 20, 108);   // v1.90: prima a y=76, sopra il bottone "Aggiorna" (60..100)
     }
 
     if (detail_) drawDetail(canvas); else drawList(canvas);
@@ -86,9 +86,12 @@ private:
   bool loaded_ = false;
   bool detail_ = false;
   int scrollTop_ = 0;
-  static constexpr int visibleRows_ = 8;
-  static constexpr int rowH_ = 40;
-  static constexpr int listY_ = 110;
+  // v1.90: elenco spostato piu' in basso (prima listY_=110: intestazione,
+  // riga di stato e bottone "Su" si sovrapponevano al bottone "Aggiorna")
+  // e numero di righe calcolato dall'altezza reale del pannello.
+  int visibleRows_ = 8;
+  static constexpr int rowH_ = 44;
+  static constexpr int listY_ = 170;
   static constexpr int btnRefreshX_ = 20, btnRefreshY_ = 60, btnW_ = 150, btnH_ = 40;
   static constexpr int backX_ = 20, backY_ = 60, backW_ = 110, backH_ = 40;
   static constexpr int navBtnW_ = 90, navBtnH_ = 36;
@@ -119,7 +122,9 @@ private:
 
   void drawList(M5Canvas &canvas) {
     rowW_ = canvas.width() - 40;         // 20px di margine per lato, come il resto del pannello
-    navUpX_ = canvas.width() - navBtnW_ - 20; navUpY_ = listY_ - 50;
+    visibleRows_ = (canvas.height() - listY_ - 56) / rowH_;
+    if (visibleRows_ < 3) visibleRows_ = 3;
+    navUpX_ = canvas.width() - navBtnW_ - 20; navUpY_ = listY_ - 46;
     navDnX_ = navUpX_;                    navDnY_ = listY_ + visibleRows_ * rowH_ + 6;
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -137,11 +142,11 @@ private:
       if (cstcore::useStatic()) {
         int tn; const cstcore::ContestEntry *T = cstcore::staticTable(tn);
         const cstcore::ContestEntry &e = T[idx];
-        canvas.drawString(String(e.name) + "  [" + e.mode + "]  " + e.date, 32, y + 6);
+        Theme::drawFit(canvas, String(e.name) + "  [" + e.mode + "]  " + e.date, 32, y + 8, rowW_ - 24);
       } else {
         const ContestEv &e = cstcore::cev()[cstcore::cevView()[idx]];
         char when[40]; fmtWhen(e.start, e.end, when, sizeof(when));
-        canvas.drawString(String(e.name) + "  [" + e.mode + "]  " + when, 32, y + 6);
+        Theme::drawFit(canvas, String(e.name) + "  [" + e.mode + "]  " + when, 32, y + 8, rowW_ - 24);
       }
       y += rowH_;
     }

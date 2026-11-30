@@ -30,6 +30,7 @@ struct ClusterSpot {
   String timeUtc;
   bool isPota = false;
   bool isSota = false;
+  String mode;   // v1.90: modo dedotto (commento, o in mancanza piano di banda) - vedi deduceMode()
 };
 
 class ClusterPanel : public Panel {
@@ -87,17 +88,20 @@ public:
     }
 
     // Riga spot
-    int row = (y - listY_) / rowH_;
     auto filtered = filteredSpots();
-    if (row >= 0 && row < (int) filtered.size()) {
-      selected_ = row;
+    int row = (y - listY_) / rowH_;
+    if (y >= listY_ && row >= 0 && row < (int) filtered.size() && row < MAX_ROWS) {
+      // v1.90: si ricorda QUALE spot (nominativo + frequenza), non la sua
+      // posizione: i nuovi spot entrano in cima alla lista e prima facevano
+      // scivolare la selezione su un altro spot - "Vai in QRG" mandava la
+      // radio sulla frequenza sbagliata.
+      selCall_ = filtered[(size_t) row].call;
+      selFreqKHz_ = filtered[(size_t) row].freqKHz;
       return;
     }
 
-    if (hit(x, y, qrgBtnX_, qrgBtnY_, qrgBtnW_, qrgBtnH_) && radio() && radio()->isConnected()) {
-      if (selected_ >= 0 && selected_ < (int) filtered.size()) {
-        radio()->setFrequencyHz(filtered[(size_t) selected_].freqKHz * 1000.0);
-      }
+    if (hit(x, y, qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_) && radio() && radio()->isConnected()) {
+      if (selFreqKHz_ > 0) radio()->setFrequencyHz(selFreqKHz_ * 1000.0);
     }
   }
 
@@ -130,7 +134,13 @@ private:
 
   int bandFilter_ = 0; // indice in bandOptions_, 0 = "Tutte"
   int modeFilter_ = 0; // indice in modeOptions_, 0 = "Tutti"
-  int selected_ = -1;
+  String selCall_;          // v1.90: spot selezionato, per identita' (vedi onTouch)
+  double selFreqKHz_ = 0;
+  bool loginSent_ = false;  // v1.90: il nominativo si manda una volta sola per connessione
+  unsigned long loginAtMs_ = 0;
+  bool shDxSent_ = false;   // v1.90: richiesta "sh/dx 30" inviata (storico spot all'avvio)
+  int lastW_ = 1060;
+  static constexpr int MAX_ROWS = 12;
   int editingField_ = -1;
   String buf_;
 
@@ -142,7 +152,10 @@ private:
   static constexpr int filterX_ = 20, filterY_ = 110;
   static constexpr int bandBtnW_ = 100, modeBtnW_ = 110;
   static constexpr int listY_ = 210, rowH_ = 34;
-  static constexpr int qrgBtnX_ = 900, qrgBtnY_ = 60, qrgBtnW_ = 160, qrgBtnH_ = 36;
+  static constexpr int qrgBtnY_ = 60, qrgBtnW_ = 160, qrgBtnH_ = 36;
+  // v1.90: prima fisso a x=900 - in doppio pannello (~530 px) il bottone
+  // "Vai in QRG" finiva fuori dal pannello. Ora ancorato al bordo destro.
+  int qrgBtnX() const { return lastW_ - qrgBtnW_ - 20; }
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -150,9 +163,13 @@ private:
 
   void connectCluster() {
     if (cfg_.clusterHost.length() == 0) return;
+    if (!WifiMgr::isConnected()) return;   // v1.90: senza rete il connect() bloccava inutilmente per secondi
     client_.connect(cfg_.clusterHost.c_str(), cfg_.clusterPort);
     rxBuf_ = "";
     promptBuf_ = "";
+    loginSent_ = false;
+    shDxSent_ = false;
+    loginAtMs_ = 0;
   }
 
   void disconnectCluster() { client_.stop(); }
@@ -196,18 +213,33 @@ private:
         if (promptBuf_.length() > 40) promptBuf_.remove(0, 1);
       }
 
-      String low = promptBuf_;
-      low.toLowerCase();
-      if (low.indexOf("call") >= 0 && low.endsWith(":")) {
-        client_.print(cfg_.callsign + "\r\n");
-        promptBuf_ = "";
+      // v1.90: riconosce sia "Please enter your call:" sia "login: " (DXSpider),
+      // anche con lo spazio finale dopo i due punti (prima falliva: endsWith(":")),
+      // e manda il nominativo una volta sola per connessione.
+      if (!loginSent_ && (c == ':' || c == ' ')) {
+        String low = promptBuf_;
+        low.trim();
+        low.toLowerCase();
+        if ((low.indexOf("call") >= 0 || low.indexOf("login") >= 0) && low.endsWith(":")) {
+          client_.print(cfg_.callsign + "\r\n");
+          promptBuf_ = "";
+          loginSent_ = true;
+          loginAtMs_ = millis();
+        }
       }
+    }
+    // v1.90: ultimi 30 spot subito dopo il login, come sulla Cardputer (v1.6:
+    // il comando va mandato dopo una pausa, altrimenti il cluster lo ignora).
+    // Senza, la lista restava vuota finche' non arrivava uno spot nuovo.
+    if (loginSent_ && !shDxSent_ && millis() - loginAtMs_ > 3000) {
+      client_.print("sh/dx 30\r\n");
+      shDxSent_ = true;
     }
   }
 
   // Formato tipico: "DX de SPOTTER:   14025.0  DXCALL      commento   1234Z"
   void parseLine(const String &line) {
-    if (!line.startsWith("DX de")) return;
+    if (!line.startsWith("DX de")) { parseShDxLine(line); return; }
     int colon = line.indexOf(':', 5);
     if (colon < 0) return;
 
@@ -244,9 +276,73 @@ private:
     s.isPota = upperComment.indexOf("POTA") >= 0;
     s.isSota = upperComment.indexOf("SOTA") >= 0;
     s.band = bandFromFreq(s.freqKHz);
-
+    s.mode = deduceMode(s);
     spots_.insert(spots_.begin(), s);
     if (spots_.size() > 60) spots_.pop_back();
+  }
+
+  // v1.90: righe di risposta a "sh/dx" (formato diverso dagli spot live):
+  //   "  14025.0  JA1XYZ      28-Nov-2026 1810Z  CQ CQ           <IU1ABC>"
+  // freq, nominativo, data, ora, commento, <spotter>. Le righe arrivano dal
+  // piu' recente al piu' vecchio: si aggiungono IN CODA, cosi' gli spot live
+  // successivi (inseriti in testa) restano sopra. Righe che non tornano col
+  // formato vengono ignorate.
+  void parseShDxLine(const String &lineIn) {
+    String line = lineIn;
+    line.trim();
+    if (line.length() < 20 || !isdigit((unsigned char) line[0])) return;
+    int lt = line.lastIndexOf('<'), gt = line.lastIndexOf('>');
+    if (lt < 0 || gt < lt) return;
+    ClusterSpot s;
+    s.spotter = line.substring(lt + 1, gt);
+    String rest = line.substring(0, lt);
+    rest.trim();
+    int sp = rest.indexOf(' ');
+    if (sp < 0) return;
+    s.freqKHz = rest.substring(0, sp).toDouble();
+    if (s.freqKHz < 1000) return;
+    rest = rest.substring(sp + 1); rest.trim();
+    sp = rest.indexOf(' ');
+    if (sp < 0) return;
+    s.call = rest.substring(0, sp);
+    rest = rest.substring(sp + 1); rest.trim();
+    sp = rest.indexOf(' ');                    // data (dd-Mon-yyyy): non usata
+    if (sp < 0 || rest.indexOf('-') < 0 || rest.indexOf('-') > sp) return;
+    rest = rest.substring(sp + 1); rest.trim();
+    sp = rest.indexOf(' ');
+    String tm = sp < 0 ? rest : rest.substring(0, sp);
+    if (!tm.endsWith("Z")) return;
+    s.timeUtc = tm;
+    s.comment = sp < 0 ? String("") : rest.substring(sp + 1);
+    s.comment.trim();
+    String up = s.comment; up.toUpperCase();
+    s.isPota = up.indexOf("POTA") >= 0;
+    s.isSota = up.indexOf("SOTA") >= 0;
+    s.band = bandFromFreq(s.freqKHz);
+    s.mode = deduceMode(s);
+    for (auto &x : spots_) if (x.call == s.call && fabs(x.freqKHz - s.freqKHz) < 0.5) return;   // gia' presente
+    if (spots_.size() >= 60) return;
+    spots_.push_back(s);
+  }
+
+  // v1.90: modo dello spot. Prima il filtro "CW/SSB/FT8/DATA" cercava la
+  // parola solo nel commento, e la maggior parte degli spot non la
+  // contiene: col filtro attivo la lista si svuotava quasi del tutto. Ora:
+  // prima il commento, poi le frequenze FT8 standard, poi il segmento CW
+  // del piano di banda IARU R1 (approssimato), altrimenti SSB in HF.
+  static String deduceMode(const ClusterSpot &s) {
+    String up = s.comment; up.toUpperCase();
+    if (up.indexOf("FT8") >= 0) return "FT8";
+    if (up.indexOf("FT4") >= 0 || up.indexOf("RTTY") >= 0 || up.indexOf("PSK") >= 0 || up.indexOf("JS8") >= 0) return "DATA";
+    if (up.indexOf("CW") >= 0) return "CW";
+    if (up.indexOf("SSB") >= 0 || up.indexOf("USB") >= 0 || up.indexOf("LSB") >= 0) return "SSB";
+    static const double ft8[] = {1840, 3573, 5357, 7074, 10136, 14074, 18100, 21074, 24915, 28074, 50313, 144174};
+    for (double f : ft8) if (fabs(s.freqKHz - f) <= 3.0) return "FT8";
+    struct Seg { double lo, hi; };
+    static const Seg cw[] = {{1810, 1838}, {3500, 3570}, {7000, 7040}, {10100, 10130}, {14000, 14070},
+                             {18068, 18095}, {21000, 21070}, {24890, 24915}, {28000, 28070}, {50000, 50100}, {144000, 144150}};
+    for (const Seg &g : cw) if (s.freqKHz >= g.lo && s.freqKHz < g.hi) return "CW";
+    return "SSB";
   }
 
   static String bandFromFreq(double khz) {
@@ -269,16 +365,14 @@ private:
     String mode = modeOptions_[(size_t) modeFilter_];
     for (auto &s : spots_) {
       if (band != "Tutte" && s.band != band) continue;
-      if (mode != "Tutti") {
-        String up = s.comment; up.toUpperCase();
-        if (up.indexOf(mode) < 0) continue;
-      }
+      if (mode != "Tutti" && s.mode != mode) continue;   // v1.90: modo dedotto (vedi deduceMode())
       out.push_back(s);
     }
     return out;
   }
 
   void drawConnBar(M5Canvas &canvas) {
+    lastW_ = canvas.width();
     bool connected = client_.connected();
     canvas.fillRoundRect(connBtnX_, connBtnY_, connBtnW_, connBtnH_, 8,
                           connected ? Theme::COL_OK : Theme::COL_ACCENT);
@@ -293,9 +387,10 @@ private:
     canvas.drawString(shownHost, hostFieldX_, hostFieldY_ + 10);
 
     if (radio() && radio()->isConnected()) {
-      canvas.fillRoundRect(qrgBtnX_, qrgBtnY_, qrgBtnW_, qrgBtnH_, 8, Theme::COL_ACCENT_DIM);
-      canvas.setTextColor(Theme::COL_ACCENT);
-      canvas.drawString("Vai in QRG", qrgBtnX_ + 10, qrgBtnY_ + 10);
+      bool can = selFreqKHz_ > 0;
+      canvas.fillRoundRect(qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_, 8, can ? Theme::COL_ACCENT : Theme::COL_ACCENT_DIM);
+      canvas.setTextColor(can ? Theme::COL_BG : Theme::COL_ACCENT);
+      canvas.drawString("Vai in QRG", qrgBtnX() + 10, qrgBtnY_ + 10);
     }
   }
 
@@ -324,16 +419,16 @@ private:
     canvas.drawString("Ora   Nominativo   Freq.kHz  Banda  Spotter        Commento", 20, listY_ - 26);
 
     int y = listY_;
-    for (size_t i = 0; i < filtered.size() && i < 14; i++) {
+    for (size_t i = 0; i < filtered.size() && (int) i < MAX_ROWS && y + rowH_ <= canvas.height(); i++) {
       const ClusterSpot &s = filtered[i];
-      bool sel = ((int) i == selected_);
+      bool sel = selFreqKHz_ > 0 && s.call == selCall_ && fabs(s.freqKHz - selFreqKHz_) < 0.05;
       uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
-      if (sel) canvas.fillRect(16, y - 4, 1040, rowH_ - 4, Theme::COL_ACCENT_DIM);
+      if (sel) canvas.fillRect(16, y - 4, canvas.width() - 32, rowH_ - 4, Theme::COL_ACCENT_DIM);
 
       String line = s.timeUtc + " " + pad(s.call, 11) + pad(String(s.freqKHz, 1), 10) +
                     pad(s.band, 7) + pad(s.spotter, 14) + s.comment;
       canvas.setTextColor(col);
-      canvas.drawString(line, 20, y);
+      Theme::drawFit(canvas, line, 20, y, canvas.width() - 40);
       y += rowH_;
     }
     if (filtered.empty()) {

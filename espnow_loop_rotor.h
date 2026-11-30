@@ -33,19 +33,50 @@ namespace espnow_shared {
 
 constexpr int CHANNEL = 1;   // canale WiFi comune a Loop e Rotore (deve combaciare con AP_CHANNEL dei loro firmware)
 
+// NOTA IMPORTANTE (v1.91): il Tab5 (ESP32-P4) non ha radio WiFi nativo - il WiFi passa dal
+// coprocessore ESP32-C6 via SDIO, tramite il meccanismo "esp-hosted"/esp_wifi_remote che
+// inoltra le chiamate esp_wifi_* al C6. Ad oggi (fine 2026, confermato su forum Espressif)
+// quel livello "hosted" NON implementa ESP-NOW: gli header <esp_now.h> compilano (i prototipi
+// esp_now_* esistono), ma nessun .a li definisce per il target P4 - da cui "undefined
+// reference" SOLO in fase di link, non di compilazione. Non e' un bug nostro e non dipende da
+// scheda/schema di partizione: e' un limite dell'attuale core Arduino-ESP32 per questo chip.
+// Tutte le chiamate esp_now_* del file passano quindi da qui (now_init/now_register_recv_cb/
+// now_add_peer/now_send): su P4 sono no-op che falliscono "puliti", sulle altre schede restano
+// le vere funzioni ESP-NOW, IDENTICHE a prima. Nessuna firma pubblica (loopnow::/rotornow::)
+// e' cambiata: Loop/Rotore restano "muti" su Tab5 ma il resto della suite compila e funziona.
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  #define OLR_ESPNOW_SUPPORTED 0
+#else
+  #define OLR_ESPNOW_SUPPORTED 1
+#endif
+
+inline bool supported() { return OLR_ESPNOW_SUPPORTED; }
+
 inline bool &initedFlag() { static bool v = false; return v; }
 inline int  &initErr()    { static int v = 0; return v; }
 
 // Dichiarazioni anticipate: il dispatcher unico deve poter chiamare i due onRecv namespaced
 void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int len);
 
-inline void addPeer(const uint8_t *mac) {
+#if OLR_ESPNOW_SUPPORTED
+inline esp_err_t now_init() { return esp_now_init(); }
+inline void now_register_recv_cb(esp_now_recv_cb_t cb) { esp_now_register_recv_cb(cb); }
+inline void now_send(const uint8_t *dst, const uint8_t *data, size_t len) { esp_now_send(dst, data, len); }
+inline void now_add_peer(const uint8_t *mac) {
     esp_now_peer_info_t p = {};
     memcpy(p.peer_addr, mac, 6);
     p.channel = CHANNEL; p.encrypt = false;
     esp_now_del_peer(mac);
     esp_now_add_peer(&p);
 }
+#else
+inline esp_err_t now_init() { return ESP_FAIL; }
+inline void now_register_recv_cb(esp_now_recv_cb_t) {}
+inline void now_send(const uint8_t *, const uint8_t *, size_t) {}
+inline void now_add_peer(const uint8_t *) {}
+#endif
+
+inline void addPeer(const uint8_t *mac) { now_add_peer(mac); }
 
 // Porta esplicitamente il driver WiFi in modalita' STA, senza connettersi - IDENTICO a
 // loopWifiBringUp() del Cardputer.
@@ -143,7 +174,7 @@ inline void sendCmd(uint8_t type, int32_t value) {
     p.value = value; p.seq = ++seq();
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     const uint8_t *dst = paired() ? mac() : bcast;
-    esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+    espnow_shared::now_send(dst, (uint8_t *)&p, sizeof(p));
     netActivity::markEspNow();
 }
 inline void sendMemGo(uint8_t idx) {
@@ -151,7 +182,7 @@ inline void sendMemGo(uint8_t idx) {
     LoopCmd p = {};
     p.magic = LOOP_MAGIC; p.type = LCMD_MEM_GO; p.proto = LOOP_PROTO; p.idx = idx;
     p.value = 0; p.seq = ++seq();
-    esp_now_send(mac(), (uint8_t *)&p, sizeof(p));
+    espnow_shared::now_send(mac(), (uint8_t *)&p, sizeof(p));
 }
 inline void sendMemSet(uint8_t idx, const char *name, int32_t value) {
     if (!paired()) return;
@@ -159,7 +190,7 @@ inline void sendMemSet(uint8_t idx, const char *name, int32_t value) {
     p.magic = LOOP_MAGIC; p.type = LCMD_MEM_SET; p.proto = LOOP_PROTO; p.idx = idx;
     p.value = value; p.seq = ++seq();
     if (name) { strncpy(p.name, name, LOOP_NAME_LEN - 1); p.name[LOOP_NAME_LEN - 1] = 0; }
-    esp_now_send(mac(), (uint8_t *)&p, sizeof(p));
+    espnow_shared::now_send(mac(), (uint8_t *)&p, sizeof(p));
 }
 inline void requestMemList() { sendCmd(LCMD_MEM_LIST, 0); }
 
@@ -189,7 +220,7 @@ inline void pairTick() {
         LoopCmd p = {};
         p.magic = LOOP_MAGIC; p.type = LCMD_PAIR; p.proto = LOOP_PROTO; p.idx = 0;
         p.value = 0; p.seq = ++seq();
-        esp_now_send(bcast, (uint8_t *)&p, sizeof(p));
+        espnow_shared::now_send(bcast, (uint8_t *)&p, sizeof(p));
     }
 }
 // Heartbeat: la Loop manda stato spontaneo ogni 1s solo se vede attivita' recente dal master.
@@ -273,7 +304,7 @@ inline void sendRaw(uint8_t type, int16_t azDeci, int16_t elDeci) {
     p.az = azDeci; p.el = elDeci; p.seq = ++seq();
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     const uint8_t *dst = paired() ? mac() : bcast;
-    esp_now_send(dst, (uint8_t *)&p, sizeof(p));
+    espnow_shared::now_send(dst, (uint8_t *)&p, sizeof(p));
     netActivity::markEspNow();
 }
 inline void goTo(int16_t azDeci, int16_t elDeci) { sendRaw(RCMD_GOTO, azDeci, elDeci); }
@@ -306,7 +337,7 @@ inline void pairTick() {
         RotorCmd p = {};
         p.magic = ROTOR_MAGIC; p.type = RCMD_PAIR; p.proto = ROTOR_PROTO;
         p.seq = ++seq();
-        esp_now_send(bcast, (uint8_t *)&p, sizeof(p));
+        espnow_shared::now_send(bcast, (uint8_t *)&p, sizeof(p));
     }
 }
 // Heartbeat: il rotore risponde SOLO quando riceve un comando (niente di spontaneo), quindi
@@ -345,10 +376,10 @@ inline void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int
 inline bool espnow_loop_rotor_init() {
     if (espnow_shared::initedFlag()) { espnow_shared::wifiBringUp(); return true; }
     espnow_shared::wifiBringUp();
-    esp_err_t r = esp_now_init();
+    esp_err_t r = espnow_shared::now_init();
     espnow_shared::initErr() = (int)r;
     if (r != ESP_OK) return false;
-    esp_now_register_recv_cb(espnow_shared::dispatchRecv);
+    espnow_shared::now_register_recv_cb(espnow_shared::dispatchRecv);
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     espnow_shared::addPeer(bcast);
     if (loopnow::paired())  loopnow::addPeer(loopnow::mac());

@@ -45,12 +45,19 @@ public:
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("Loop Magnetica", hdr_.x + 16, hdr_.y + 16);
-    UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
-    String stTxt = linked ? "Collegata" : (paired ? "Agganciata (link assente)" : "Non agganciata");
-    UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
-    UI::button(canvas, pairBtn_,
-               searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
-               searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+    // v1.91: su Tab5 (ESP32-P4) ESP-NOW non e' disponibile (vedi nota in espnow_loop_rotor.h) -
+    // segnalarlo subito invece di lasciar girare "Ricerca..." per 10s senza spiegazione.
+    if (!espnow_shared::supported()) {
+      UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, "ESP-NOW non disp. su Tab5", UI::Pill::WARN);
+      UI::button(canvas, pairBtn_, "Non disponibile", UI::Btn::SECONDARY);
+    } else {
+      UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
+      String stTxt = linked ? "Collegata" : (paired ? "Agganciata (link assente)" : "Non agganciata");
+      UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
+      UI::button(canvas, pairBtn_,
+                 searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
+                 searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+    }
 
     // --- Card Posizione ---
     int cy = UI::card(canvas, posCard_, "Posizione");
@@ -95,6 +102,7 @@ public:
   void onTouch(int x, int y) override {
     layout(lastW_, lastH_);
     if (UI::hit(x, y, pairBtn_)) {
+      if (!espnow_shared::supported()) return;   // v1.91: ESP-NOW non disponibile su Tab5
       if (loopnow::isPaired()) loopnow::unpair(); else loopnow::startPairing();
       return;
     }

@@ -62,14 +62,27 @@ public:
 
   const char *name() const override { return "Satelliti"; }
 
-  void onEnter() override {
+  // v1.90: caricamento satelliti/TLE + posizione stazione, ora richiamabile
+  // anche da fuori (Radar Satelliti, home, ricerca automatica in tick()):
+  // prima avveniva solo aprendo questo pannello, quindi il Radar aperto per
+  // primo diceva "Locatore non impostato" anche col locatore gia' in Settaggi.
+  void prepare() {
     if (!inited_) {
       satcore::loadSats();
       satcore::loadTle();
       inited_ = true;
     }
-    satcore::qthAltM() = cfg_.stationAltM;   // quota stazione (v0.84, da Settaggi)
-    satcore::applyQth(cfg_.locator.c_str());
+    if (cfg_.locator != lastLoc_ || cfg_.stationAltM != lastAlt_) {
+      satcore::qthAltM() = cfg_.stationAltM;   // quota stazione (v0.84, da Settaggi)
+      satcore::applyQth(cfg_.locator.c_str());
+      lastLoc_ = cfg_.locator;
+      lastAlt_ = cfg_.stationAltM;
+    }
+  }
+
+  void onEnter() override {
+    lastLoc_ = "\x01";   // forza applyQth() all'ingresso, come prima
+    prepare();
     espnow_loop_rotor_init();   // idempotente: aggancia un pairing salvato (v0.81)
     rotornow::setScreenActive(true);
   }
@@ -83,6 +96,12 @@ public:
     // satcore::passBuildView() - e' il requisito 1) dell'utente, gia' garantito dal
     // motore (qsort su Pass.aos), qui si tratta solo di presentarla a tendina.
     passCount_ = satcore::passBuildView(passIdx_, favOnly_);
+    // v1.90: passaggio selezionato finito da piu' di un minuto -> si passa
+    // da soli al prossimo (prima restava "TERMINATO" finche' non si toccava
+    // l'elenco). Non con la radio agganciata: lo sgancio lo decide l'utente.
+    if (satSelected_ && satcore::trkPassOk() && satcore::clockSet() &&
+        satcore::nowEpoch() > satcore::trkPass().los + 60 && satdop::engState() == satdop::ENG_OFF)
+      satSelected_ = false;
     // Selezione automatica del primo passaggio (il piu' vicino), una volta sola finche'
     // l'utente non sceglie altro o la lista resta vuota - miglioria rispetto a prima.
     if (!satSelected_ && passCount_ > 0) selectPass(passIdx_[0]);
@@ -150,9 +169,29 @@ public:
   // Richiamato dal main loop del .ino, sempre (come Loop/Rotore): ricerca passaggi in
   // background e inseguimento continuo del rotore quando serve.
   void tick() {
+    time_t tn = time(nullptr);
     if (!satcore::clockSet()) {
-      time_t tn = time(nullptr);
       if (tn > 1700000000L) satcore::setClockFromUnix(tn);
+    } else if (tn > 1700000000L && millis() - lastClockCheckMs_ > 60000UL) {
+      // v1.90: riallinea l'orologio interno di satcore:: se l'ora di sistema
+      // e' stata corretta dopo (NTP arrivato dopo l'RTC, o RTC impreciso):
+      // prima veniva preso una volta sola e poi mai piu' aggiornato.
+      lastClockCheckMs_ = millis();
+      long diff = (long) (tn - 946684800L) - (long) satcore::nowEpoch();
+      if (diff > 2 || diff < -2) satcore::setClockFromUnix(tn);
+    }
+    // v1.90: ricerca passaggi automatica - al primo momento utile (ora e
+    // locatore validi) e poi ogni 6 ore, senza dover toccare "Cerca
+    // passaggi" (che resta per forzarla a mano). Serve anche ai widget
+    // della home e al Radar.
+    if (satcore::clockSet() && cfg_.locator.length() >= 4) {
+      prepare();
+      uint32_t now = satcore::nowEpoch();
+      if (satcore::qthOk() && !satcore::predRunning() &&
+          (lastAutoPred_ == 0 || now - lastAutoPred_ > 6UL * 3600UL)) {
+        lastAutoPred_ = now;
+        satcore::predStart();
+      }
     }
     satcore::predTick();
     satcore::rotorTrackTick();
@@ -165,6 +204,10 @@ private:
   LogPanel *logPanel_;
   int panelIdxLog_;
   bool inited_ = false;
+  String lastLoc_ = "\x01";   // v1.90: ultimo locatore/quota applicati (prepare())
+  int lastAlt_ = -32768;
+  uint32_t lastAutoPred_ = 0;    // v1.90: epoca dell'ultima ricerca automatica
+  unsigned long lastClockCheckMs_ = 0;
 
   bool favOnly_ = false;
   bool satSelected_ = false;
@@ -261,7 +304,7 @@ private:
       const satcore::Pass &p = satcore::trkPass();
       bool inProgress = now >= p.aos && now <= p.los;
       line = String(s.name) + "  -  " + (inProgress ? "IN CORSO" : ("AOS tra " + fmtDur((long) p.aos - (long) now))) +
-             "   el.max " + String(p.maxEl, 0) + "\xB0";
+             "   el.max " + String(p.maxEl, 0);
     } else if (passCount_ == 0) {
       line = "Nessun passaggio nelle prossime 24h";
     } else {
@@ -295,7 +338,7 @@ private:
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(inProgress ? "IN CORSO" : fmtDur(toAos), ddList_.x + 260, ry + 8);
       canvas.drawString(fmtDur((long) p.los - (long) p.aos), ddList_.x + 460, ry + 8);
-      canvas.drawString(String(p.maxEl, 0) + "\xB0", ddList_.x + 620, ry + 8);
+      canvas.drawString(String(p.maxEl, 0), ddList_.x + 620, ry + 8);
     }
   }
 
@@ -346,18 +389,23 @@ private:
     sgp4lite::Look L;
     bool have = satcore::clockSet() && satcore::qthOk() && s.hasTle && satcore::lookAt(satcore::trkSat(), satcore::nowT(), L);
 
-    canvas.setTextSize(1.9f);
+    // v1.90: card compattata (titolo a TXT_TITLE invece di 1.9, "sotto il
+    // satellite" sulla stessa riga di direzione/distanza): col font reale il
+    // contenuto superava di ~50 px l'altezza della card (290 px) e finiva
+    // sopra le card Rotore/Radio/Log.
+    canvas.setTextSize(Theme::TXT_TITLE);
     canvas.setTextColor(have && L.el > 0 ? Theme::COL_OK : Theme::COL_TEXT_DIM);
-    canvas.drawString(String(s.name) + "   AZ " + (have ? String(L.az, 1) : String("--")) + "\xB0" +
-                           "  EL " + (have ? String(L.el, 1) : String("--")) + "\xB0",
+    canvas.drawString(String(s.name) + "   AZ " + (have ? String(L.az, 1) : String("--")) +
+                           "  EL " + (have ? String(L.el, 1) : String("--")),
                        dataCard_.x + 16, y);
-    y += 36;
+    y += 30;
 
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     if (have) {
-      canvas.drawString(compass(L.az) + "   " + String((int) L.range) + " km   " + String(L.rangeRate, 2) + " km/s",
-                         dataCard_.x + 16, y);
+      Theme::drawFit(canvas, compass(L.az) + "  " + String((int) L.range) + " km  " + String(L.rangeRate, 2) + " km/s" +
+                             "   sotto: " + String(L.lat, 1) + "," + String(L.lon, 1) + " " + String((int) L.alt) + " km",
+                         dataCard_.x + 16, y, dataCard_.w - 32);
     }
     y += 22;
 
@@ -367,25 +415,18 @@ private:
                  : (now <= p.los) ? ("IN CORSO - termina tra " + fmtDur((long) p.los - (long) now))
                  : "TERMINATO (ricalcolo al prossimo giro)";
     canvas.setTextColor(now >= p.aos && now <= p.los ? Theme::COL_OK : Theme::COL_WARN);
-    canvas.drawString(phase + "   el.max " + String(p.maxEl, 0) + "\xB0", dataCard_.x + 16, y);
+    canvas.drawString(phase + "   el.max " + String(p.maxEl, 0), dataCard_.x + 16, y);
     y += 22;
 
-    if (have) {
-      canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Sotto il satellite: " + String(L.lat, 1) + ", " + String(L.lon, 1) + "   " +
-                             String((int) L.alt) + " km",
-                         dataCard_.x + 16, y);
-      y += 22;
-    }
 
     char h1[12], h2[12], h3[12];
     fmtHMS(p.aos, h1); fmtHMS(p.tca, h2); fmtHMS(p.los, h3);
     canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.drawString("AOS " + String(h1) + " az " + String((int) p.aosAz) + "\xB0" + " " + compass(p.aosAz) +
-                           "   MAX " + String(h2) + " el " + String((int) (p.maxEl + 0.5f)) + "\xB0",
+    canvas.drawString("AOS " + String(h1) + " az " + String((int) p.aosAz) + " " + compass(p.aosAz) +
+                           "   MAX " + String(h2) + " el " + String((int) (p.maxEl + 0.5f)),
                        dataCard_.x + 16, y);
     y += 20;
-    canvas.drawString("LOS " + String(h3) + " az " + String((int) p.losAz) + "\xB0" + " " + compass(p.losAz) +
+    canvas.drawString("LOS " + String(h3) + " az " + String((int) p.losAz) + " " + compass(p.losAz) +
                            "   durata " + String((int) ((p.los - p.aos + 30) / 60)) + " min",
                        dataCard_.x + 16, y);
     y += 22;
@@ -394,10 +435,10 @@ private:
     canvas.setTextColor(age > 7.0f ? Theme::COL_WARN : Theme::COL_TEXT_DIM);
     canvas.drawString("NORAD " + String(s.norad) + "   TLE di " + String(age, 1) + " giorni",
                        dataCard_.x + 16, y);
-    y += 26;
+    y += 22;
 
     canvas.drawFastHLine(dataCard_.x + 16, y, dataCard_.w - 32, Theme::COL_BORDER);
-    y += 14;
+    y += 10;
 
     int xpN = satcore::trkXpCount();
     xpPrev_ = {dataCard_.x + 16, y, 40, 36};
@@ -534,15 +575,15 @@ private:
               rotornow::isLinked() ? UI::Pill::OK : UI::Pill::ERR);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Posizione: AZ " + String(rotornow::remoteAz() / 10.0, 1) + "\xB0" +
-                           "  EL " + String(rotornow::remoteEl() / 10.0, 1) + "\xB0" + " (servo)",
+    canvas.drawString("Posizione: AZ " + String(rotornow::remoteAz() / 10.0, 1) +
+                           "  EL " + String(rotornow::remoteEl() / 10.0, 1) + " (servo)",
                        rotorCard_.x + 150, y + 6);
     y += 40;
 
     if (needCalib) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Ruota il TREPPIEDE finche' il boom non punta a " + String(calibTargetAz_, 0) + "\xB0" + " (bussola).",
+      canvas.drawString("Ruota il TREPPIEDE finche' il boom non punta a " + String(calibTargetAz_, 0) + " (bussola).",
                          rotorCard_.x + 16, y);
       y += 26;
       rotCalibConfirm_ = {rotorCard_.x + 16, y, rotorCard_.w - 32 > 220 ? 220 : rotorCard_.w - 32, 48};

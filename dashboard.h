@@ -74,11 +74,27 @@ public:
     // --- Widget di stato (dashboard vera e propria, quando home) ---
     // Orologio UTC/locale e WiFi non sono piu' qui dalla v0.83: li mostra
     // la barra di stato in alto, su ogni schermata (status_bar.h).
+    // v1.90: i due widget non sono piu' segnaposto "(da portare)" - il
+    // contenuto lo prepara il .ino (homeSat_/homeSpots_, vedi setHomeInfo()),
+    // che ha accesso a satcore:: e alla lista spot del Cluster; qui solo disegno.
     if (selA < 0 && selB < 0) {
-      int colW = (sw - Theme::SIDEBAR_W - 40) / 2;
-      drawWidget(canvas, Theme::SIDEBAR_W + 20, top + 20, colW, 140, "Prossimo satellite", "(da portare)");
-      drawWidget(canvas, Theme::SIDEBAR_W + 30 + colW, top + 20, colW, 140, "Ultimi spot Cluster/POTA", "(da portare)");
+      int areaW = sw - Theme::SIDEBAR_W - 40;
+      bool stacked = areaW < 760;   // schermo in verticale: uno sotto l'altro
+      int colW = stacked ? areaW : (areaW - 10) / 2;
+      int x1 = Theme::SIDEBAR_W + 20, y1 = top + 20;
+      int x2 = stacked ? x1 : x1 + colW + 10, y2 = stacked ? y1 + 250 : y1;
+      drawWidget(canvas, x1, y1, colW, 230, "Prossimo satellite", homeSat_, homeSatCount_);
+      drawWidget(canvas, x2, y2, colW, 230, "Ultimi spot Cluster/POTA", homeSpots_, homeSpotCount_);
     }
+  }
+
+  // v1.90: righe dei due widget della home (max HOME_LINES ciascuno).
+  static constexpr int HOME_LINES = 6;
+  void setHomeInfo(const String *sat, int satCount, const String *spots, int spotCount) {
+    homeSatCount_ = satCount < HOME_LINES ? satCount : HOME_LINES;
+    homeSpotCount_ = spotCount < HOME_LINES ? spotCount : HOME_LINES;
+    for (int i = 0; i < homeSatCount_; i++) homeSat_[i] = sat[i];
+    for (int i = 0; i < homeSpotCount_; i++) homeSpots_[i] = spots[i];
   }
 
   void setSplitMode(bool on) { splitMode_ = on; }
@@ -107,6 +123,8 @@ public:
 
 private:
   bool splitMode_ = false;
+  String homeSat_[HOME_LINES], homeSpots_[HOME_LINES];
+  int homeSatCount_ = 0, homeSpotCount_ = 0;
 
   // Dalla v0.83 la barra di stato e' in alto, non più in fondo: qui sotto
   // non c'e' più nulla da cui stare lontani, quindi il footer della
@@ -127,13 +145,22 @@ private:
     return step;
   }
 
-  void drawWidget(M5Canvas &canvas, int x, int y, int w, int h, const char *title, const char *value) {
+  void drawWidget(M5Canvas &canvas, int x, int y, int w, int h, const char *title, const String *lines, int n) {
     canvas.fillRoundRect(x, y, w, h, 12, Theme::COL_PANEL_BG);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawRoundRect(x, y, w, h, 12, Theme::COL_BORDER);
+    canvas.setTextColor(Theme::COL_ACCENT2);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(title, x + 20, y + 16);
-    canvas.setTextColor(Theme::COL_TEXT);
-    canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString(value, x + 20, y + 56);
+    if (n <= 0) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("(nessun dato)", x + 20, y + 52);
+      return;
+    }
+    // prima riga in evidenza, le altre normali
+    for (int i = 0; i < n; i++) {
+      canvas.setTextColor(i == 0 ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
+      canvas.setTextSize(i == 0 ? Theme::TXT_BODY : Theme::TXT_SMALL);
+      Theme::drawFit(canvas, lines[i], x + 20, y + 52 + (i == 0 ? 0 : 14 + i * 26), w - 40);
+    }
   }
 };

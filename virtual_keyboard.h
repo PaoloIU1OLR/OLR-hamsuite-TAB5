@@ -94,22 +94,33 @@ private:
   }
   static VKey shiftKey() { VKey k; k.label = "Maiusc"; k.isShift = true; return k; }
 
+  // v1.93: numeri spostati in cima (richiesta esplicita dell'utente, come su
+  // una tastiera fisica normale) - prima erano una riga a parte sotto le
+  // lettere; QWERTY/ASDF/ZXCV scalano semplicemente di una riga, nessun
+  // altro tasto toccato.
   std::vector<std::vector<VKey>> rows_ = {
+    { ch('1','1'), ch('2','2'), ch('3','3'), ch('4','4'), ch('5','5'),
+      ch('6','6'), ch('7','7'), ch('8','8'), ch('9','9'), ch('0','0') },
     { ch('q','Q'), ch('w','W'), ch('e','E'), ch('r','R'), ch('t','T'),
       ch('y','Y'), ch('u','U'), ch('i','I'), ch('o','O'), ch('p','P') },
     { ch('a','A'), ch('s','S'), ch('d','D'), ch('f','F'), ch('g','G'),
       ch('h','H'), ch('j','J'), ch('k','K'), ch('l','L') },
     { shiftKey(), ch('z','Z'), ch('x','X'), ch('c','C'), ch('v','V'),
       ch('b','B'), ch('n','N'), ch('m','M'), special("<--", KeyAction::Backspace) },
-    { ch('1','1'), ch('2','2'), ch('3','3'), ch('4','4'), ch('5','5'),
-      ch('6','6'), ch('7','7'), ch('8','8'), ch('9','9'), ch('0','0') },
+    // v1.90: simboli che mancavano del tutto - "/" per i nominativi portatili
+    // (IU1OLR/P), "-" per i parchi POTA (IT-1234), "." per frequenze/URL,
+    // "." "," "/" "?" anche perche' fanno parte del set Koch del CW Trainer
+    // (dal livello 13 in poi non si poteva piu' rispondere senza A164),
+    // ":" per gli URL del backup log. Con Maiusc: "_" "@" "=" "!" "'" "+".
+    { ch('/','/'), ch('-','_'), ch('.','@'), ch(',','='), ch('?','!'),
+      ch(':',':'), ch('\'','\''), ch('+','+') },
     { special("Esc", KeyAction::Esc), ch(' ',' '), special("Invio", KeyAction::Enter) },
   };
 
   bool visible_ = false;
   bool shift_ = false;
   std::vector<KeyEvent> queue_;
-  static constexpr int kHeight_ = 300;
+  static constexpr int kHeight_ = 360;   // v1.90: 6 righe da 60 px (aggiunta la riga dei simboli)
   static constexpr int kRowH_ = 60;
 
   void pressKey(const VKey &k) {

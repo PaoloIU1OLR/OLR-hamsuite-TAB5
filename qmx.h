@@ -83,7 +83,7 @@ struct Config { uint8_t dummy; };
 static volatile int  g_state = ST_IDLE;
 static volatile int  g_err = E_NONE;
 static volatile bool g_stop = false;
-static char          g_radioName[17] = "";
+static char          g_radioName[32] = "";   // v1.90: era [17] ma vi si copiava "QMX/RedCorner (CDC generico)" (29 byte): scrittura oltre il buffer
 static Config        g_cfg;
 static TaskHandle_t  g_task = nullptr;
 static QueueHandle_t g_txq = nullptr, g_rxq = nullptr;
@@ -487,9 +487,9 @@ static void usbTask(void*) {
                 // in Settaggi/log quando qualcosa non va (es. cavo
                 // sbagliato, o radio diversa da quella selezionata).
                 if (dd->idVendor == QMX_KNOWN_VID && dd->idProduct == QMX_KNOWN_PID)
-                    strcpy(g_radioName, "QMX");
+                    snprintf(g_radioName, sizeof(g_radioName), "%s", "QMX");
                 else
-                    strcpy(g_radioName, "QMX/RedCorner (CDC generico)");
+                    snprintf(g_radioName, sizeof(g_radioName), "%s", "QMX/RedCorner (CDC generico)");
                 // Novità v1.16: la stessa descrizione USB puo' contenere anche
                 // l'interfaccia audio I/Q (vedi blocco "I/Q USB" sopra) - se non
                 // c'e' (es. RedCorner/uSDX+ senza UAC), il pannello Spettro QMX

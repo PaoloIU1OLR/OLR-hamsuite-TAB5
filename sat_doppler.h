@@ -133,6 +133,7 @@ inline void step(Icom705Link &radio) {
         double rxRead = radio.frequencyHz();
         if (rxRead <= 0) return;
         sendRx = false;
+        rx = rxRead;   // v1.90: prima "rx" restava non inizializzato in questo ramo e finiva in trkRxNow() (RX mostrato a caso in modo Ricerca)
         double scanDnSat = rxRead / k;
         bool inBand = scanDnSat >= x.dnLo && scanDnSat <= x.dnHi;
         trkRxNow() = rxRead;

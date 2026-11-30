@@ -136,14 +136,25 @@ inline void pump(const OlrConfig &cfg) {
   if (cfg.logBackupUrl.length() == 0) return;   // upload disattivato: niente da fare
   if (WiFi.status() != WL_CONNECTED) return;    // stesso schema non invasivo di contest_core.h: non chiede la connessione, aspetta che ci sia gia'
 
+  // v1.90: attesa crescente dopo un errore (30 s, 1, 2, 4, 8 min, max 10):
+  // sendLine() e' bloccante fino a ~8 s (connessione+risposta) e prima,
+  // con il server irraggiungibile (es. URL della rete di casa mentre si e'
+  // in portatile sull'hotspot del telefono), bloccava l'interfaccia per
+  // qualche secondo ogni 30 s, all'infinito.
   static unsigned long lastAttemptMs = 0;
+  static unsigned long waitMs = RETRY_INTERVAL_MS;
   unsigned long now = millis();
-  if (now - lastAttemptMs < RETRY_INTERVAL_MS) return;
+  if (now - lastAttemptMs < waitMs) return;
   lastAttemptMs = now;
-
   String line;
   if (!peekQueueFront(line)) return;   // coda vuota
-  if (sendLine(cfg.logBackupUrl, line)) removeQueueFront();
+  if (sendLine(cfg.logBackupUrl, line)) {
+    removeQueueFront();
+    waitMs = RETRY_INTERVAL_MS;
+  } else {
+    waitMs = waitMs * 2;
+    if (waitMs > 600000UL) waitMs = 600000UL;
+  }
   // Se l'invio fallisce la riga resta in testa alla coda: si riprova al prossimo
   // giro, nello stesso ordine (FIFO) - nessuna riga viene persa finche' non supera
   // il tetto MAX_QUEUE_LINES in enqueueLine().

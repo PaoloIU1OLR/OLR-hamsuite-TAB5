@@ -117,7 +117,12 @@ public:
       // una risposta/eco 0x03/0x05. Scoperto rileggendo questo file per
       // aggiungere i comandi scope qui sotto, corretto perche' a costo e
       // rischio zero (nessun'altra logica dipende dal valore vecchio). ***
-      if (len >= 9 && (f[4] == 0x03 || f[4] == 0x05)) { // risposta/eco frequenza
+      // v1.90: anche 0x00 = frequenza inviata spontaneamente dalla radio con
+      // "CI-V Transceive" ON (default del 705) quando si gira la manopola:
+      // prima frequencyHz() restava ferma al valore dell'ultima richiesta
+      // esplicita. len >= 10: FE FE to from cmd + 5 byte BCD (prima >= 9,
+      // un byte in meno di quelli poi letti da bcdToHz()).
+      if (len >= 10 && (f[4] == 0x00 || f[4] == 0x03 || f[4] == 0x05)) { // frequenza (broadcast/risposta/eco)
         freqHz_ = bcdToHz(&f[5]);
         gotAnyFrame_ = true;
       } else if (len >= 3) {

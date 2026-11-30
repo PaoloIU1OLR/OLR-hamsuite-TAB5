@@ -232,7 +232,7 @@ private:
     if (!currentSpan(lo, hi)) { canvas.drawString("(in attesa della radio...)", x, y); return; }
     canvas.drawString(String(lo / 1e6, 4) + " MHz", x, y);
     String hiS = String(hi / 1e6, 4) + " MHz";
-    canvas.drawString(hiS, x + w - (int) hiS.length() * 7, y);
+    canvas.drawRightString(hiS, x + w, y);   // v1.90: allineato a destra dal font reale (prima stima fissa 7 px/carattere)
   }
 
   void drawSpectrumLine(M5Canvas &canvas, int x, int y, int w, int h) {
@@ -275,7 +275,7 @@ private:
     if (maxRows < 1) return;
     // Caratteri circa 7px a TXT_SMALL: stima grezza per troncare il
     // commento, non serve essere esatti (overflow al massimo di 1-2 lettere).
-    int maxChars = w / 7;
+    int maxChars = w / Theme::charW(canvas);   // v1.90: misurata sul font reale (prima 7 px fissi)
     if (maxChars < 10) maxChars = 10;
 
     int shown = 0;

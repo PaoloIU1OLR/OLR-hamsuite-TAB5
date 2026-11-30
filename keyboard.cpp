@@ -22,6 +22,17 @@ namespace HidUsage {
   constexpr uint8_t K1 = 0x1E; // 1..9,0 = 0x1E..0x27
   constexpr uint8_t K0 = 0x27;
   constexpr uint8_t SPACE = 0x2C;
+  // v1.90: punteggiatura (Usage ID HID standard, tastiera US): servono per
+  // nominativi portatili ("/"), parchi POTA ("-"), frequenze/URL (".") e il
+  // set Koch del CW Trainer (". , / ?"). *** DA VERIFICARE con la A164
+  // vera ***: la serigrafia dei tasti potrebbe non corrispondere al layout US.
+  constexpr uint8_t MINUS  = 0x2D;   // - _
+  constexpr uint8_t EQUAL  = 0x2E;   // = +
+  constexpr uint8_t SEMI   = 0x33;   // ; :
+  constexpr uint8_t QUOTE  = 0x34;   // ' "
+  constexpr uint8_t COMMA  = 0x36;   // , <
+  constexpr uint8_t PERIOD = 0x37;   // . >
+  constexpr uint8_t SLASH  = 0x38;   // / ?
 }
 
 static char hidToChar(uint8_t keycode, uint8_t modifier) {
@@ -30,12 +41,26 @@ static char hidToChar(uint8_t keycode, uint8_t modifier) {
     char c = 'a' + (keycode - HidUsage::A);
     return shift ? toupper(c) : c;
   }
+  if (shift && keycode >= HidUsage::K1 && keycode <= HidUsage::K0) {   // v1.90: Maiusc+cifra (US): ! @ # $ % ^ & * ( )
+    static const char sh[] = "!@#$%^&*()";
+    return sh[keycode - HidUsage::K1];
+  }
   if (keycode >= HidUsage::K1 && keycode < HidUsage::K0) {
     return '1' + (keycode - HidUsage::K1);
   }
   if (keycode == HidUsage::K0) return '0';
   if (keycode == HidUsage::SPACE) return ' ';
-  return 0; // simboli/punteggiatura: da completare quando servira' (TODO)
+  switch (keycode) {   // v1.90
+    case HidUsage::MINUS:  return shift ? '_' : '-';
+    case HidUsage::EQUAL:  return shift ? '+' : '=';
+    case HidUsage::SEMI:   return shift ? ':' : ';';
+    case HidUsage::QUOTE:  return shift ? '"' : '\'';
+    case HidUsage::COMMA:  return shift ? '<' : ',';
+    case HidUsage::PERIOD: return shift ? '>' : '.';
+    case HidUsage::SLASH:  return shift ? '?' : '/';
+    default: break;
+  }
+  return 0;
 }
 
 Tab5Keyboard Keyboard5;
@@ -58,6 +83,14 @@ bool Tab5Keyboard::begin() {
 
   present_ = true;
   return true;
+}
+
+void Tab5Keyboard::recheck(bool force) {
+  if (present_) return;
+  unsigned long now = millis();
+  if (!force && now - lastRetryMs_ < 2000) return;   // non piu' di un tentativo ogni 2s
+  lastRetryMs_ = now;
+  begin();
 }
 
 void Tab5Keyboard::update() {

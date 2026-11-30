@@ -216,7 +216,7 @@ private:
     if (!currentSpan(lo, hi)) { canvas.drawString("(in attesa della radio...)", x, y); return; }
     canvas.drawString(String(lo / 1e6, 4) + " MHz", x, y);
     String hiS = String(hi / 1e6, 4) + " MHz";
-    canvas.drawString(hiS, x + w - (int) hiS.length() * 7, y);
+    canvas.drawRightString(hiS, x + w, y);   // v1.90: allineato a destra dal font reale (prima stima fissa 7 px/carattere)
   }
 
   void drawSpectrumLine(M5Canvas &canvas, int x, int y, int w, int h) {

@@ -36,6 +36,15 @@ public:
 
   bool isPresent() const { return present_; }
 
+  // v1.93: ritenta l'aggancio se non ancora presente - serve per il caso
+  // segnalato dall'utente (A164 collegata DOPO l'accensione del Tab5):
+  // begin() viene chiamato una sola volta in setup(), quindi se l'I2C non
+  // risponde in quel preciso istante present_ restava false per sempre,
+  // senza nessun nuovo tentativo. Rate-limitata internamente (non piu' di
+  // un tentativo ogni 2s): sicura da richiamare ad ogni giro di loop() -
+  // vedi TextInput::update() in text_input.h. Non fa nulla se gia' presente.
+  void recheck();
+
   // Da chiamare nel loop(): aggiorna la coda eventi della libreria.
   void update();
 
@@ -50,6 +59,7 @@ public:
 private:
   bool present_ = false;
   bool textMode_ = false;
+  unsigned long lastRetryMs_ = 0;
 };
 
 extern Tab5Keyboard Keyboard5;

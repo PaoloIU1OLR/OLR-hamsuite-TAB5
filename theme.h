@@ -41,6 +41,7 @@ namespace Theme {
   constexpr uint32_t COL_ERR        = 0xFF4F4F;
   constexpr uint32_t COL_OK         = 0x4FE080;
   constexpr uint32_t COL_RST        = 0x4FE080; // evidenziazione RST (come CW Assist su Cardputer)
+  constexpr uint32_t COL_RX         = 0xE8EEF2; // v1.81: testo ricevuto in CW Assist (usato da panel_cw.h ma mai definito: non compilava)
 
   // v1.37: colori aggiunti per lo stile "a card" (ui_widgets.h), pensato per
   // somigliare alla web app del rotore (http://192.168.4.1/app, vedi
@@ -70,6 +71,40 @@ namespace Theme {
   constexpr float TXT_TITLE = 1.6f;
   constexpr float TXT_BODY  = 1.2f;
   constexpr float TXT_SMALL = 0.9f;
+
+  // v1.90 - FONT DI BASE (unico punto da cambiare se al primo avvio non
+  // piace). Fino alla v1.80 nessun canvas impostava un font, quindi M5GFX
+  // usava il suo default fonts::Font0 (6x8 pixel): con i fattori qui sopra
+  // il testo sarebbe uscito alto 7-13 pixel, cioe' circa 1 mm sul 5" a
+  // 1280x720 (~294 ppi) - illeggibile, e molto piu' piccolo di quanto
+  // presuppongono i layout (bottoni alti 44-48 px con il testo a +12,
+  // passo di riga 22-44 px, larghezza carattere stimata 11 px in CW
+  // Assist). FreeMonoBold9pt7b (inclusa in M5GFX, nessuna libreria nuova):
+  // monospazio, quindi le tabelle "a colonne" fatte con gli spazi (Log,
+  // Cluster, elenchi passaggi) restano allineate; avanzamento 11 px e riga
+  // 18 px a fattore 1.0 -> circa 13x22 px a TXT_BODY, che e' la misura per
+  // cui sono stati disegnati i layout. Solo ASCII 0x20-0x7E: per questo il
+  // simbolo di grado "\xB0" e il "punto centrale" sono stati tolti dalle
+  // stringhe. *** DA VERIFICARE SU SCHERMO VERO ***: se serve piu' grande,
+  // FreeMonoBold12pt7b (avanzamento 14 px, riga 24 px) e' il passo dopo.
+  inline void applyFont(lgfx::LGFXBase &g) { g.setFont(&fonts::FreeMonoBold9pt7b); }
+
+  // Larghezza (px) di un carattere al fattore di testo gia' impostato sul
+  // canvas - il font e' monospazio, quindi vale per qualunque carattere.
+  // Da usare al posto delle stime fisse ("* 7", "charW = 11") per tagliare
+  // o andare a capo.
+  inline int charW(lgfx::LGFXBase &g) { int w = g.textWidth("M"); return w > 0 ? w : 8; }
+
+  // Disegna "s" troncandolo con ".." se supera maxW pixel (al font/fattore
+  // correnti). Comodo nelle card strette (doppio pannello, schermo in
+  // verticale) dove una riga lunga sconfinerebbe oltre il bordo.
+  inline void drawFit(lgfx::LGFXBase &g, const String &s, int x, int y, int maxW) {
+    int cw = charW(g);
+    int maxChars = maxW / cw;
+    if (maxChars < 3) maxChars = 3;
+    if ((int) s.length() <= maxChars) { g.drawString(s, x, y); return; }
+    g.drawString(s.substring(0, maxChars - 2) + "..", x, y);
+  }
 
   // Target tocco minimo (dita, non stilo): almeno 64px lato
   constexpr int TOUCH_MIN = 64;

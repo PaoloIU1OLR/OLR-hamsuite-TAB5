@@ -47,6 +47,9 @@ struct Layout {
   int xBatt, xAct, xWifi, xCat, xSettings, boxW_batt, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
 };
 
+// v1.90: sotto questa larghezza (schermo in verticale) la barra passa alla versione compatta.
+inline bool isNarrow(int sw) { return sw < 1000; }
+
 inline Layout computeLayout(int sw) {
   Layout L;
   L.boxW_settings = 150;
@@ -54,6 +57,16 @@ inline Layout computeLayout(int sw) {
   L.boxW_wifi     = 190;
   L.boxW_act      = 50;
   L.boxW_batt     = 112;   // v1.48: icona batteria + percentuale
+  if (isNarrow(sw)) {
+    // v1.90: schermo in verticale (720 px): con le misure piene i cinque box
+    // occupavano 664 px e finivano sopra l'orologio. Versione compatta:
+    // solo icone (niente SSID, niente "(USB)/(WiFi)"), "Impost." abbreviato.
+    L.boxW_settings = 110;
+    L.boxW_cat      = 70;
+    L.boxW_wifi     = 56;
+    L.boxW_act      = 40;
+    L.boxW_batt     = 100;
+  }
   const int gap = 8;
   L.xSettings = sw - L.boxW_settings;
   L.xCat      = L.xSettings - gap - L.boxW_cat;
@@ -75,7 +88,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   char buf[24];
   if (now < NTP_SANE_EPOCH) {
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("UTC --:--:--  ·  Locale --:--:--", 20, H / 2 - 10);
+    canvas.drawString(isNarrow(sw) ? "UTC --:--:--" : "UTC --:--:--  |  Locale --:--:--", 20, H / 2 - 10);   // v1.90: "|" al posto del punto centrale (non ASCII, il font non lo ha)
   } else {
     formatHms(now, buf, sizeof(buf));
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: ora UTC in accento arancio (stile "Smart Desk Display")
@@ -83,8 +96,10 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
     canvas.drawString(line, 20, H / 2 - 10);
     time_t localT = now + (time_t) cfg.utcOffsetMin * 60;
     formatHms(localT, buf, sizeof(buf));
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(String("·  Locale ") + buf, 20 + 210, H / 2 - 10);
+    if (!isNarrow(sw)) {   // v1.90: in verticale non c'e' spazio anche per l'ora locale
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString(String("|  Locale ") + buf, 20 + 210, H / 2 - 10);
+    }
   }
 
   Layout L = computeLayout(sw);
@@ -167,8 +182,8 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   canvas.setTextSize(Theme::TXT_SMALL);
   canvas.setTextColor(wifiCol);
   String wifiTxt = wifiOk ? WifiMgr::currentSsid() : (wifiBusy ? "ricerca..." : "non connesso");
-  if (wifiTxt.length() > 14) wifiTxt = wifiTxt.substring(0, 13) + "..";
-  canvas.drawString(wifiTxt, bx + 46, H / 2 - 8);
+  if (wifiTxt.length() > 10) wifiTxt = wifiTxt.substring(0, 9) + "..";   // v1.90: 10 caratteri al nuovo font (box da 190 px)
+  if (!isNarrow(sw)) canvas.drawString(wifiTxt, bx + 46, H / 2 - 8);
 
   // --- CAT: pallino verde/rosso/grigio + scritta "CAT" (novità v1.17,
   //     richiesta dall'utente) - indicatore unico per la radio CAT attiva
@@ -184,14 +199,14 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   canvas.setTextColor(catCol);
   canvas.setTextSize(Theme::TXT_SMALL);
   String catTxt = "CAT";
-  if (catOk) catTxt += String(" (") + radio.transportName() + ")";
+  if (catOk && !isNarrow(sw)) catTxt += String(" (") + radio.transportName() + ")";
   canvas.drawString(catTxt, catcx + catR + 8, H / 2 - 8);
 
   // --- Scorciatoia Settaggi ---
   canvas.fillRoundRect(L.xSettings + 10, H / 2 - 18, L.boxW_settings - 20, 36, 8, Theme::COL_PANEL_BG);
   canvas.setTextColor(Theme::COL_ACCENT);
   canvas.setTextSize(Theme::TXT_SMALL);
-  canvas.drawCenterString("Impostazioni", L.xSettings + L.boxW_settings / 2, H / 2 - 8);
+  canvas.drawCenterString(isNarrow(sw) ? "Impost." : "Impostazioni", L.xSettings + L.boxW_settings / 2, H / 2 - 8);   // v1.90: abbreviato in verticale
 }
 
 // x/y in coordinate SCHERMO (la barra occupa l'intera larghezza, non solo

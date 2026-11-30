@@ -50,13 +50,10 @@ public:
   const char *name() const override { return "Radar Satelliti"; }
 
   void onEnter() override {
-    // Nessuna init "di proprieta'" qui: il motore (satcore::) e' normalmente gia'
-    // inizializzato dal pannello Satelliti (loadSats()/loadTle() in SatPanel::onEnter(),
-    // guardia inited_ la'). Se pero' l'utente apre Radar PRIMA di aver mai aperto
-    // Satelliti in questa sessione, lo facciamo qui - stessa chiamata, idempotente
-    // (file gia' caricati non vengono riletti da satcore::loadSats()/loadTle() se
-    // nSats() e' gia' > 0, vedi sat_core.h).
-    if (satcore::nSats() == 0) { satcore::loadSats(); satcore::loadTle(); }
+    // v1.90: stessa preparazione del pannello Satelliti (satelliti/TLE +
+    // locatore/quota da Settaggi) - prima solo i file, senza la posizione.
+    if (satPanel_) satPanel_->prepare();
+    else if (satcore::nSats() == 0) { satcore::loadSats(); satcore::loadTle(); }
   }
 
   void draw(M5Canvas &canvas) override {
@@ -277,7 +274,7 @@ private:
 
       if (bw > 60) {
         canvas.setTextColor(Theme::COL_BG);
-        canvas.drawString(String((int) p.maxEl, 0) + "\xB0", bx + 6, ry + 4);
+        canvas.drawString(String((int) p.maxEl, 0), bx + 6, ry + 4);
       }
 
       if (ganttRowCount_ < satcore::MAX_PASSES) {

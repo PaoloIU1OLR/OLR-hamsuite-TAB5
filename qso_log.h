@@ -34,6 +34,8 @@ struct QsoEntry {
   String freqTxMHz;  // frequenza di trasmissione corretta (Doppler), MHz - ADIF FREQ
   String freqRxMHz;  // frequenza di ricezione corretta (Doppler), MHz - ADIF FREQ_RX (solo se diversa da freqTxMHz)
   String satName;    // nome satellite - ADIF SAT_NAME (+ PROP_MODE:SAT)
+  String myCall;     // v1.90: nominativo di stazione (Settaggi) - ADIF STATION_CALLSIGN + OPERATOR
+  String myGrid;     // v1.90: locatore di stazione (Settaggi) - ADIF MY_GRIDSQUARE
 };
 
 inline String pathForDate(const String &dateUtc) {
@@ -66,6 +68,11 @@ inline String buildAdifLine(const QsoEntry &e) {
     s += " <FREQ_RX:" + String(e.freqRxMHz.length()) + ">" + e.freqRxMHz;                                   // v1.4x
   if (e.satName.length()) s += " <PROP_MODE:3>SAT <SAT_NAME:" + String(e.satName.length()) + ">" + e.satName; // v1.4x
   if (e.notes.length()) s += " <COMMENT:" + String(e.notes.length()) + ">" + e.notes;
+  // v1.90: dati della propria stazione - POTA (e QRZ/LoTW) li usano per
+  // attribuire il log; prima mancavano e andavano aggiunti a mano.
+  if (e.myCall.length()) s += " <STATION_CALLSIGN:" + String(e.myCall.length()) + ">" + e.myCall +
+                              " <OPERATOR:" + String(e.myCall.length()) + ">" + e.myCall;
+  if (e.myGrid.length()) s += " <MY_GRIDSQUARE:" + String(e.myGrid.length()) + ">" + e.myGrid;
   s += " <EOR>";
   return s;
 }

@@ -578,7 +578,7 @@ inline bool rotorSendPass() {
         pc.pts[i].az = azDeci; pc.pts[i].el = elDeci;
     }
     uint8_t dst[6]; memcpy(dst, rotornow::mac(), 6);
-    esp_now_send(dst, (uint8_t *)&pc, sizeof(pc));
+    espnow_shared::now_send(dst, (uint8_t *)&pc, sizeof(pc));  // v1.91: vedi nota ESP-NOW/Tab5-P4 in espnow_loop_rotor.h
     rotorPassSent() = true;
     rotornow::trackedSatId() = trkSat();
     return true;

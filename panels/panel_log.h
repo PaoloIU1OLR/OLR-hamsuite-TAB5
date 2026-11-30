@@ -26,6 +26,7 @@
 #include "../text_input.h"
 #include "../qso_log.h"
 #include "../log_backup.h"
+#include "../radio_link.h"
 #include <SD.h>
 #include <time.h>
 #include <vector>
@@ -34,12 +35,21 @@ using QsoEntry = qsolog::QsoEntry;
 
 class LogPanel : public Panel {
 public:
-  explicit LogPanel(OlrConfig &cfg) : cfg_(cfg) {}
+  // v1.90: radioSlot = &g_activeRadio del .ino (stessa indirezione di
+  // Cluster), per precompilare frequenza/banda dal VFO della radio collegata.
+  explicit LogPanel(OlrConfig &cfg, RadioLink **radioSlot = nullptr) : cfg_(cfg), radio_(radioSlot) {}
 
   const char *name() const override { return "Light QRP Log"; }
 
   void onEnter() override {
-    if (!loaded_) { loadTodayFromSd(); loaded_ = true; }
+    // v1.90: si ricarica anche se nel frattempo e' cambiato il giorno UTC o
+    // l'orologio si e' sincronizzato (prima: caricato una sola volta, quindi
+    // se il Log veniva aperto prima dell'NTP restava agganciato a
+    // log_nosync.adi per tutta la sessione, e dopo mezzanotte UTC mostrava
+    // ancora i QSO del giorno prima con il contatore POTA sbagliato).
+    String today, dummyTime;
+    nowUtc(today, dummyTime);
+    if (!loaded_ || today != loadedDay_) { loadTodayFromSd(); loaded_ = true; loadedDay_ = today; }
   }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
@@ -94,8 +104,8 @@ public:
     if (!formOpen_) return;
     if (editingField_ >= 0) { commitFieldEdit(); return; }
 
-    int row = (y - formY_) / rowH_;
-    if (row >= 0 && row < fieldCount()) startFieldEdit(row);
+    int row = (y - formY_) / rowH_ + formScroll_;
+    if (y >= formY_ && row >= 0 && row < fieldCount()) startFieldEdit(row);
   }
 
   void onKey(const KeyEvent &ev) override {
@@ -128,8 +138,12 @@ public:
 
 private:
   OlrConfig &cfg_;
+  RadioLink **radio_ = nullptr;   // v1.90
+  RadioLink *radio() const { return radio_ ? *radio_ : nullptr; }
   std::vector<QsoEntry> entries_;
   bool loaded_ = false;
+  String loadedDay_;   // v1.90: giorno UTC del file caricato
+  int formScroll_ = 0; // v1.90: righe del modulo nascoste in alto per lasciare visibile il campo sopra la tastiera touch
   bool formOpen_ = false;
   bool dupeWarning_ = false;
 
@@ -180,7 +194,7 @@ private:
     if (!ref) return;
     editingField_ = row;
     buf_ = *ref;
-    dupeWarning_ = false;
+    if (row == 0) dupeWarning_ = false;   // v1.90: l'avviso DUPE resta visibile mentre si compilano gli altri campi
     TextInput::setTextEntryMode(true);
   }
 
@@ -191,7 +205,15 @@ private:
     int finished = editingField_;
     editingField_ = -1;
     TextInput::setTextEntryMode(false);
-
+    // v1.90: controllo DUPE subito dopo il nominativo (prima veniva fatto
+    // solo al salvataggio e poi azzerato all'istante da startFieldEdit(0),
+    // quindi l'avviso non compariva mai).
+    if (finished == 0) {
+      draft_.call.trim();
+      draft_.call.toUpperCase();
+      dupeWarning_ = draft_.call.length() > 0 && isDupe(draft_);
+    }
+    if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
     if (finished == fieldCount() - 1) {
       saveDraft();
     } else {
@@ -205,8 +227,22 @@ private:
   }
 
   void drawForm(M5Canvas &canvas) {
+    // v1.90: se la tastiera touch e' aperta copre il fondo dello schermo
+    // (300 px): si scorre il modulo quanto basta per tenere il campo in
+    // modifica sopra di essa. Con la tastiera fisica A164 non succede nulla.
+    int panelBottomOnScreen = Theme::TOPBAR_H + canvas.height();
+    int kbTop = Theme::screenH() - VKeyboard.height();
+    int visibleBottom = canvas.height() - (kbTop < panelBottomOnScreen ? panelBottomOnScreen - kbTop : 0);
+    int maxRows = (visibleBottom - formY_) / rowH_;
+    if (maxRows < 1) maxRows = 1;
+    if (editingField_ >= 0) {
+      if (editingField_ < formScroll_) formScroll_ = editingField_;
+      if (editingField_ >= formScroll_ + maxRows) formScroll_ = editingField_ - maxRows + 1;
+    } else if (!VKeyboard.isVisible()) {
+      formScroll_ = 0;
+    }
     int y = formY_;
-    for (int i = 0; i < fieldCount(); i++) {
+    for (int i = formScroll_; i < fieldCount(); i++) {
       bool editing = (editingField_ == i);
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -219,6 +255,7 @@ private:
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawString(shown, formX_ + 220, y - 4);
       y += rowH_;
+      if (y + rowH_ > canvas.height()) break;
     }
   }
 
@@ -281,10 +318,18 @@ private:
   }
 
   void saveDraft() {
-    nowUtc(draft_.dateUtc, draft_.timeUtc);
+    draft_.call.trim();
     draft_.call.toUpperCase();
-
-    dupeWarning_ = isDupe(draft_);
+    if (draft_.call.length() == 0) {   // v1.90: niente QSO senza nominativo (Invio ripetuto su tutti i campi)
+      startFieldEdit(0);
+      return;
+    }
+    nowUtc(draft_.dateUtc, draft_.timeUtc);
+    draft_.myCall = cfg_.callsign;     // v1.90: STATION_CALLSIGN/OPERATOR nell'ADIF (usati da POTA)
+    draft_.myGrid = cfg_.locator;      // v1.90: MY_GRIDSQUARE
+    if (draft_.freqTxMHz.length() == 0 && radio() && radio()->isConnected() && radio()->frequencyHz() > 0)
+      draft_.freqTxMHz = String(radio()->frequencyHz() / 1e6, 6);   // v1.90: FREQ dal VFO, se la radio e' collegata
+    bool dupeNow = isDupe(draft_);
 
     entries_.push_back(draft_);
     appendToFile(draft_);
@@ -292,15 +337,52 @@ private:
     draft_ = QsoEntry();
     prefillFromLast(); // banda/modo dell'ultimo QSO: in POTA si resta quasi sempre sullo stesso
     startFieldEdit(0); // pronto per il prossimo QSO (logging rapido in POTA)
+    dupeWarning_ = dupeNow;   // v1.90: dopo startFieldEdit(0), che lo azzera
   }
 
   // Precompila banda e modo del prossimo QSO con quelli dell'ultimo loggato
   // (da SD o in questa sessione), solo se il modulo e' ancora vuoto.
   void prefillFromLast() {
     if (cfg_.logContest && draft_.serial.length() == 0) draft_.serial = String(cfg_.contestSerial);   // v0.95
-    if (entries_.empty()) return;
-    if (draft_.band.length() == 0) draft_.band = entries_.back().band;
-    if (draft_.mode.length() == 0) draft_.mode = entries_.back().mode;
+    // v1.90: con una radio collegata la banda viene dal VFO (piu' affidabile
+    // dell'ultimo QSO, se nel frattempo si e' cambiata banda).
+    if (draft_.band.length() == 0 && radio() && radio()->isConnected()) {
+      String b = bandFromHz(radio()->frequencyHz());
+      if (b.length()) draft_.band = b;
+    }
+    if (!entries_.empty()) {
+      if (draft_.band.length() == 0) draft_.band = entries_.back().band;
+      if (draft_.mode.length() == 0) draft_.mode = entries_.back().mode;
+    }
+    applyDefaultRst();
+  }
+
+  // v1.90: RST di default secondo il modo (si corregge al volo se serve):
+  // 599 in CW, 59 in fonia; vuoto per i modi digitali (lo decide l'operatore).
+  void applyDefaultRst() {
+    String m = draft_.mode; m.toUpperCase();
+    const char *defRst = (m == "CW") ? "599" : ((m == "SSB" || m == "FM" || m == "AM" || m == "USB" || m == "LSB") ? "59" : "");
+    if (draft_.rstTx.length() == 0 && defRst[0]) draft_.rstTx = defRst;
+    if (draft_.rstRx.length() == 0 && defRst[0]) draft_.rstRx = defRst;
+  }
+
+  // v1.90: banda (nomenclatura ADIF, come il resto del Log) da una frequenza in Hz.
+  static String bandFromHz(double hz) {
+    double k = hz / 1000.0;
+    if (k >= 1800 && k <= 2000) return "160m";
+    if (k >= 3500 && k <= 4000) return "80m";
+    if (k >= 5250 && k <= 5450) return "60m";
+    if (k >= 7000 && k <= 7300) return "40m";
+    if (k >= 10100 && k <= 10150) return "30m";
+    if (k >= 14000 && k <= 14350) return "20m";
+    if (k >= 18068 && k <= 18168) return "17m";
+    if (k >= 21000 && k <= 21450) return "15m";
+    if (k >= 24890 && k <= 24990) return "12m";
+    if (k >= 28000 && k <= 29700) return "10m";
+    if (k >= 50000 && k <= 54000) return "6m";
+    if (k >= 144000 && k <= 148000) return "2m";
+    if (k >= 420000 && k <= 450000) return "70cm";
+    return "";
   }
 
   // Rilegge da SD il file ADIF (semplificato) del giorno corrente, scritto

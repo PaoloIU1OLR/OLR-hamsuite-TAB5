@@ -13,6 +13,7 @@
 namespace TextInput {
 
   inline void update() {
+    Keyboard5.recheck();   // v1.93: ritenta l'aggancio A164 se non ancora presente (vedi keyboard.h)
     Keyboard5.update();
   }
 
@@ -26,11 +27,18 @@ namespace TextInput {
   }
 
   // Da chiamare quando un campo di testo prende/perde il focus.
+  // v1.94: all'apertura di un campo (enabled==true) si ritenta SUBITO
+  // l'aggancio dell'A164 (force=true, salta il rate-limit di recheck()),
+  // cosi' se l'utente l'ha appena collegata la si trova ed usa subito -
+  // altrimenti si apre la tastiera touch come fallback, come prima.
   inline void setTextEntryMode(bool enabled) {
+    if (enabled) Keyboard5.recheck(true);
     Keyboard5.setTextEntryMode(enabled);
     if (!Keyboard5.isPresent()) {
       if (enabled) VKeyboard.show();
       else VKeyboard.hide();
+    } else {
+      VKeyboard.hide();   // v1.94: se nel frattempo e' stata trovata, non lasciare la touch aperta sotto
     }
   }
 

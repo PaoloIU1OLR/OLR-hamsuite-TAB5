@@ -68,8 +68,8 @@ public:
 
   void onTouchAssist(int x, int y) {
     if (hit(x, y, aStartX_, aRowY_, 160, 44)) { toggleAssist(); return; }
-    if (hit(x, y, aSrcX_, aRowY_, 180, 44)) { toggleSource(); return; }
-    if (hit(x, y, aToneX_, aRowY_, 180, 44)) { cycleToneMode(); return; }
+    if (hit(x, y, aSrcX_, aRowY_, aSrcW_, 44)) { toggleSource(); return; }
+    if (hit(x, y, aToneX_, aRowY_, aToneW_, 44)) { cycleToneMode(); return; }
     int y2 = aRowY_ + 56;
     if (hit(x, y, aSensMinusX_, y2, 50, 40)) { adjSens(-1); return; }
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
@@ -109,8 +109,13 @@ private:
   static constexpr int ASSIST_TEXT_MAX = 600; // tiene solo la coda piu' recente
 
   static constexpr int aRowY_ = 110;
-  static constexpr int aStartX_ = 20, aSrcX_ = 200, aToneX_ = 400;
-  static constexpr int aSensMinusX_ = 20, aSensPlusX_ = 90, aClearX_ = 440;
+  // v1.90: bottoni allargati/riposizionati - col font reale "Sorgente: 705
+  // (WiFi)" usciva dal suo bottone da 180 px finendo sopra "Tono", e il
+  // bottone "Pulisci testo" (x=440) stava sopra la riga WPM/Tono (da x=260).
+  static constexpr int aStartX_ = 20, aSrcX_ = 200, aToneX_ = 460;
+  static constexpr int aSrcW_ = 240, aToneW_ = 200;
+  static constexpr int aSensMinusX_ = 20, aSensPlusX_ = 90, aClearX_ = 230;
+  static constexpr int aInfoX_ = 390;
 
   // Ordine classico del metodo Koch (si aggiunge un carattere alla volta)
   static constexpr const char *kKochOrder = "KMRSUAPTLOWI.NJEF0YV,G5/Q9ZH38B?427C1D6X";
@@ -189,11 +194,12 @@ private:
     canvas.drawString(assistOn_ ? "Ferma" : "Avvia", aStartX_ + 40, aRowY_ + 12);
 
     bool wifiSrc = (cwassist::source() == cwassist::SRC_WIFI);
-    canvas.fillRoundRect(aSrcX_, aRowY_, 180, 44, 8, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(aSrcX_, aRowY_, aSrcW_, 44, 8, Theme::COL_SIDEBAR_BG);
+    canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString(wifiSrc ? "Sorgente: 705 (WiFi)" : "Sorgente: microfono", aSrcX_ + 10, aRowY_ + 12);
 
-    canvas.fillRoundRect(aToneX_, aRowY_, 180, 44, 8, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(aToneX_, aRowY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     const char *toneLabels[3] = {"Tono: fisso", "Tono: vicino", "Tono: auto"};
     canvas.drawString(toneLabels[decoder_.toneMode() % 3], aToneX_ + 10, aRowY_ + 12);
@@ -213,7 +219,7 @@ private:
     String info = "WPM: " + String((int) (decoder_.wpm() + 0.5f)) +
                   "   Tono: " + String((int) decoder_.toneHz()) + " Hz";
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(info, 260, y2 + 10);
+    canvas.drawString(info, aInfoX_, y2 + 10);
 
     canvas.fillRoundRect(aClearX_, y2, 140, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
@@ -242,7 +248,7 @@ private:
   // Scorre il testo lungo su più righe, mostrando solo le ultime "maxLines"
   // che entrano a partire da y (taglio semplice per larghezza in pixel).
   void drawWrapped(M5Canvas &canvas, const String &txt, int x, int y, int maxW, int maxLines) {
-    const int charW = 11; // stima larghezza carattere a TXT_BODY (M5GFX font di base)
+    const int charW = Theme::charW(canvas); // v1.90: misurata sul font reale (prima stima fissa a 11 px)
     int perLine = max(10, maxW / charW);
     int n = txt.length();
     int start = max(0, n - perLine * maxLines);

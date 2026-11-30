@@ -49,19 +49,26 @@ public:
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("Rotore az/el", hdr_.x + 16, hdr_.y + 16);
-    UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
-    String stTxt = linked ? "Collegato" : (paired ? "Agganciato (link assente)" : "Non agganciato");
-    UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
-    UI::button(canvas, pairBtn_,
-               searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
-               searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+    // v1.91: su Tab5 (ESP32-P4) ESP-NOW non e' disponibile (vedi nota in espnow_loop_rotor.h) -
+    // segnalarlo subito invece di lasciar girare "Ricerca..." per 10s senza spiegazione.
+    if (!espnow_shared::supported()) {
+      UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, "ESP-NOW non disp. su Tab5", UI::Pill::WARN);
+      UI::button(canvas, pairBtn_, "Non disponibile", UI::Btn::SECONDARY);
+    } else {
+      UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
+      String stTxt = linked ? "Collegato" : (paired ? "Agganciato (link assente)" : "Non agganciato");
+      UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
+      UI::button(canvas, pairBtn_,
+                 searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
+                 searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
+    }
 
     // --- Card Stato (AZ/EL ricevuti dal rotore) ---
     int cy = UI::card(canvas, stCard_, "Stato attuale (angolo SERVO)");
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(2.0f);
-    canvas.drawString("AZ " + String(rotornow::remoteAz() / 10.0, 1) + "\xB0", stCard_.x + 16, cy);
-    canvas.drawString("EL " + String(rotornow::remoteEl() / 10.0, 1) + "\xB0", stCard_.x + 16, cy + 48);
+    canvas.drawString("AZ " + String(rotornow::remoteAz() / 10.0, 1), stCard_.x + 16, cy);
+    canvas.drawString("EL " + String(rotornow::remoteEl() / 10.0, 1), stCard_.x + 16, cy + 48);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     int py = cy + 100;
@@ -77,7 +84,7 @@ public:
     cy = UI::card(canvas, cmdCard_, "Comando manuale");
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("AZ " + String(targetAzDeg_, 1) + "\xB0" + "   EL " + String(targetElDeg_, 1) + "\xB0",
+    canvas.drawString("AZ " + String(targetAzDeg_, 1) + "   EL " + String(targetElDeg_, 1),
                        cmdCard_.x + 16, cy + 6);
     UI::button(canvas, azMinus_, "AZ -5");
     UI::button(canvas, azPlus_,  "AZ +5");
@@ -91,8 +98,8 @@ public:
     cy = UI::card(canvas, calCard_, "Calibrazione meccanica");
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) + "\xB0" +
-                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1) + "\xB0",
+    canvas.drawString("trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) +
+                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1),
                        calCard_.x + 16, cy);
     UI::button(canvas, trimAzMinus_, "AZ -1.0", UI::Btn::SECONDARY);
     UI::button(canvas, trimAzPlus_,  "AZ +1.0", UI::Btn::SECONDARY);
@@ -111,6 +118,7 @@ public:
   void onTouch(int x, int y) override {
     layout(lastW_, lastH_);
     if (UI::hit(x, y, pairBtn_)) {
+      if (!espnow_shared::supported()) return;   // v1.91: ESP-NOW non disponibile su Tab5
       if (rotornow::isPaired()) rotornow::unpair(); else rotornow::startPairing();
       return;
     }

@@ -1,10 +1,91 @@
-# OLR Suite Tab5 — v1.80
+# OLR Suite Tab5 — v1.94
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
 fisica A164 via I2C). Il Tab5 non e' ancora arrivato (previsto ~10 giorni
 dal 20/11/2026): tutto da v0.20 in poi e' scritto "alla cieca", senza test
 su hardware reale — solo la v0.1 era stata compilata live sul PC.
+
+## Novità v1.90 (28/11/2026) — revisione generale del codice prima dell'arrivo del Tab5
+
+Prima prova di compilazione dal v0.1 (sul PC di Claude, non ancora con
+Arduino IDE: controllo di sintassi/tipi con g++ e clang++, header reali di
+M5GFX/M5Unified 0.3.0 e USB Host di ESP-IDF 5.5 per le firme, simulazioni
+per il resto) + rilettura di tutti i pannelli. Trovato e corretto:
+
+**Errori che impedivano la compilazione** (il .ino non sarebbe compilato):
+- `OLR_Suite_Tab5.ino`: usava ancora `StatusBar::Action::TOGGLE_BT`,
+  tolto in v1.17.
+- `panels/panel_cw.h`: usava `Theme::COL_RX`, mai definito (aggiunto in
+  `theme.h`).
+- `radio_icom705.h`: `mode()` restituiva un `uint8_t` come `enum Mode`
+  senza cast.
+
+**Bug veri (a runtime)**:
+- `qmx.h`: `g_radioName[17]` ma ci veniva copiato
+  "QMX/RedCorner (CDC generico)" (29 byte) → scrittura fuori dal buffer
+  (corruzione di memoria) collegando un RedCorner. Ora 32 byte + snprintf.
+- `sat_doppler.h`: in modo "Ricerca" sui lineari la variabile `rx` non
+  era inizializzata e finiva nel valore RX mostrato.
+- **Settaggi**: le righe superavano l'altezza dello schermo — tutta la
+  sezione Radio, compreso **[ COLLEGA ]**, era fuori schermo e
+  irraggiungibile. Pannello riscritto a **3 schede** (Generale / WiFi /
+  Radio); aggiunte le **password WiFi** (prima c'era solo lo SSID) e la
+  **luminosità** (passi 20-100%).
+- **Font**: nessun canvas impostava un font, quindi tutto il testo usava il
+  Font0 6x8 di M5GFX: a TXT_BODY sarebbe stato alto ~10 px (≈1 mm sul 5").
+  Ora `Theme::applyFont()` (FreeMonoBold9pt7b, monospazio, ~13x22 px a
+  TXT_BODY, la misura per cui i layout erano pensati) — un solo punto da
+  cambiare dopo la prova su schermo. Tolti i caratteri non ASCII che il
+  font non ha (simbolo di grado, punto centrale).
+- **Orologio**: l'NTP partiva solo se il WiFi c'era già all'avvio; se
+  arrivava dopo, l'ora non si sincronizzava mai. Ora parte appena il WiFi
+  è collegato e, ad ogni sincronizzazione, l'ora viene salvata nell'**RTC
+  del Tab5** → in portatile/POTA senza rete l'orologio è giusto dal boot.
+- **Light QRP Log**: l'avviso DUPE non compariva mai (azzerato subito dopo
+  il calcolo) — ora appare appena confermato il nominativo; niente più
+  QSO salvati con nominativo vuoto; ricarica del file del giorno se cambia
+  la data UTC o arriva l'NTP; con la tastiera touch aperta il modulo
+  scorre per tenere visibile il campo in modifica.
+- **Cluster**: la selezione era per posizione e i nuovi spot la facevano
+  scivolare → "Vai in QRG" poteva mandare la radio sullo spot sbagliato;
+  login anche con prompt "login: " e una volta sola; "Vai in QRG" fuori dal
+  pannello in doppio pannello.
+- **Contest / CW Assist**: elementi sovrapposti (riga di stato sopra il
+  bottone "Aggiorna"; bottone "Pulisci testo" sopra la riga WPM/Tono).
+- **Radar Satelliti** aperto per primo: diceva "Locatore non impostato"
+  anche col locatore in Settaggi.
+- **Backup log**: con l'URL irraggiungibile bloccava l'interfaccia qualche
+  secondo ogni 30 s; ora attesa crescente fino a 10 minuti.
+- **Card "Dati satellite"**: il contenuto usciva di ~50 px dalla card.
+- **Barra di stato in verticale**: i 5 box finivano sopra l'orologio; ora
+  versione compatta sotto i 1000 px di larghezza.
+
+**Migliorie**:
+- Home: i widget "Prossimo satellite" e "Ultimi spot Cluster/POTA" ora
+  mostrano dati veri (erano "(da portare)").
+- Ricerca passaggi **automatica** (all'avvio e ogni 6 ore) e passaggio al
+  satellite successivo quando quello selezionato è finito.
+- Log: **STATION_CALLSIGN / OPERATOR / MY_GRIDSQUARE** nell'ADIF (utili per
+  POTA), **FREQ** e banda dal VFO se una radio è collegata, **RST**
+  proposto in base al modo (599 CW, 59 fonia).
+- Cluster: all'avvio chiede gli ultimi 30 spot (`sh/dx 30`, come la
+  Cardputer); filtro modo che usa anche le frequenze FT8 e i segmenti CW
+  (prima cercava la parola solo nel commento).
+- IC-705: la frequenza si aggiorna anche girando la manopola (CI-V
+  Transceive, comando 0x00).
+- Tastiera touch: nuova riga di simboli `/ - . , ? : ' +` (servono per
+  nominativi /P, parchi POTA, URL e per il CW Trainer dal livello 13 in
+  poi); tastiera A164: punteggiatura e Maiusc+cifre.
+- Canvas dei pannelli tenuti in vita invece di creare/distruggere ~1,5 MB
+  di PSRAM ogni 20 ms.
+- Etichette della sidebar allineate ai pannelli ("Light QRP Log",
+  "Cluster/POTA-SOTA").
+
+**Da verificare sul Tab5 vero**: dimensione del font (se piccolo:
+FreeMonoBold12pt7b in `theme.h`), `M5.Rtc` abilitato sul Tab5, layout delle
+3 schede Settaggi, nuova riga simboli della tastiera, punteggiatura della
+A164 (layout US ipotizzato), `sh/dx 30` sul cluster usato.
 
 ## Cosa c'è già
 - Inizializzazione display/touch via M5Unified + M5GFX (doppio buffer con
@@ -440,6 +521,22 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
     giusto (si aggiunge così al punto già aperto sul segno/asse IMU, non
     lo sostituisce).
   - Pushato su GitHub: commit `6d34ec7`.
+- **Aggiornamento librerie M5GFX/M5Unified a 0.3.1 (v1.94)**: rilasciate il
+  29/11/2026 dagli stessi autori. Letto il changelog ufficiale di entrambe
+  prima di decidere: **nessun cambio "breaking"** per questo progetto —
+  solo bugfix interni e nuove board.
+  - Clock I2C di default dei driver touch sceso da 1 MHz a 400 kHz (fix di
+    affidabilità lato libreria, nessuna nostra chiamata lo configura).
+  - Fix del power-on sequence sulla StickS3 e nuove board riconosciute
+    (M5UnitPoEP4X, M5StamP4XHub) — nessuna delle due è il Tab5.
+  - `M5.Speaker.end()` non accende più per un istante l'amplificatore se
+    chiamato senza aver mai suonato nulla: il progetto non chiama mai
+    `Speaker.end()`/`begin()`/`config()` esplicitamente (il CW Trainer usa
+    solo `M5.Speaker.tone()` in `panel_cw.h`), quindi il fix non cambia
+    nulla qui.
+  - Nessuna riga di codice toccata oltre al requisito di versione nella
+    sezione Compilazione qui sotto — `applyRotation()`/`computeRotation()`
+    (v0.21/v1.49/v1.92) restano invariate.
 - **Pannello "Radar Satelliti" (v1.59)**: NUOVO, scelto dall'utente il
   24/11/2026 tra le idee annotate in precedenza, per portarsi avanti prima
   che arrivi il Tab5. Vista d'insieme su TUTTI i satelliti/passaggi, non
@@ -602,12 +699,16 @@ su hardware reale — solo la v0.1 era stata compilata live sul PC.
 
 ## Compilazione
 - Arduino IDE 2.3.x, scheda **M5Tab5**
-- Librerie: `M5Unified` ≥ 0.3.0, `M5GFX` ≥ 0.3.0 (v1.49: aggiornate da
+- Librerie: `M5Unified` ≥ 0.3.1, `M5GFX` ≥ 0.3.1 (v1.49: aggiornate da
   0.2.x, vedi nota dedicata più sopra per il breaking change di
-  rotazione già compensato), `M5Unit-KEYBOARD` + `M5UnitUnified` +
-  `M5Utility` + `M5HAL` (driver tastiera A164)
-- **Non ancora compilata** da v0.20 in poi: nessun Arduino IDE/hardware
-  disponibile per testarla in questa finestra di lavoro.
+  rotazione già compensato; v1.94: da 0.3.0 a 0.3.1, solo bugfix/nuove
+  board, nessun impatto — vedi nota dedicata), `M5Unit-KEYBOARD` +
+  `M5UnitUnified` + `M5Utility` + `M5HAL` (driver tastiera A164)
+- **Non ancora compilata con Arduino IDE** da v0.20 in poi. Dalla v1.90 il
+  codice passa un controllo di sintassi/tipi su PC (g++/clang++ con header
+  reali di M5GFX/M5Unified 0.3.0 e USB Host ESP-IDF 5.5, il resto
+  simulato): non sostituisce la compilazione vera, ma gli errori "ovvi"
+  (nomi inesistenti, tipi sbagliati) sono stati tolti.
 
 ## Prossimi passi proposti
 1. Quando arriva il Tab5: compilare tutto, poi affrontare gli

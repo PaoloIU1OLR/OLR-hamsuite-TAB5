@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v1.80
+// OLR Suite Tab5 - v1.94
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -298,10 +298,97 @@
 // Usa lo spazio che restava vuoto a destra del plot/waterfall, entrambi
 // limitati a WF_W=480px (vedi nota scope/waterfall sopra) anche su schermo
 // pieno.
+// Novita' v1.90 (28/11/2026): revisione generale del codice prima
+// dell'arrivo del Tab5 - primo controllo di compilazione dal v0.1 (g++/
+// clang++ con header reali M5GFX/M5Unified 0.3.0 e USB Host ESP-IDF 5.5).
+// Corretti 3 errori che impedivano la compilazione (TOGGLE_BT qui sotto,
+// Theme::COL_RX mai definito, cast enum in radio_icom705.h) e diversi bug
+// veri: overflow di g_radioName in qmx.h, variabile non inizializzata in
+// sat_doppler.h, sezione Radio dei Settaggi fuori schermo (pannello
+// riscritto a schede, con password WiFi e luminosita'), testo col Font0
+// 6x8 di default (ora Theme::applyFont()), NTP mai avviato se il WiFi
+// arrivava dopo il boot (ora + salvataggio nell'RTC del Tab5), DUPE del
+// Log mai visibile, selezione del Cluster che scivolava sui nuovi spot,
+// sovrapposizioni in Contest/CW Assist, backup log che bloccava la UI.
+// Migliorie: widget veri nella home, ricerca passaggi automatica, ADIF con
+// STATION_CALLSIGN/OPERATOR/MY_GRIDSQUARE/FREQ, RST di default, sh/dx 30
+// all'avvio del Cluster, CI-V transceive 0x00, simboli sulle tastiere,
+// canvas dei pannelli persistenti. Dettagli nel README (sezione v1.90).
+// Novita' v1.91 (30/11/2026): sbloccato l'errore di LINK "undefined
+// reference to esp_now_*" sulla scheda "M5Tab5" (qualsiasi schema di
+// partizione - non c'entrava). Causa: il Tab5/ESP32-P4 non ha radio WiFi
+// nativo, il WiFi passa dal coprocessore ESP32-C6 via esp-hosted/
+// esp_wifi_remote, e ad oggi (confermato su forum Espressif, 2026) quel
+// livello "hosted" NON implementa ESP-NOW - gli header compilano (i
+// prototipi esp_now_* esistono), ma nulla li implementa per questo target,
+// da cui l'errore solo in fase di link. Aggiunto in espnow_loop_rotor.h un
+// livello now_init()/now_register_recv_cb()/now_add_peer()/now_send() in
+// espnow_shared:: che o chiama le vere esp_now_* (altre schede) o e' un
+// no-op che fallisce pulito (solo su target ESP32-P4, via
+// CONFIG_IDF_TARGET_ESP32P4) - NESSUNA modifica alle firme pubbliche
+// usate dai pannelli (loopnow::/rotornow::), quindi Rotore/Loop restano
+// "mute" ma compilano e non bloccano il resto della suite. Stesso
+// instradamento applicato alla singola chiamata diretta esp_now_send() in
+// sat_core.h (rotorSendPass(), invio RCMD_PASS_LOAD). Pannelli Loop/Rotore:
+// pill di stato e bottone pairing segnalano ora esplicitamente "ESP-NOW non
+// disponibile su Tab5" invece di restare in "Ricerca..." per 10s senza
+// spiegazione. Non e' un bug risolvibile lato nostro codice: quando/se
+// Espressif aggiungera' ESP-NOW all'hosted sul P4 bastera' rialzare
+// OLR_ESPNOW_SUPPORTED. Nel frattempo il Rotore resta raggiungibile dal
+// Tab5 solo passando a WiFi/HTTP (schema gia' pronto lato rotore,
+// ESPNOW_Rotore_HTTP.ino / POST /api/passload) - non ancora collegato da
+// qui, essendo Rotore l'ultimo modulo nell'ordine di porting concordato.
+// Novita' v1.92 (30/11/2026, primi test con hardware in consegna): due
+// correzioni segnalate dall'utente. 1) Rotazione "Orizzontale bloccata"
+// mostrava lo schermo capovolto di 180 - bug in computeRotation()
+// (restituiva lo stesso valore logico "capovolto" usato dall'Automatica
+// per ax<0, invece di quello "dritto" per ax>0): corretto restituendo 2
+// invece di 0. "Verticale bloccata" era gia' giusta (confermato
+// dall'utente), non toccata. 2) Pagina WiFi dei Settaggi, finora solo
+// campi di testo liberi (SSID/password) per i 4 slot: aggiunta una riga
+// "Cerca reti disponibili" che fa una scansione (WiFi.scanNetworks(),
+// bloccante - stessa tecnica gia' usata da WifiMgr::connectBestKnown() al
+// boot) e mostra l'elenco delle reti visibili (ordinate per segnale,
+// deduplicate) da toccare per compilare l'SSID dello slot su cui si stava
+// lavorando (segue l'ultimo campo WiFi toccato, default slot 1) - la
+// password resta comunque da digitare a mano (mai trasmessa via scan).
+// Novita' v1.93 (30/11/2026): due altre segnalazioni dall'utente.
+// 1) Tastiera touch a schermo: i numeri spostati in cima (prima riga, come
+// su una tastiera fisica) - richiesta esplicita, prima erano una riga a
+// parte sotto QWERTY/ASDF/ZXCV (vedi virtual_keyboard.h). 2) Tastiera
+// fisica A164: se non e' agganciata al boot (es. collegata DOPO
+// l'accensione del Tab5, come sospettava l'utente) restava non rilevata
+// per sempre - Keyboard5.begin() veniva chiamato una volta sola in
+// setup(), senza nessun nuovo tentativo in seguito. Aggiunto
+// Keyboard5.recheck() (keyboard.h/.cpp), richiamato automaticamente da
+// TextInput::update() ad ogni giro di loop() mentre non e' ancora
+// presente (rate-limitato a 1 tentativo ogni 2s, smette da solo appena la
+// trova): ora basta collegarla in qualunque momento, anche a Tab5 gia'
+// acceso, e viene agganciata entro un paio di secondi senza bisogno di
+// riavviare.
+// Novita' v1.94 (30/11/2026): aggiornamento librerie M5GFX/M5Unified da
+// 0.3.0 a 0.3.1 (rilasciate 29/11/2026). Letto il changelog ufficiale di
+// entrambe (GitHub Releases) prima di toccare qualunque riga: nessun
+// cambio "breaking" per questo progetto. Si tratta di bugfix interni e
+// nuove board, non di API che usiamo:
+//  - Clock I2C di default dei driver touch sceso da 1 MHz a 400 kHz (fix
+//    di affidabilita' lato libreria, nessuna nostra chiamata tocca questo
+//    parametro).
+//  - Fix del power-on sequence sulla StickS3 (board diversa dalla nostra).
+//  - Nuove board riconosciute (M5UnitPoEP4X, M5StamP4XHub) - nessuna delle
+//    due e' il Tab5, nessun impatto.
+//  - M5.Speaker.end() non accende piu' per un istante l'amplificatore se
+//    chiamato senza aver mai suonato nulla: il progetto non chiama mai
+//    Speaker.end()/begin()/config() esplicitamente (CW Trainer usa solo
+//    M5.Speaker.tone() in panel_cw.h), quindi il fix non cambia nulla qui,
+//    se non in meglio.
+// Nessun'altra riga toccata: applyRotation()/computeRotation() (v0.21/
+// v1.49/v1.92) restano come sono, M5.Power/M5.Imu/M5.Display non cambiano
+// firma. Solo bump di versione nel requisito librerie qui sotto.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
-//   - M5Unified  >= 0.3.0
-//   - M5GFX      >= 0.3.0
+//   - M5Unified  >= 0.3.1
+//   - M5GFX      >= 0.3.1
 //   - M5Unit-KEYBOARD + M5UnitUnified + M5Utility + M5HAL (driver tastiera A164)
 // La SD condivisa con OLR Suite Cardputer / 705-Sat usa lo stesso formato
 // di config.txt (vedi config.h/.cpp).
@@ -324,6 +411,7 @@
 #include "radio_qmx_link.h"
 #include "contest_core.h"
 #include "espnow_loop_rotor.h"
+#include "esp_sntp.h"   // v1.90: notifica di sincronizzazione NTP avvenuta (per salvare l'ora nell'RTC del Tab5)
 
 // Dichiarata qui (definita piu' sotto, dopo radioLink/qmxRadioLink) cosi'
 // panel_settings.h, incluso subito dopo, puo' chiamarla quando l'utente
@@ -380,7 +468,7 @@ constexpr int PANEL_LOG = 0;   // indice in panels[]/sidebarItems - usato dal "L
 constexpr int PANEL_SAT = 5;   // indice in panels[]/sidebarItems - usato dal "tocca una barra" di RadarPanel (v1.5x)
 
 SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
-LogPanel logPanel(config);
+LogPanel logPanel(config, &g_activeRadio);   // v1.90: + radio attiva, per precompilare frequenza/banda dal VFO
 ClusterPanel clusterPanel(config, &g_activeRadio);
 CwPanel cwPanel(&radioLink);
 LoopPanel loopPanel;
@@ -396,8 +484,8 @@ Panel *panels[] = {
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 const SidebarItem sidebarItems[] = {
-  {"Log / Cluster",    0},
-  {"POTA / SOTA",      1},
+  {"Light QRP Log",     0},   // v1.90: etichette allineate ai pannelli veri (prima "Log / Cluster" apriva solo il Log
+  {"Cluster/POTA-SOTA", 1},   //        e "POTA / SOTA" apriva il Cluster, che contiene anche gli spot POTA/SOTA)
   {"CW Trainer/Assist", 2},
   {"Loop Magnetica",   3},
   {"Rotore (manuale)", 4},
@@ -419,6 +507,7 @@ void applyRotation(uint8_t rot) {
   M5.Display.setRotation((rot + 3) % 4);
   canvas.deleteSprite();
   canvas.createSprite(M5.Display.width(), M5.Display.height());
+  Theme::applyFont(canvas);   // v1.90: font leggibile (vedi theme.h) - prima restava il Font0 6x8 di default
   lastRotation = rot;
 }
 
@@ -436,7 +525,12 @@ void applyRotation(uint8_t rot) {
 // e' questa funzione il punto da correggere (basta invertire i segni o
 // scambiare ax/ay).
 uint8_t computeRotation(uint8_t current) {
-  if (config.rotationMode == 1) return 0; // Orizzontale bloccata
+  // v1.92: "Orizzontale bloccata" dava lo schermo capovolto (180°) - il
+  // commento della stessa Automatica qui sotto chiarisce perche': tra le
+  // due varianti orizzontali possibili, 0 e' quella "capovolta" (ax<0) e 2
+  // e' quella "dritta" (ax>0) - il blocco usava per errore 0 invece di 2.
+  // Verticale bloccata (1) restava giusta, confermata dall'utente.
+  if (config.rotationMode == 1) return 2; // Orizzontale bloccata
   if (config.rotationMode == 2) return 1; // Verticale bloccata
 
   if (!M5.Imu.isEnabled()) return current; // nessun IMU: resta dov'e'
@@ -541,7 +635,6 @@ void handleTouch() {
   // barra occupa y=[0, TOPBAR_H) prima di qualunque spostamento.
   StatusBar::Action barAction = StatusBar::onTouch(t.x, t.y, config);
   if (barAction == StatusBar::Action::OPEN_SETTINGS) { selectPanel(PANEL_SETTINGS); return; }
-  if (barAction == StatusBar::Action::TOGGLE_BT) return;   // già gestito in StatusBar::onTouch()
 
   int footerHit = dashboard.hitTestFooter(t.x, t.y);
   if (footerHit == 0) { // Rotazione: Auto -> Orizzontale -> Verticale -> Auto
@@ -604,6 +697,93 @@ void handleKeyboard() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// v1.90: orologio. Fino alla v1.80 configTime() (NTP) veniva chiamato SOLO
+// in setup() e solo se il WiFi si collegava gia' all'avvio: se il Tab5
+// partiva senza rete e la trovava dopo (riconnessione in background di
+// WifiMgr), l'ora non veniva MAI sincronizzata - con effetto su Log
+// (QSO_DATE/TIME_ON vuoti), Satelliti/Radar (nessun passaggio) e barra di
+// stato. Ora NTP si avvia la prima volta che il WiFi risulta collegato,
+// in qualunque momento. Inoltre, ad ogni sincronizzazione NTP riuscita,
+// l'ora UTC viene scritta nell'RTC del Tab5 (RX8130, gestito da
+// M5Unified): M5.begin() la rilegge da solo all'avvio successivo
+// (setSystemTimeFromRtc), quindi in portatile/POTA senza rete l'orologio
+// e' gia' giusto da subito. *** DA VERIFICARE ***: che M5.Rtc risulti
+// abilitato sul Tab5 vero (se no, isEnabled() e' falso e si salta).
+static volatile bool g_ntpSynced = false;
+static void onNtpSync(struct timeval *) { g_ntpSynced = true; }
+
+static void clockTick() {
+  static bool ntpStarted = false;
+  if (!ntpStarted && WifiMgr::isConnected()) {
+    sntp_set_time_sync_notification_cb(onNtpSync);
+    configTime(0, 0, "pool.ntp.org", "time.google.com"); // UTC puro: il fuso locale lo applica solo la barra di stato
+    ntpStarted = true;
+  }
+  if (g_ntpSynced) {
+    g_ntpSynced = false;
+    time_t now = time(nullptr);
+    if (now > StatusBar::NTP_SANE_EPOCH && M5.Rtc.isEnabled()) {
+      struct tm t;
+      gmtime_r(&now, &t);
+      M5.Rtc.setDateTime(&t);
+    }
+  }
+}
+
+// v1.90: contenuto dei due widget della home (prima "(da portare)").
+// Aggiornato una volta al secondo, solo quando la home e' visibile.
+static void updateHomeInfo() {
+  String sat[Dashboard::HOME_LINES], spots[Dashboard::HOME_LINES];
+  int ns = 0, nsp = 0;
+  if (!satcore::clockSet()) {
+    sat[ns++] = "Orologio non sincronizzato";
+  } else if (satcore::predRunning()) {
+    sat[ns++] = String("Ricerca passaggi... ") + satcore::predProgress() + "%";
+  } else {
+    static int idx[satcore::MAX_PASSES];
+    int n = satcore::passBuildView(idx, false);
+    uint32_t now = satcore::nowEpoch();
+    for (int i = 0; i < n && ns < Dashboard::HOME_LINES; i++) {
+      const satcore::Pass &p = satcore::passes()[idx[i]];
+      const satcore::Sat &s = satcore::sats()[p.sat];
+      long toAos = (long) p.aos - (long) now;
+      String when;
+      if (toAos <= 0) when = "IN CORSO";
+      else if (toAos >= 3600) when = String("tra ") + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
+      else when = String("tra ") + (toAos / 60) + "m" + (toAos % 60) + "s";
+      sat[ns++] = String(s.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f));
+    }
+    if (ns == 0) sat[ns++] = satcore::qthOk() ? "Nessun passaggio (apri Satelliti)" : "Locatore non impostato (Settaggi)";
+  }
+  const auto &sp = clusterPanel.spots();
+  for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {
+    const ClusterSpot &c = sp[i];
+    String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
+    spots[nsp++] = c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag;
+  }
+  if (nsp == 0) spots[nsp++] = "Nessuno spot (Cluster non collegato?)";
+  dashboard.setHomeInfo(sat, ns, spots, nsp);
+}
+
+// v1.90: canvas dei pannelli tenuti in vita tra un frame e l'altro. Prima
+// venivano creati e distrutti ad OGNI giro di loop() (ogni 20 ms): fino a
+// ~1,5 MB di PSRAM allocati/liberati 50 volte al secondo, con rischio di
+// frammentazione e lavoro inutile. createSprite() di M5GFX non rialloca se
+// la dimensione non cambia (si limita ad azzerare), quindi basta non
+// chiamare deleteSprite() ogni volta.
+static M5Canvas g_panelCanvasA(&canvas);
+static M5Canvas g_panelCanvasB(&canvas);
+
+static void drawPanelInto(M5Canvas &pc, int panelIdx, int w, int h, int x, int y) {
+  if (pc.width() != w || pc.height() != h || !pc.getBuffer()) {
+    pc.createSprite(w, h);
+    Theme::applyFont(pc);
+  }
+  panels[panelIdx]->draw(pc);
+  pc.pushSprite(x, y);
+}
+
 void setup() {
   auto cfgM5 = M5.config();
   M5.begin(cfgM5);
@@ -631,9 +811,8 @@ void setup() {
 
   // radioLink e' appena costruito (radioMode di default, non ancora
   // collegato): radioBusy e' comunque falso qui, non serve calcolarlo.
-  if (WifiMgr::connectBestKnown(config, false)) {
-    configTime(0, 0, "pool.ntp.org", "time.google.com"); // per data/ora UTC nel Log
-  }
+  WifiMgr::connectBestKnown(config, false);
+  clockTick();   // v1.90: avvia NTP se il WiFi e' gia' su (altrimenti lo fara' loop() appena c'e')
 }
 
 void loop() {
@@ -693,8 +872,15 @@ void loop() {
   uint8_t toApply = stableRotation(desiredRotation, lastRotation);
   if (toApply != lastRotation) applyRotation(toApply);
 
+  clockTick();   // v1.90: NTP anche se il WiFi arriva dopo l'avvio + salvataggio ora nell'RTC
+
   handleTouch();
   handleKeyboard();
+
+  if (activePanel[0] < 0 && activePanel[1] < 0) {   // v1.90: home visibile -> aggiorna i widget (1 volta/s)
+    static unsigned long lastHomeMs = 0;
+    if (millis() - lastHomeMs > 1000) { lastHomeMs = millis(); updateHomeInfo(); }
+  }
 
   int sw = Theme::screenW();
   int sh = Theme::screenH();
@@ -710,26 +896,14 @@ void loop() {
     int halfW = (sw - Theme::SIDEBAR_W) / 2;
     int panelH = sh - Theme::TOPBAR_H;
 
-    M5Canvas pa(&canvas);
-    pa.createSprite(halfW, panelH);
-    panels[activePanel[0]]->draw(pa);
-    pa.pushSprite(Theme::SIDEBAR_W, Theme::TOPBAR_H);   // v0.83: barra di stato in alto, non più in fondo
-    pa.deleteSprite();
-
-    M5Canvas pb(&canvas);
-    pb.createSprite(sw - Theme::SIDEBAR_W - halfW, panelH);
-    panels[activePanel[1]]->draw(pb);
-    pb.pushSprite(Theme::SIDEBAR_W + halfW, Theme::TOPBAR_H);
-    pb.deleteSprite();
+    // v1.90: canvas persistenti (vedi drawPanelInto()), non piu' creati/distrutti ad ogni frame
+    drawPanelInto(g_panelCanvasA, activePanel[0], halfW, panelH, Theme::SIDEBAR_W, Theme::TOPBAR_H);
+    drawPanelInto(g_panelCanvasB, activePanel[1], sw - Theme::SIDEBAR_W - halfW, panelH, Theme::SIDEBAR_W + halfW, Theme::TOPBAR_H);
 
     canvas.drawFastVLine(Theme::SIDEBAR_W + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
   } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
     int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
-    M5Canvas p(&canvas);
-    p.createSprite(sw - Theme::SIDEBAR_W, sh - Theme::TOPBAR_H);
-    panels[idx]->draw(p);
-    p.pushSprite(Theme::SIDEBAR_W, Theme::TOPBAR_H);   // v0.83: barra di stato in alto, non più in fondo
-    p.deleteSprite();
+    drawPanelInto(g_panelCanvasA, idx, sw - Theme::SIDEBAR_W, sh - Theme::TOPBAR_H, Theme::SIDEBAR_W, Theme::TOPBAR_H);   // v1.90
   }
 
   drawTopBar();

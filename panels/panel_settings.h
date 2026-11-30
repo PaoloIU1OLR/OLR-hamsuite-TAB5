@@ -1,8 +1,27 @@
 // panel_settings.h - nominativo, locatore, rotazione schermo, reti WiFi (4
 // slot, come sul Cardputer), Cluster, collegamento radio (IC-705 via
 // WiFi/USB, o da v0.90 QRP Labs QMX/RedCorner via USB - config.radioType),
-// luminosita' e standby. Serve anche da esempio di editing testo con
-// TextInput (tastiera A164 o virtuale touch, vedi text_input.h).
+// luminosita'. Serve anche da esempio di editing testo con TextInput
+// (tastiera A164 o virtuale touch, vedi text_input.h).
+//
+// v1.90 - RISCRITTO A PAGINE ("Generale" / "WiFi" / "Radio").
+// Fino alla v1.80 tutte le righe stavano in un'unica colonna da y=100 con
+// passo 56 px: 12 righe generali arrivavano gia' a y=772, oltre i 664 px
+// del pannello (720 - barra di stato), e l'intera sezione Radio - tipo
+// radio, modo di collegamento, credenziali e soprattutto la riga
+// "[ COLLEGA ]" - finiva fuori schermo, irraggiungibile: dal Tab5 non si
+// sarebbe potuta collegare nessuna radio. In piu' le password delle 4 reti
+// WiFi non avevano un campo (solo lo SSID), quindi una rete nuova non era
+// configurabile dal Tab5 stesso, e la luminosita' (config.brightness,
+// chiave BRIGHT) non era regolabile. Ora:
+//   - tre schede in alto, ognuna con al massimo 9 righe (stanno sempre);
+//   - pagina WiFi con SSID + password per ogni slot (password mascherata);
+//   - luminosita' a passi (tocco = passo successivo, applicata subito);
+//   - righe costruite in un elenco unico usato SIA per disegnare SIA per il
+//     tocco, cosi' non possono piu' disallinearsi (prima: indici di riga
+//     fissi in rowFieldId() + coordinate y memorizzate a parte per la
+//     sezione radio).
+// Stesse chiavi SD e stessa logica di collegamento radio di prima.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
@@ -11,6 +30,7 @@
 #include "../radio_icom705_link.h"
 #include "../radio_qmx_link.h"
 #include "../wifi_mgr.h"
+#include <WiFi.h>   // v1.92: scansione reti nella pagina WiFi (WiFi.scanNetworks())
 
 class SettingsPanel : public Panel {
 public:
@@ -22,7 +42,7 @@ public:
 
   const char *name() const override { return "Settaggi"; }
 
-  void onEnter() override { editingField_ = -1; }
+  void onEnter() override { editingField_ = -1; wifiScanning_ = false; }
   void onExit() override {
     if (editingField_ >= 0) commitEdit();
     configSave(cfg_);
@@ -30,69 +50,69 @@ public:
 
   void draw(M5Canvas &canvas) override {
     canvas.fillScreen(Theme::COL_PANEL_BG);
-    canvas.setTextColor(Theme::COL_ACCENT);
+    lastW_ = canvas.width();
+    canvas.setTextColor(Theme::COL_ACCENT2);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Settaggi", 40, 30);
+    canvas.drawString("Settaggi", 24, 20);
 
-    int y = 100;
-    drawField(canvas, 0, "Nominativo", cfg_.callsign, y); y += rowH_;
-    drawField(canvas, 1, "Locatore",   cfg_.locator,  y); y += rowH_;
-    drawRotationField(canvas, y); y += rowH_;
-    drawUtcOffsetField(canvas, y); y += rowH_;
-    for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
-      String label = "WiFi " + String(i + 1) + " SSID";
-      drawField(canvas, 10 + i, label.c_str(), cfg_.wifi[i].ssid, y);
-      y += rowH_;
+    // --- schede ---
+    static const char *tabNames[3] = {"Generale", "WiFi", "Radio"};
+    for (int i = 0; i < 3; i++) {
+      int tx = tabX(i);
+      bool sel = (page_ == i);
+      canvas.fillRoundRect(tx, TAB_Y, tabW(), TAB_H, 8, sel ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2);
+      canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawCenterString(tabNames[i], tx + tabW() / 2, TAB_Y + 10);
     }
-    drawField(canvas, 20, "Cluster host", cfg_.clusterHost, y); y += rowH_;
-    drawField(canvas, 21, "Cluster porta", String(cfg_.clusterPort), y); y += rowH_;
-    drawField(canvas, 22, "Quota stazione (m)", String(cfg_.stationAltM), y); y += rowH_;
-    // v1.5x: URL opzionale per il backup automatico del log (vedi log_backup.h) -
-    // vuoto (default) = upload disattivato, resta comunque sempre attiva la copia
-    // locale su SD in /OLR_TAB5/LOG_BACKUP/, che non ha bisogno di nessun campo qui.
-    drawField(canvas, 25, "Backup log (URL, vuoto=OFF)", cfg_.logBackupUrl, y); y += rowH_;
 
-    y += 10;
-    static const char *radioTypeNames[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(String("--- Radio: ") + radioTypeNames[cfg_.radioType % 3] + " ---", 40, y); y += 36;
-    drawRadioTypeField(canvas, y); y += rowH_;
-    if (cfg_.radioType == 0) { // Solo IC-705 ha WiFi/Remote - QMX/RedCorner sono solo USB
-      drawRadioModeField(canvas, y); y += rowH_;
-      if (cfg_.radioMode != 2) { // 2 = USB: rete/IP non servono
-        drawField(canvas, 31, "Rete del 705 (SSID)", cfg_.radioSsid, y); y += rowH_;
-        drawField(canvas, 32, "Password rete", cfg_.radioWpass.length() ? "********" : "", y); y += rowH_;
-        if (cfg_.radioMode == 1) { // Rete di casa/hotspot: serve l'IP
-          drawField(canvas, 33, "IP radio", cfg_.radioIp, y); y += rowH_;
-        }
-      }
-      drawField(canvas, 34, "Utente radio (Remote)", cfg_.radioUser, y); y += rowH_;
-      drawField(canvas, 35, "Password radio", cfg_.radioPass.length() ? "********" : "", y); y += rowH_;
-    } else {
-      yModeRow_ = yField31_ = yField32_ = yField33_ = yField34_ = yField35_ = -1; // niente da toccare qui
+    buildRows();
+    int valX = valueX();
+    for (int r = 0; r < rowCount_; r++) {
+      const Row &row = rows_[r];
+      int y = ROWS_Y + r * ROW_H;
+      bool editing = (row.kind == Row::EDIT && editingField_ == row.id);
+      if (editing) canvas.fillRoundRect(16, y - 6, canvas.width() - 32, ROW_H - 4, 6, Theme::COL_ACCENT_DIM);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      Theme::drawFit(canvas, row.label, 32, y, valX - 44);
+      String shown = editing ? (buf_ + "_") : row.value;   // in modifica anche le password si vedono in chiaro (si digitano sul touch)
+      if (shown.length() == 0) shown = "(vuoto)";
+      canvas.setTextColor(editing ? Theme::COL_ACCENT : row.color);
+      Theme::drawFit(canvas, shown, valX, y, canvas.width() - valX - 24);
     }
-    drawConnectRow(canvas, y); y += rowH_;
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Tocca un campo per modificarlo. Invio = conferma, Esc = annulla.",
-                       40, y + 16);
+    int helpY = ROWS_Y + rowCount_ * ROW_H + 6;
+    if (helpY < canvas.height() - 24)
+      Theme::drawFit(canvas, "Tocca una riga per modificarla. Invio = conferma, Esc = annulla.", 32, helpY, canvas.width() - 56);
   }
 
   void onTouch(int x, int y) override {
     if (editingField_ >= 0) { commitEdit(); return; }
-    int row = (y - 100) / rowH_;
-    if (row == 2) { cycleRotation(); return; }
-    if (row == 3) { cycleUtcOffset(); return; }
-    if (row >= 0 && row <= 11) {
-      int fieldId = rowFieldId(row);
-      if (fieldId >= 0) startEdit(fieldId);
-      return;
+    for (int i = 0; i < 3; i++) {
+      if (x >= tabX(i) && x < tabX(i) + tabW() && y >= TAB_Y && y < TAB_Y + TAB_H) { page_ = i; return; }
     }
-    // Oltre la riga 10 (Quota stazione) c'e' la sezione radio, le cui righe
-    // si spostano secondo radioMode: confrontiamo la y reale.
-    onTouchRadioSection(y);
+    if (y < ROWS_Y - 10) return;
+    buildRows();
+    int r = (y - (ROWS_Y - 10)) / ROW_H;
+    if (r < 0 || r >= rowCount_) return;
+    const Row &row = rows_[r];
+    switch (row.kind) {
+      case Row::EDIT:
+        // v1.92: ricorda quale slot WiFi si sta toccando, cosi' "Cerca reti"
+        // sa dove mettere la rete scelta anche se non si e' ancora aperta
+        // una ricerca prima di editare manualmente.
+        if (row.id >= F_WIFI_SSID && row.id < F_WIFI_SSID + OlrConfig::MAX_WIFI_SLOTS)
+          wifiScanSlot_ = row.id - F_WIFI_SSID;
+        else if (row.id >= F_WIFI_PASS && row.id < F_WIFI_PASS + OlrConfig::MAX_WIFI_SLOTS)
+          wifiScanSlot_ = row.id - F_WIFI_PASS;
+        startEdit(row.id);
+        break;
+      case Row::ACTION: doAction(row.id); break;
+      default: break;
+    }
   }
 
   void onKey(const KeyEvent &ev) override {
@@ -114,54 +134,138 @@ private:
   OlrConfig &cfg_;
   Icom705Link *radio_;
   QmxLink *radioQmx_;
+  int page_ = 0;           // 0 Generale, 1 WiFi, 2 Radio
   int editingField_ = -1;
   String buf_;
-  static constexpr int rowH_ = 56;
+  int lastW_ = 1060;
 
-  // Righe in ordine di disegno: 0=nominativo,1=locatore,2=rotazione,
-  // 3=fuso orario locale (novità v0.83, per la barra di stato),
-  // 4..7=wifi,8=cluster host,9=cluster porta,10=quota stazione (novità
-  // v0.84, per il modulo Satelliti),11=URL backup log (novità v1.5x), poi
-  // radio modo/ssid/wpass/ (ip solo se modo Rete)/utente/password/connetti.
-  // Per via dei campi che appaiono/scompaiono secondo radioMode, il tocco
-  // e' instradato per fieldId invece di ricalcolare l'indice di riga esatto:
-  // vedi drawField/drawRadioModeField/drawConnectRow, che memorizzano la y
-  // di ciascun campo cliccabile.
-  int rowFieldId(int row) {
-    if (row == 0) return 0;
-    if (row == 1) return 1;
-    if (row >= 4 && row <= 7) return 10 + (row - 4);
-    if (row == 8) return 20;
-    if (row == 9) return 21;
-    if (row == 10) return 22;
-    if (row == 11) return 25;
-    return -1; // righe radio: gestite da hitRow_ (vedi draw*)
+  // v1.92: ricerca reti WiFi visibili, per non dover digitare l'SSID a
+  // mano. wifiScanSlot_ e' lo slot (0..3) a cui si applica la rete scelta:
+  // segue l'ultimo campo WiFi (SSID o password) toccato, cosi' basta
+  // toccare lo slot che si vuole configurare e poi "Cerca reti" - default
+  // al primo slot se non se ne e' ancora toccato nessuno.
+  bool wifiScanning_ = false;
+  int wifiScanSlot_ = 0;
+  static constexpr int MAX_SCAN = 8;
+  String scanSsid_[MAX_SCAN];
+  int32_t scanRssi_[MAX_SCAN];
+  int scanCount_ = 0;
+
+  static constexpr int TAB_Y = 70, TAB_H = 44;
+  static constexpr int ROWS_Y = 140, ROW_H = 54;
+
+  int tabW() const { int w = (lastW_ - 48 - 2 * 12) / 3; return w > 220 ? 220 : w; }
+  int tabX(int i) const { return 24 + i * (tabW() + 12); }
+  int valueX() const { int v = lastW_ * 45 / 100; return v > 440 ? 440 : v; }
+
+  // Una riga della pagina corrente: EDIT = campo di testo (id = fieldId),
+  // ACTION = tocco che cicla/esegue (id = actionId), INFO = solo lettura.
+  struct Row {
+    enum Kind { EDIT, ACTION, INFO } kind = INFO;
+    int id = -1;
+    String label;
+    String value;
+    uint32_t color = Theme::COL_TEXT;
+    bool secret = false;
+  };
+  static constexpr int MAX_ROWS = 10;
+  Row rows_[MAX_ROWS];
+  int rowCount_ = 0;
+
+  // id dei campi di testo (stessa numerazione storica dove esisteva gia')
+  enum FieldId {
+    F_CALL = 0, F_LOC = 1,
+    F_WIFI_SSID = 10,   // 10..13
+    F_WIFI_PASS = 40,   // 40..43 (nuovo v1.90)
+    F_CLHOST = 20, F_CLPORT = 21, F_ALT = 22, F_BACKUP = 25,
+    F_RSSID = 31, F_RWPASS = 32, F_RIP = 33, F_RUSER = 34, F_RPASS = 35,
+  };
+  enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_RTYPE, A_RMODE, A_RCONNECT,
+                  A_WIFI_SCAN = 200, A_WIFI_SCAN_CANCEL = 201, A_WIFI_PICK_BASE = 210 /* .. +MAX_SCAN-1 */ };
+
+  void addEdit(int id, const String &label, const String &value, bool secret = false) {
+    if (rowCount_ >= MAX_ROWS) return;
+    Row &r = rows_[rowCount_++];
+    r = Row(); r.kind = Row::EDIT; r.id = id; r.label = label; r.secret = secret;
+    r.value = secret ? (value.length() ? String("********") : String("")) : value;
+  }
+  void addAction(int id, const String &label, const String &value, uint32_t color = Theme::COL_TEXT) {
+    if (rowCount_ >= MAX_ROWS) return;
+    Row &r = rows_[rowCount_++];
+    r = Row(); r.kind = Row::ACTION; r.id = id; r.label = label; r.value = value; r.color = color;
   }
 
-  // y di inizio di ogni riga cliccabile della sezione radio, aggiornato a
-  // ogni draw() cosi' onTouch() puo' confrontare la y toccata.
-  int yTypeRow_ = -1, yModeRow_ = -1, yField31_ = -1, yField32_ = -1, yField33_ = -1,
-      yField34_ = -1, yField35_ = -1, yConnectRow_ = -1;
+  void buildRows() {
+    rowCount_ = 0;
+    if (page_ == 0) {
+      addEdit(F_CALL, "Nominativo", cfg_.callsign);
+      addEdit(F_LOC, "Locatore", cfg_.locator);
+      static const char *rot[3] = {"Automatica (sensore)", "Orizzontale (bloccata)", "Verticale (bloccata)"};
+      addAction(A_ROTATION, "Rotazione schermo", rot[cfg_.rotationMode % 3]);
+      int off = cfg_.utcOffsetMin;
+      char b[24];
+      snprintf(b, sizeof(b), "UTC%s%d:%02d", off >= 0 ? "+" : "-", abs(off) / 60, abs(off) % 60);
+      addAction(A_UTCOFF, "Fuso orario locale", b);
+      addAction(A_BRIGHT, "Luminosita'", String((int) cfg_.brightness * 100 / 255) + "%");
+      addEdit(F_ALT, "Quota stazione (m)", String(cfg_.stationAltM));
+      addEdit(F_CLHOST, "Cluster host", cfg_.clusterHost);
+      addEdit(F_CLPORT, "Cluster porta", String(cfg_.clusterPort));
+      addEdit(F_BACKUP, "Backup log (URL, vuoto=OFF)", cfg_.logBackupUrl);
+    } else if (page_ == 1) {
+      if (wifiScanning_) {
+        addAction(A_WIFI_SCAN_CANCEL, "< Annulla ricerca", "torna all'elenco slot");
+        if (scanCount_ == 0) {
+          addAction(-1, "(nessuna rete trovata)", "");
+        } else {
+          for (int i = 0; i < scanCount_; i++)
+            addAction(A_WIFI_PICK_BASE + i, scanSsid_[i], String(scanRssi_[i]) + " dBm -> WiFi " + String(wifiScanSlot_ + 1));
+        }
+      } else {
+        addAction(A_WIFI_SCAN, "Cerca reti disponibili", "-> compila WiFi " + String(wifiScanSlot_ + 1));
+        for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
+          addEdit(F_WIFI_SSID + i, "WiFi " + String(i + 1) + " - nome (SSID)", cfg_.wifi[i].ssid);
+          addEdit(F_WIFI_PASS + i, "WiFi " + String(i + 1) + " - password", cfg_.wifi[i].pass, true);
+        }
+      }
+    } else {
+      static const char *types[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
+      addAction(A_RTYPE, "Tipo radio", types[cfg_.radioType % 3]);
+      if (cfg_.radioType == 0) {   // solo l'IC-705 ha WiFi/Remote - QMX/RedCorner sono solo USB
+        static const char *modes[3] = {"WiFi: rete del 705 (AP)", "WiFi: rete di casa/hotspot", "Cavo USB"};
+        addAction(A_RMODE, "Collegamento 705", modes[cfg_.radioMode % 3]);
+        if (cfg_.radioMode != 2) {   // 2 = USB: rete/IP non servono
+          addEdit(F_RSSID, "Rete del 705 (SSID)", cfg_.radioSsid);
+          addEdit(F_RWPASS, "Password rete", cfg_.radioWpass, true);
+          if (cfg_.radioMode == 1) addEdit(F_RIP, "IP radio", cfg_.radioIp);   // rete di casa/hotspot: serve l'IP
+        }
+        addEdit(F_RUSER, "Utente radio (Remote)", cfg_.radioUser);
+        addEdit(F_RPASS, "Password radio", cfg_.radioPass, true);
+      }
+      uint32_t col;
+      String txt = connectText(col);
+      addAction(A_RCONNECT, "Radio", txt, col);
+    }
+  }
 
   String *fieldRef(int fieldId) {
-    if (fieldId == 0) return &cfg_.callsign;
-    if (fieldId == 1) return &cfg_.locator;
-    if (fieldId >= 10 && fieldId < 10 + OlrConfig::MAX_WIFI_SLOTS)
-      return &cfg_.wifi[fieldId - 10].ssid;
-    if (fieldId == 20) return &cfg_.clusterHost;
-    if (fieldId == 25) return &cfg_.logBackupUrl;
-    if (fieldId == 31) return &cfg_.radioSsid;
-    if (fieldId == 32) return &cfg_.radioWpass;
-    if (fieldId == 33) return &cfg_.radioIp;
-    if (fieldId == 34) return &cfg_.radioUser;
-    if (fieldId == 35) return &cfg_.radioPass;
-    return nullptr; // 21 (porta cluster) e 22 (quota stazione) sono numerici, gestiti a parte
+    if (fieldId == F_CALL) return &cfg_.callsign;
+    if (fieldId == F_LOC) return &cfg_.locator;
+    if (fieldId >= F_WIFI_SSID && fieldId < F_WIFI_SSID + OlrConfig::MAX_WIFI_SLOTS) return &cfg_.wifi[fieldId - F_WIFI_SSID].ssid;
+    if (fieldId >= F_WIFI_PASS && fieldId < F_WIFI_PASS + OlrConfig::MAX_WIFI_SLOTS) return &cfg_.wifi[fieldId - F_WIFI_PASS].pass;
+    if (fieldId == F_CLHOST) return &cfg_.clusterHost;
+    if (fieldId == F_BACKUP) return &cfg_.logBackupUrl;
+    if (fieldId == F_RSSID) return &cfg_.radioSsid;
+    if (fieldId == F_RWPASS) return &cfg_.radioWpass;
+    if (fieldId == F_RIP) return &cfg_.radioIp;
+    if (fieldId == F_RUSER) return &cfg_.radioUser;
+    if (fieldId == F_RPASS) return &cfg_.radioPass;
+    return nullptr; // F_CLPORT e F_ALT sono numerici, gestiti a parte
   }
 
   void startEdit(int fieldId) {
     editingField_ = fieldId;
-    if (fieldId == 21) { buf_ = String(cfg_.clusterPort); }
-    else if (fieldId == 22) { buf_ = String(cfg_.stationAltM); }
+    if (fieldId == F_CLPORT) buf_ = String(cfg_.clusterPort);
+    else if (fieldId == F_ALT) buf_ = String(cfg_.stationAltM);
     else {
       String *ref = fieldRef(fieldId);
       if (!ref) { editingField_ = -1; return; }
@@ -172,13 +276,16 @@ private:
 
   void commitEdit() {
     if (editingField_ < 0) return;
-    if (editingField_ == 21) {
+    if (editingField_ == F_CLPORT) {
       cfg_.clusterPort = (uint16_t) constrain(buf_.toInt(), 1, 65535);
-    } else if (editingField_ == 22) {
+    } else if (editingField_ == F_ALT) {
       cfg_.stationAltM = (int16_t) constrain(buf_.toInt(), -500, 9000);
     } else {
       String *ref = fieldRef(editingField_);
-      if (ref) *ref = buf_;
+      if (ref) {
+        if (editingField_ == F_CALL || editingField_ == F_LOC) { buf_.trim(); buf_.toUpperCase(); }
+        *ref = buf_;
+      }
     }
     editingField_ = -1;
     TextInput::setTextEntryMode(false);
@@ -190,33 +297,53 @@ private:
     TextInput::setTextEntryMode(false);
   }
 
-  void cycleRotation() {
-    cfg_.rotationMode = (cfg_.rotationMode + 1) % 3;
-    configSave(cfg_);
-    // L'applicazione effettiva (M5.Display.setRotation + resize canvas,
-    // e in modalita' Automatica la lettura dell'IMU) avviene nel loop()
-    // principale - vedi OLR_Suite_Tab5.ino / computeRotation().
+  void doAction(int id) {
+    if (id >= A_WIFI_PICK_BASE && id < A_WIFI_PICK_BASE + MAX_SCAN) {
+      int i = id - A_WIFI_PICK_BASE;
+      if (i < scanCount_) {
+        cfg_.wifi[wifiScanSlot_].ssid = scanSsid_[i];
+        configSave(cfg_);
+      }
+      wifiScanning_ = false;
+      return;
+    }
+    switch (id) {
+      case A_WIFI_SCAN: startWifiScan(); break;
+      case A_WIFI_SCAN_CANCEL: wifiScanning_ = false; break;
+      case A_ROTATION:
+        cfg_.rotationMode = (cfg_.rotationMode + 1) % 3;
+        configSave(cfg_);
+        break;
+      case A_UTCOFF:
+        cfg_.utcOffsetMin += 30;
+        if (cfg_.utcOffsetMin > 14 * 60) cfg_.utcOffsetMin = -12 * 60; // range UTC-12..UTC+14
+        configSave(cfg_);
+        break;
+      case A_BRIGHT: {
+        // passi 20/40/60/80/100% -> poi di nuovo 20% (mai a zero: schermo nero)
+        static const uint8_t steps[5] = {51, 102, 153, 204, 255};
+        int next = 0;   // se gia' al massimo (o oltre l'ultimo passo) si riparte dal 20%
+        for (int i = 0; i < 5; i++) { if (steps[i] > cfg_.brightness + 5) { next = i; break; } }
+        cfg_.brightness = steps[next];
+        M5.Display.setBrightness(cfg_.brightness);
+        configSave(cfg_);
+        break;
+      }
+      case A_RTYPE:
+        cfg_.radioType = (cfg_.radioType + 1) % 3;
+        configSave(cfg_);
+        setActiveRadioType(cfg_.radioType);
+        break;
+      case A_RMODE:
+        cfg_.radioMode = (cfg_.radioMode + 1) % 3; // 0=AP,1=Rete,2=USB
+        configSave(cfg_);
+        break;
+      case A_RCONNECT:
+        toggleRadioConnect();
+        break;
+    }
   }
 
-  void cycleRadioMode() {
-    cfg_.radioMode = (cfg_.radioMode + 1) % 3; // 0=AP,1=Rete,2=USB
-    configSave(cfg_);
-  }
-
-  // Tipo di radio attiva (novità v0.90): 0=IC-705, 1=QMX, 2=RedCorner -
-  // vedi config.h. Avvisa il .ino (setActiveRadioType(), dichiarata
-  // prima dell'#include di questo file) cosi' Cluster e la barra di
-  // stato vedono subito la radio giusta, non solo al prossimo riavvio.
-  void cycleRadioType() {
-    cfg_.radioType = (cfg_.radioType + 1) % 3;
-    configSave(cfg_);
-    setActiveRadioType(cfg_.radioType);
-  }
-
-  // v1.16: disconnect() -> requestDisconnect() (fotografia/ripristino
-  // automatici alla connessione/disconnessione - vedi icomsnap:: in
-  // radio_icom705_link.h); se e' gia' in corso un ripristino, il tasto
-  // non deve far nulla (si attende che finisca, vedi drawConnectRow()).
   void toggleRadioConnect() {
     if (cfg_.radioType != 0) {   // QMX o RedCorner: stesso motore Kenwood, nessuna config da preparare
       if (!radioQmx_) return;
@@ -225,13 +352,14 @@ private:
       return;
     }
     if (!radio_) return;
-    if (radio_->disconnecting()) return;
+    if (radio_->disconnecting()) return;   // ripristino gia' in corso (v1.16): un secondo tocco non serve
     if (radio_->busy() || radio_->isConnected()) { radio_->requestDisconnect(); return; }
-    // Modo "Rete di casa": il collegamento alla radio si aspetta il WiFi
-    // di casa gia' acceso (vedi radio_icom705.h, doConnect() fallisce
-    // subito altrimenti) - meglio dare una spinta qui invece di aspettare
-    // che l'utente riprovi a mano (wifi_mgr.h, v0.82; non blocca).
+
+    // Modo "Rete di casa/hotspot" (1): il motore si aspetta il WiFi gia'
+    // connesso (doConnect() in radio_icom705.h fallisce subito
+    // altrimenti) - novita' v0.82: chiediamo prima a WifiMgr di (ri)provarci.
     if (cfg_.radioMode == 1) WifiMgr::requestReconnect(cfg_, radio_->usesOwnWifiNetwork());
+
     icom705::Config c = {};
     c.mode = cfg_.radioMode;
     cfg_.radioSsid.toCharArray(c.ssid, sizeof(c.ssid));
@@ -239,124 +367,57 @@ private:
     cfg_.radioIp.toCharArray(c.ip, sizeof(c.ip));
     cfg_.radioUser.toCharArray(c.user, sizeof(c.user));
     cfg_.radioPass.toCharArray(c.pass, sizeof(c.pass));
-    // Audio di rete per CW Assist: richiesto in automatico in modo WiFi
-    // (AP o Rete), inutile in USB (il cavo porta solo CI-V, niente audio).
     c.audio = (cfg_.radioMode != 2) ? 1 : 0;
     radio_->setCivAddr(cfg_.radioCivAddr);
     radio_->setConfig(c);
     radio_->begin();
   }
 
-  void drawField(M5Canvas &canvas, int fieldId, const char *label, const String &value, int y) {
-    bool editing = (editingField_ == fieldId);
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(label, 40, y);
-
-    canvas.setTextColor(editing ? Theme::COL_ACCENT : Theme::COL_TEXT);
-    String shown = editing ? (buf_ + "_") : value;
-    if (shown.length() == 0) shown = "(vuoto)";
-    canvas.drawString(shown, 420, y);
-
-    if (fieldId == 31) yField31_ = y;
-    else if (fieldId == 32) yField32_ = y;
-    else if (fieldId == 33) yField33_ = y;
-    else if (fieldId == 34) yField34_ = y;
-    else if (fieldId == 35) yField35_ = y;
+  // v1.92: scansione reti WiFi visibili (bloccante - accettabile qui,
+  // schermata Settaggi, come gia' fa WifiMgr::connectBestKnown() al boot).
+  // Ordina per segnale decrescente e deduplica SSID ripetuti (piu' access
+  // point con lo stesso nome, tipico di reti mesh/aziendali): l'utente
+  // vede un solo risultato per rete, non uno per ogni AP fisico.
+  void startWifiScan() {
+    WiFi.mode(WIFI_STA);
+    int n = WiFi.scanNetworks();
+    scanCount_ = 0;
+    if (n > 0) {
+      int nn = n > 64 ? 64 : n;
+      int order[64];
+      for (int i = 0; i < nn; i++) order[i] = i;
+      for (int i = 0; i < nn - 1; i++)
+        for (int j = 0; j < nn - 1 - i; j++)
+          if (WiFi.RSSI(order[j]) < WiFi.RSSI(order[j + 1])) {
+            int t = order[j]; order[j] = order[j + 1]; order[j + 1] = t;
+          }
+      for (int i = 0; i < nn && scanCount_ < MAX_SCAN; i++) {
+        String ss = WiFi.SSID(order[i]);
+        if (ss.length() == 0) continue;   // rete nascosta, non selezionabile dalla lista
+        bool dup = false;
+        for (int k = 0; k < scanCount_; k++) if (scanSsid_[k] == ss) { dup = true; break; }
+        if (dup) continue;
+        scanSsid_[scanCount_] = ss;
+        scanRssi_[scanCount_] = WiFi.RSSI(order[i]);
+        scanCount_++;
+      }
+    }
+    WiFi.scanDelete();
+    wifiScanning_ = true;
   }
 
-  void drawRotationField(M5Canvas &canvas, int y) {
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Rotazione schermo", 40, y);
-    canvas.setTextColor(Theme::COL_TEXT);
-    const char *labels[3] = {"Automatica (sensore)", "Orizzontale (bloccata)", "Verticale (bloccata)"};
-    canvas.drawString(labels[cfg_.rotationMode % 3], 420, y);
-  }
-
-  // Fuso orario locale (novità v0.83): offset fisso in minuti da UTC, usato
-  // dalla barra di stato per mostrare l'ora locale accanto a quella UTC.
-  // Scelto apposta un offset fisso invece di un fuso IANA vero: niente
-  // cambio automatico ora legale/solare (semplificazione dichiarata, come
-  // altre di questo progetto) - va aggiornato a mano due volte l'anno dove
-  // serve. Passo di 30 minuti per coprire anche i fusi non multipli di 1h.
-  void drawUtcOffsetField(M5Canvas &canvas, int y) {
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Fuso orario locale", 40, y);
-    canvas.setTextColor(Theme::COL_TEXT);
-    int off = cfg_.utcOffsetMin;
-    char buf[24];
-    snprintf(buf, sizeof(buf), "UTC%s%d:%02d", off >= 0 ? "+" : "-", abs(off) / 60, abs(off) % 60);
-    canvas.drawString(buf, 420, y);
-  }
-
-  void cycleUtcOffset() {
-    cfg_.utcOffsetMin += 30;
-    if (cfg_.utcOffsetMin > 14 * 60) cfg_.utcOffsetMin = -12 * 60; // range UTC-12..UTC+14
-    configSave(cfg_);
-  }
-
-  // Tipo di radio collegata (novità v0.90): IC-705 (WiFi o USB, CI-V) o
-  // QMX/RedCorner (solo USB, CAT Kenwood - stesso motore qmx.h, cambia
-  // solo il nome mostrato). La Cardputer ha anche Xiegu G90/X6100, non
-  // portati qui (l'utente non li possiede) - vedi config.h.
-  void drawRadioTypeField(M5Canvas &canvas, int y) {
-    yTypeRow_ = y;
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Tipo radio", 40, y);
-    canvas.setTextColor(Theme::COL_TEXT);
-    static const char *labels[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
-    canvas.drawString(labels[cfg_.radioType % 3], 420, y);
-  }
-
-  void drawRadioModeField(M5Canvas &canvas, int y) {
-    yModeRow_ = y;
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Collegamento 705", 40, y);
-    canvas.setTextColor(Theme::COL_TEXT);
-    const char *labels[3] = {"WiFi: rete del 705 (AP)", "WiFi: rete di casa/hotspot", "Cavo USB"};
-    canvas.drawString(labels[cfg_.radioMode % 3], 420, y);
-  }
-
-  void drawConnectRow(M5Canvas &canvas, int y) {
-    yConnectRow_ = y;
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Radio", 40, y);
+  // Testo/colore della riga "Radio" (stessa logica della v1.16/v1.80).
+  String connectText(uint32_t &col) {
     bool kenwood = cfg_.radioType != 0;
     bool connected = kenwood ? (radioQmx_ && radioQmx_->isConnected()) : (radio_ && radio_->isConnected());
     bool busy = (kenwood ? (radioQmx_ && radioQmx_->busy()) : (radio_ && radio_->busy())) && !connected;
-    // v1.16: mentre si ripristina la fotografia prima della disconnessione
-    // vera (solo IC-705: QMX ripristina in modo sincrono, vedi
-    // QmxLink::requestDisconnect()), mostralo invece dello stato normale.
     bool disconnecting = !kenwood && radio_ && radio_->disconnecting();
-    canvas.setTextColor(disconnecting ? Theme::COL_WARN : (connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_TEXT)));
-    String txt = "[ COLLEGA ]";
-    if (disconnecting) txt = "Ripristino in corso...";
-    else if (connected) txt = "COLLEGATA - [ SCOLLEGA ]";
-    else if (busy) txt = String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + " - [ ANNULLA ]";
-    else if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) txt = String(radioQmx_->errorText()) + " - [ RIPROVA ]";
-    else if (!kenwood && radio_ && radio_->lastError() != 0) txt = String(radio_->errorText()) + " - [ RIPROVA ]";
-    canvas.drawString(txt, 420, y);
-  }
-
-  // onTouch non puo' usare solo "riga fissa" per la sezione radio (i campi
-  // 31/32/33 appaiono/scompaiono secondo radioMode, e da v0.90 l'intera
-  // sotto-sezione IC-705 secondo radioType): qui confrontiamo la y toccata
-  // con quella memorizzata da draw() per ciascun campo.
-  void onTouchRadioSection(int y) {
-    const int tol = rowH_ / 2;
-    auto near = [&](int ry) { return ry >= 0 && abs(y - ry) < tol; };
-    if (near(yTypeRow_)) { cycleRadioType(); return; }
-    if (near(yModeRow_)) { cycleRadioMode(); return; }
-    if (near(yField31_)) { startEdit(31); return; }
-    if (near(yField32_)) { startEdit(32); return; }
-    if (near(yField33_)) { startEdit(33); return; }
-    if (near(yField34_)) { startEdit(34); return; }
-    if (near(yField35_)) { startEdit(35); return; }
-    if (near(yConnectRow_)) { toggleRadioConnect(); return; }
+    col = disconnecting ? Theme::COL_WARN : (connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_ACCENT));
+    if (disconnecting) return "Ripristino in corso...";
+    if (connected) return "COLLEGATA - [ SCOLLEGA ]";
+    if (busy) return String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + " - [ ANNULLA ]";
+    if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) { col = Theme::COL_ERR; return String(radioQmx_->errorText()) + " - [ RIPROVA ]"; }
+    if (!kenwood && radio_ && radio_->lastError() != 0) { col = Theme::COL_ERR; return String(radio_->errorText()) + " - [ RIPROVA ]"; }
+    return "[ COLLEGA ]";
   }
 };
