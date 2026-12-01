@@ -54,4 +54,18 @@ public:
   // comportamento invariato per chi non lo implementa) - solo IC-705 lo
   // implementa per ora via CI-V, vedi radio_icom705_link.h.
   virtual String modeName() const { return ""; }
+
+  // v2.xx: imposta il modo dato un modo "dedotto" generico (es. "CW",
+  // "SSB", "FT8", "DATA" - vedi ClusterPanel::deduceMode() in
+  // panel_cluster.h) e la frequenza in kHz, cosi' il chiamante (es. "Vai in
+  // QRG" del Cluster) non deve conoscere i dettagli CI-V/CAT della radio
+  // concreta. Richiesto per correggere un bug segnalato dall'utente:
+  // cambiare frequenza da uno spot senza adattare il modo al bandplan
+  // (es. da 14250 USB a uno spot CW a 14025 restava in USB). Default: non
+  // implementato (nessun comando mandato, nessun modulo si rompe se non
+  // lo implementa) - vedi radio_icom705_link.h per l'unica implementazione
+  // vera per ora.
+  virtual bool setModeFromBandplan(const String &deducedMode, double freqKHz) {
+    (void) deducedMode; (void) freqKHz; return false;
+  }
 };

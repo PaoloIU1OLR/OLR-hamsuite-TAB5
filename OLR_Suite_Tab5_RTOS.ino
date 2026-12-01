@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp13 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp15 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1106,6 +1106,65 @@
 //    perderebbe lo stato RTOS in RAM (coda touch, task, connessioni radio/WiFi) e richiederebbe
 //    un riavvio completo al risveglio, piu' invasivo di un semplice spegnimento display.
 //
+// Novita' v2.08-RTOSexp14 (01/12/2026): tre correzioni dopo la prova pratica di v2.08-RTOSexp13
+// sull'hardware vero:
+//  1. Risveglio dallo standby SOLO da tastiera, mai dal touch (segnalato dall'utente). Causa
+//     confermata: M5.Display.sleep() sul pannello MIPI-DSI del Tab5 mette in low-power anche il
+//     controller touch (condivide alimentazione/reset col pannello), quindi inputPollTask() non
+//     riceve piu' nulla da M5.Touch.getDetail() mentre il display e' "sleep" e handleTouch() non
+//     vede mai un tocco da cui richiamare wakeDisplay(). Gia' previsto nel commento di exp13: si
+//     toglie la riga M5.Display.sleep()/wakeup() e si spegne/riaccende SOLO la retroilluminazione
+//     (setBrightness), che non tocca il controller touch - il grosso del risparmio energetico era
+//     comunque il backlight, non il refresh del pannello.
+//  2. Pannello Satelliti, "Prossimo passaggio" ricalcolato sempre invece di usare la cache SD
+//     (segnalato dall'utente). Causa: lastAutoPred_ (panel_sat.h) e' una variabile in RAM, riparte
+//     sempre da 0 ad ogni boot - la condizione "lastAutoPred_ == 0" in tick() faceva scattare una
+//     ricerca completa subito dopo l'avvio anche quando loadPassesCache() aveva appena caricato
+//     una cache ancora fresca (< 6h). Fix: prepare() inizializza ora lastAutoPred_ con
+//     satcore::predCacheEpoch() quando la cache viene letta con successo, cosi' la ricerca
+//     automatica riparte solo se la cache manca o ha davvero piu' di 6 ore.
+//  3. Cluster: non si collegava da solo quando il WiFi risultava disponibile, serviva sempre
+//     toccare "Connetti" a mano (segnalato dall'utente). Fix: pump() ora ritenta da sola la
+//     connessione (throttle 10s, come connectCluster() stesso) se c'e' rete e l'utente non ha
+//     disconnesso a mano in questa apertura del pannello (nuovo userDisconnected_, azzerato ad
+//     ogni onEnter()).
+// File verificati byte-per-byte sul PC dopo il commit (OLR_Suite_Tab5_RTOS.ino,
+// panels/panel_sat.h, panels/panel_cluster.h). *** Tutto da verificare sull'hardware vero ***.
+//
+// Novita' v2.08-RTOSexp15 (01/12/2026): dopo il primo collegamento vero IC-705 confermato
+// dall'utente (WiFi AP e USB funzionano entrambi, frequenza e waterfall letti), tre richieste:
+//  1. Audio USB per CW Assist (NUOVO). Prima l'audio dell'IC-705 arrivava solo dalla sessione
+//     di rete (WiFi, UDP 50003); via cavo restava solo il microfono del Tab5. Aggiunta una terza
+//     sorgente "USB" (cwassist::SRC_USB, panels/panel_cw.h/cw_assist_audio.h) che legge l'audio
+//     dalla seconda interfaccia USB della radio (classe Audio USB standard, UAC, accanto a quella
+//     CDC-ACM gia' usata per il CI-V) con streaming isocrono scritto da zero in radio_icom705.h
+//     (blocco "AUDIO USB"), stesso principio dell'I/Q USB gia' scritto per la QMX (qmx.h, v1.26) -
+//     a differenza di quello, qui canali/bit/frequenza vengono letti dal descrittore USB della
+//     radio (Format Type, UAC) invece di assunti. Il pulsante "Sorgente" in CW Assist ora cicla
+//     WiFi -> USB (solo se trovata) -> Microfono. *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***:
+//     se l'interfaccia audio e' davvero esposta collegati solo per CI-V, quale formato/frequenza
+//     reale, e se il livello e' comparabile a quello WiFi (vedi commenti nei file citati).
+//  2. Guadagno regolabile su Spettro/Waterfall IC-705 (panels/panel_spectrum.h), segnalato
+//     dall'utente come "troppo basso di livello" dopo averlo visto dal vivo: nuovo controllo +/-
+//     (default 2.0x, range 0.5-6.0x) applicato al byte 0-255 della radio prima di disegnare sia la
+//     traccia che il waterfall - nessuna modifica al protocollo, solo visualizzazione.
+//  3. Bug Cluster "Vai in QRG" (segnalato dall'utente): cambiava la frequenza ma mai il modo, cosi'
+//     uno spot CW a 14025 con la radio su 14250 USB restava in USB. Aggiunto a RadioLink un nuovo
+//     metodo generico setModeFromBandplan(modoDedotto, freqKHz) (radio_link.h, no-op di default),
+//     implementato per l'IC-705 (radio_icom705_link.h): CW resta CW, FT8/DATA vanno in USB
+//     (convenzione universale dei modi digitali), SSB va in LSB sotto i 10 MHz e USB sopra (bandplan
+//     IARU) - *** semplificazione dichiarata ***: non viene acceso il DATA MODE separato della
+//     radio, solo il modo base. panel_cluster.h chiama il nuovo metodo subito dopo la frequenza.
+// Nota (richiesta esplicita dell'utente, stessa conversazione): tutte le interazioni Tab5<->IC-705
+// devono restare possibili sia via WiFi sia via USB. Verificato che Doppler satellitare (sat_doppler.h)
+// e i comandi CAT di Cluster/Log/Spettro usano gia' solo RadioLink::sendCiv()/isConnected(), lo stesso
+// identico meccanismo qualunque sia il trasporto - nessuna modifica necessaria li', l'unica funzione
+// che davvero dipendeva dal trasporto era l'audio (punto 1 sopra). Segnalato anche che il satellite
+// DEMO non compare nella lista Satelliti: il motore (sat_core.h::refreshDemoPassEntry()) lo richiede
+// solo se l'orologio e' sincronizzato (NTP) E il locatore e' impostato e valido in Settaggi (stesso
+// prerequisito del passaggio "Locatore non impostato o non valido" gia' mostrato dal pannello) - non
+// e' un bug di questa sessione, da verificare su hardware vero con locatore/ora effettivamente pronti.
+//
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
 //   - M5GFX      >= 0.3.0
@@ -1447,7 +1506,18 @@ static unsigned long g_lastActivityMs = 0;
 static void wakeDisplay() {
   g_lastActivityMs = millis();
   if (!g_displayAsleep) return;
-  M5.Display.wakeup();
+  // v2.1x fix (01/12/2026, segnalato dall'utente su hardware vero): lo standby
+  // funzionava, ma il risveglio avveniva SOLO da tastiera, mai dal touch. Causa:
+  // M5.Display.sleep() sul pannello MIPI-DSI del Tab5 mette in low-power anche il
+  // controller touch (che condivide alimentazione/reset col pannello), quindi
+  // inputPollTask() non riceve piu' nessun evento da M5.Touch.getDetail() mentre
+  // il display e' "sleep" - il tocco non arriva mai fino al controllo
+  // g_displayAsleep in handleTouch(), che quindi non scatta mai. Gia' previsto nel
+  // commento di exp13 ("se poco affidabile, la sola retroilluminazione spenta
+  // resta comunque un risparmio funzionante"): si toglie Display.sleep()/wakeup()
+  // e si spegne/riaccende SOLO la retroilluminazione (setBrightness), che non
+  // tocca il controller touch - il grosso del risparmio energetico era comunque
+  // il backlight, non il refresh del pannello.
   M5.Display.setBrightness(config.brightness);
   g_displayAsleep = false;
 }
@@ -1456,8 +1526,7 @@ static void sleepDisplayIfIdle() {
   if (g_displayAsleep) return;
   if (config.standbySeconds == 0) return;   // "Mai"
   if (millis() - g_lastActivityMs < (unsigned long) config.standbySeconds * 1000UL) return;
-  M5.Display.setBrightness(0);
-  M5.Display.sleep();
+  M5.Display.setBrightness(0);   // v2.1x: solo backlight, vedi commento in wakeDisplay()
   g_displayAsleep = true;
 }
 

@@ -62,6 +62,10 @@ public:
       potaSotaOnly_ = cfg_.clusterPotaSotaOnly;   // v2.1x
       cfgLoaded_ = true;
     }
+    // v2.1x: ogni volta che si riapre il pannello si da' un'altra possibilita'
+    // al tentativo automatico (vedi pump()), anche se l'utente aveva
+    // disconnesso a mano l'ultima volta.
+    userDisconnected_ = false;
   }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
@@ -84,8 +88,8 @@ public:
     if (editingField_ >= 0) { commitFieldEdit(); return; }
 
     if (hit(x, y, connBtnX_, connBtnY_, connBtnW_, connBtnH_)) {
-      if (client_.connected()) disconnectCluster();
-      else connectCluster();
+      if (client_.connected()) { userDisconnected_ = true; disconnectCluster(); }
+      else { userDisconnected_ = false; connectCluster(); }
       return;
     }
     if (hit(x, y, hostFieldX_, hostFieldY_, 260, 36)) { startFieldEdit(0); return; }
@@ -129,11 +133,23 @@ public:
       // radio sulla frequenza sbagliata.
       selCall_ = filtered[(size_t) row].call;
       selFreqKHz_ = filtered[(size_t) row].freqKHz;
+      selMode_ = filtered[(size_t) row].mode;   // v2.xx: serve a "Vai in QRG" per il modo (vedi sotto)
       return;
     }
 
     if (hit(x, y, qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_) && radio() && radio()->isConnected()) {
-      if (selFreqKHz_ > 0) radio()->setFrequencyHz(selFreqKHz_ * 1000.0);
+      // v2.xx: bug segnalato dall'utente (01/12/2026) - "Vai in QRG"
+      // cambiava solo la frequenza, mai il modo: andando ad es. da 14250
+      // USB a uno spot CW a 14025 la radio restava in USB. Il modo dedotto
+      // dello spot selezionato (deduceMode(), vedi filteredSpots()) viene
+      // ora tradotto in un comando CI-V di modo e mandato SUBITO DOPO la
+      // frequenza (non prima: cambiare modo prima del filtro giusto puo'
+      // dare risultati strani su alcune radio, lo stesso ordine "frequenza
+      // poi modo" usato dal Doppler satellitare in sat_doppler.h).
+      if (selFreqKHz_ > 0) {
+        radio()->setFrequencyHz(selFreqKHz_ * 1000.0);
+        radio()->setModeFromBandplan(selMode_, selFreqKHz_);
+      }
     }
   }
 
@@ -170,9 +186,12 @@ private:
   bool cfgLoaded_ = false; // v2.04: i filtri si caricano da OlrConfig una volta sola
   String selCall_;          // v1.90: spot selezionato, per identita' (vedi onTouch)
   double selFreqKHz_ = 0;
+  String selMode_;          // v2.xx: modo dedotto dello spot selezionato, per "Vai in QRG" (vedi onTouch)
   bool loginSent_ = false;  // v1.90: il nominativo si manda una volta sola per connessione
   unsigned long loginAtMs_ = 0;
   bool shDxSent_ = false;   // v1.90: richiesta "sh/dx 30" inviata (storico spot all'avvio)
+  bool userDisconnected_ = false;      // v2.1x: l'utente ha premuto "Disconnetti" a mano
+  unsigned long lastAutoConnectMs_ = 0; // v2.1x: throttle del tentativo di auto-connessione
   int lastW_ = 1060;
   static constexpr int MAX_ROWS = 12;
   int editingField_ = -1;
@@ -239,6 +258,21 @@ private:
   // prompt di login (euristica: "call" + ":" sulla stessa richiesta) e
   // spezza il resto in righe da passare a parseLine().
   void pump() {
+    // v2.1x fix (01/12/2026, segnalato dall'utente: "non scarica automaticamente
+    // quando ha verificato di avere connessione internet, bisogna premere
+    // Connetti") - prima la connessione al cluster partiva SOLO dal tasto
+    // "Connetti" in onTouch(): se il WiFi si collegava dopo l'apertura del
+    // pannello (o il pannello veniva aperto quando il WiFi non era ancora
+    // pronto), restava disconnesso finche' l'utente non toccava il bottone.
+    // Ora si ritenta da soli, non piu' spesso di ogni 10s (connectCluster()/
+    // client_.connect() puo' bloccare per un paio di secondi se l'host non
+    // risponde) e solo se l'utente non ha disconnesso a mano in questa
+    // sessione del pannello (userDisconnected_, azzerato ad ogni onEnter()).
+    if (!client_.connected() && !userDisconnected_ && WifiMgr::isConnected() &&
+        millis() - lastAutoConnectMs_ > 10000UL) {
+      lastAutoConnectMs_ = millis();
+      connectCluster();
+    }
     if (!client_.connected()) return;
     while (client_.available()) {
       netActivity::markCluster();   // v0.83: per l'iconina "scambio dati" della barra di stato

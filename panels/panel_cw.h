@@ -623,11 +623,14 @@ private:
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(assistOn_ ? "Ferma" : "Avvia", aStartX_ + 40, aRowY_ + 12);
 
-    bool wifiSrc = (cwassist::source() == cwassist::SRC_WIFI);
+    cwassist::Source curSrc = cwassist::source();
+    bool wifiSrc = (curSrc == cwassist::SRC_WIFI);
+    bool usbSrc = (curSrc == cwassist::SRC_USB);
     canvas.fillRoundRect(aSrcX_, aRowY_, aSrcW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString(wifiSrc ? "Sorgente: 705 (WiFi)" : "Sorgente: microfono", aSrcX_ + 10, aRowY_ + 12);
+    const char *srcLabel = wifiSrc ? "Sorgente: 705 (WiFi)" : usbSrc ? "Sorgente: 705 (USB)" : "Sorgente: microfono";
+    canvas.drawString(srcLabel, aSrcX_ + 10, aRowY_ + 12);
 
     canvas.fillRoundRect(aToneX_, aRowY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
@@ -655,13 +658,19 @@ private:
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("Pulisci testo", aClearX_ + 10, y2 + 10);
 
-    // stato collegamento (solo rilevante per la sorgente WiFi)
+    // stato collegamento (rilevante per le sorgenti 705, WiFi o USB)
     canvas.setTextSize(Theme::TXT_SMALL);
     if (wifiSrc) {
       bool connected = radio_ && radio_->isConnected();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
       canvas.drawString(connected ? "IC-705 collegata - audio in arrivo via WiFi"
                                    : "IC-705 non collegata (vedi Settaggi) - niente audio",
+                         20, aRowY_ + 112);
+    } else if (usbSrc) {
+      bool connected = radio_ && radio_->isConnected() && radio_->usbAudioAvailable();
+      canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
+      canvas.drawString(connected ? "IC-705 collegata - audio in arrivo via USB (*** da verificare ***)"
+                                   : "IC-705 non collegata via USB o audio USB non trovato - niente audio",
                          20, aRowY_ + 112);
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -1306,8 +1315,15 @@ private:
     assistOn_ = cwassist::start(cwassist::source());
   }
 
+  // Cicla WiFi -> USB -> Microfono -> WiFi... L'opzione USB viene saltata
+  // se l'ultima connessione non ha trovato l'interfaccia audio della radio
+  // (cwassist::usbAvailable(), v2.xx) - niente da mostrare se non c'e'.
   void toggleSource() {
-    cwassist::Source next = (cwassist::source() == cwassist::SRC_WIFI) ? cwassist::SRC_MIC : cwassist::SRC_WIFI;
+    cwassist::Source cur = cwassist::source();
+    cwassist::Source next = (cur == cwassist::SRC_WIFI) ? cwassist::SRC_USB
+                           : (cur == cwassist::SRC_USB)  ? cwassist::SRC_MIC
+                                                          : cwassist::SRC_WIFI;
+    if (next == cwassist::SRC_USB && !cwassist::usbAvailable()) next = cwassist::SRC_MIC;
     if (assistOn_) assistOn_ = cwassist::start(next); // cambia sorgente "a caldo"
     else cwassist::setSource(next); // solo memorizzata, l'hardware parte al prossimo Avvia
   }

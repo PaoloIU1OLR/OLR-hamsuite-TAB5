@@ -107,6 +107,16 @@ public:
     return cfg_.mode == icom705::MODE_USB ? "USB" : "WiFi";
   }
 
+  // Audio USB per CW Assist (v2.xx): disponibile solo se collegati via USB
+  // e se all'ultima connessione e' stata trovata l'interfaccia audio UAC
+  // della radio (vedi blocco "AUDIO USB" in radio_icom705.h). cw_assist_
+  // audio.h usa questi per mostrare/abilitare l'opzione "Sorgente: USB" e
+  // per avviare/fermare davvero lo streaming isocrono.
+  bool usbAudioAvailable() const { return icom705::usbAudioAvailable(); }
+  bool usbAudioEnabled() const { return icom705::usbAudioEnabled(); }
+  void requestUsbAudio(bool on) { icom705::requestUsbAudio(on); }
+  uint32_t usbAudioSampleRateHz() const { return icom705::usbAudioSampleRateHz(); }
+
   void update() override {
     uint8_t f[icom705::CIV_MAX], len;
     while (icom705::recvCiv(f, len)) {
@@ -254,6 +264,27 @@ public:
     uint8_t frame[10] = {0xFE, 0xFE, civAddr_, myAddr_, 0x26,
                           (uint8_t)(selected ? 0x00 : 0x01), mode, data, fil, 0xFD};
     return icom705::sendCiv(frame, sizeof(frame));
+  }
+
+  // v2.xx: implementazione per RadioLink::setModeFromBandplan() - vedi
+  // radio_link.h per il perche'. Traduce il modo "dedotto" dal Cluster
+  // (ClusterPanel::deduceMode(): "CW"/"FT8"/"DATA"/"SSB") in un comando di
+  // modo CI-V sul VFO selezionato, secondo la convenzione di bandplan piu'
+  // comune: CW resta CW; i modi digitali (FT8/DATA) vanno in USB a
+  // prescindere dalla banda (convenzione universale, anche sotto i 10 MHz);
+  // SSB va in LSB sotto i 10 MHz e in USB sopra, come da bandplan IARU.
+  // *** Semplificazione dichiarata ***: non viene acceso il DATA MODE
+  // separato della radio (comando CI-V 0x1A 0x06, filtro dati dedicato) -
+  // solo il modo base, sufficiente per ascoltare/operare FT8 in USB. Un
+  // modo non riconosciuto (stringa vuota o diversa dalle quattro note) non
+  // manda nessun comando, per non rischiare di impostare un modo a caso.
+  bool setModeFromBandplan(const String &deducedMode, double freqKHz) override {
+    uint8_t m;
+    if (deducedMode == "CW") m = 0x03;
+    else if (deducedMode == "FT8" || deducedMode == "DATA") m = 0x01;      // USB per i modi digitali
+    else if (deducedMode == "SSB") m = (freqKHz < 10000.0) ? 0x00 : 0x01;  // LSB sotto i 10 MHz, USB sopra
+    else return false;
+    return setModeVfo(true, m, 0, 1);
   }
   // v: 0x00 simplex, 0x01 split acceso, 0x10 "niente DUP-/DUP+" (comando
   // CI-V 0x0F) - stessa sequenza della Cardputer per spegnere il

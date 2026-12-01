@@ -1,7 +1,8 @@
 // cw_assist_audio.h - sorgenti audio per CW Assist, PORTATE dalla OLR
 // Suite Cardputer v2.8 (cwassist.h, sezione "AUDIO"): un anello comune a
-// 8 kHz riempito o dall'audio di rete dell'IC-705 (WiFi, 48 kHz) o dal
-// microfono del Tab5, poi letto dal decoder (cw_decoder.h).
+// 8 kHz riempito dall'audio di rete dell'IC-705 (WiFi, 48 kHz), dall'audio
+// USB della stessa radio (v2.xx, NUOVO - vedi sotto) o dal microfono del
+// Tab5, poi letto dal decoder (cw_decoder.h).
 //
 // *** Cosa e' stato portato pari pari (indipendente dall'hardware) ***
 // - L'anello (ring buffer) e la logica di riduzione a 8 kHz (Decim6, da
@@ -20,6 +21,18 @@
 // (M5.Mic.config/begin/record), senza toccare registri - il guadagno
 // resta quello di fabbrica finche' non si verifica sul Tab5 reale se va
 // corretto (e con quale API/registro, da scoprire quando arriva).
+//
+// *** Sorgente USB (v2.xx, NUOVA, richiesta esplicita dell'utente dopo il
+// primo collegamento vero) *** Prima l'audio dell'IC-705 arrivava solo
+// dalla sessione di rete (WiFi); collegati via cavo restava solo il
+// microfono del Tab5. L'interfaccia audio USB (UAC) vera e propria vive in
+// radio_icom705.h (blocco "AUDIO USB", streaming isocrono come l'I/Q della
+// QMX, vedi qmx.h) - qui si usa esattamente lo stesso sink (g_audioSink)
+// gia' condiviso con il WiFi: a valle (anello + decimatore) il trasporto e'
+// trasparente. L'unica differenza reale e' la frequenza di campionamento,
+// letta dal descrittore USB della radio invece di assunta fissa a 48 kHz
+// (vedi icom705::usbAudioSampleRateHz()) - *** DA VERIFICARE AL PRIMO
+// COLLEGAMENTO VERO insieme al resto del blocco "AUDIO USB" ***.
 #pragma once
 #include <M5Unified.h>
 #include "cw_decoder.h"
@@ -27,7 +40,7 @@
 
 namespace cwassist {
 
-enum Source { SRC_WIFI = 0, SRC_MIC = 1 };
+enum Source { SRC_WIFI = 0, SRC_MIC = 1, SRC_USB = 2 };
 
 // ---------------------------------------------------------------------------
 //  Anello a 8 kHz (come sul Cardputer: ~0.5 s di margine)
@@ -79,6 +92,55 @@ static void wifiStart() {
   icom705::setAudioSink(wifiAudioSink);
 }
 static void wifiStop() { wifiSinkOn = false; }
+
+// ---------------------------------------------------------------------------
+//  Sorgente 3: audio USB dell'IC-705 (v2.xx, NUOVO - vedi nota in testa al
+//  file). Riusa lo stesso decimatore/sink della sorgente WiFi (il formato a
+//  valle, PCM mono, e' lo stesso): cambia solo la frequenza di
+//  campionamento, letta dal descrittore USB della radio invece che fissa.
+// ---------------------------------------------------------------------------
+static cwdec::Decim6 decUsb;
+static volatile bool usbSinkOn = false;
+static int usbDecFactor = 6;   // impostato da usbStart() in base alla frequenza reale della radio
+
+static void usbAudioSink(const int16_t *p, int n) { // chiamata dal task USB (vedi radio_icom705.h)
+  if (!usbSinkOn) return;
+  int16_t o[96];
+  // a differenza del WiFi (fattore fisso 6, blocco di ingresso fisso 480), qui
+  // il fattore di riduzione varia con la frequenza reale della radio: il
+  // blocco di ingresso va limitato di conseguenza, altrimenti con un fattore
+  // piccolo (frequenza USB vicina a 8 kHz) l'uscita potrebbe superare o[96].
+  int maxIn = usbDecFactor * 90;
+  if (maxIn > 480) maxIn = 480;
+  if (maxIn < usbDecFactor) maxIn = usbDecFactor;
+  while (n > 0) {
+    int c = n > maxIn ? maxIn : n;
+    int m = decUsb.process(p, c, o);
+    ringPush(o, m);
+    p += c; n -= c;
+  }
+}
+
+static void usbStart() {
+  uint32_t rate = icom705::usbAudioSampleRateHz();
+  if (rate < 8000 || rate > 96000) rate = 48000;   // valore di fabbrica se il descrittore non torna nulla di sensato
+  int factor = (int) ((rate + 4000) / 8000);
+  if (factor < 1) factor = 1;
+  if (factor > 8) factor = 8;   // stesso limite gia' usato per il microfono (micStart())
+  usbDecFactor = factor;
+  decUsb.begin(factor, (float) rate);
+  usbSinkOn = true;
+  icom705::setAudioSink(usbAudioSink);
+  icom705::requestUsbAudio(true);
+}
+static void usbStop() {
+  icom705::requestUsbAudio(false);
+  usbSinkOn = false;
+}
+
+// true se l'ultima connessione USB ha trovato l'interfaccia audio della
+// radio - per mostrare/nascondere l'opzione nel pannello (vedi panel_cw.h).
+static bool usbAvailable() { return icom705::usbAudioAvailable(); }
 
 // ---------------------------------------------------------------------------
 //  Sorgente 2: microfono del Tab5 (API generica M5Unified - *** DA
@@ -179,14 +241,16 @@ static void setSource(Source src) { curSource = src; }
 
 static bool start(Source src) {
   curSource = src;
-  if (src == SRC_WIFI) { micStop(); wifiStart(); running = true; return true; }
-  wifiStop();
+  if (src == SRC_WIFI) { micStop(); usbStop(); wifiStart(); running = true; return true; }
+  if (src == SRC_USB)  { micStop(); wifiStop(); usbStart(); running = true; return true; }
+  wifiStop(); usbStop();
   running = micStart();
   return running;
 }
 
 static void stop() {
   wifiStop();
+  usbStop();
   micStop();
   running = false;
 }

@@ -827,9 +827,140 @@ static bool usbFindCdc(const usb_config_desc_t* cfg) {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+//  AUDIO USB (ingresso audio per CW Assist dalla porta audio della radio) -
+//  NUOVO: prima la sola USB disponibile era quella CI-V (sopra); l'utente ha
+//  verificato che frequenza/waterfall funzionano anche via USB, e chiede ora
+//  l'audio sullo stesso cavo per CW Assist (prima solo WiFi/microfono, vedi
+//  cw_assist_audio.h). L'IC-705 via cavo si presenta come dispositivo USB
+//  composito: la porta seriale CDC-ACM gia' usata sopra per il CI-V, PIU'
+//  una seconda interfaccia USB Audio Class (UAC 1.0) standard che porta
+//  l'audio ricevuto demodulato - stesso principio dello streaming isocrono
+//  gia' scritto per l'I/Q della QMX (vedi "I/Q USB" in qmx.h), ma qui audio
+//  normale mono/stereo invece di campioni I/Q grezzi. A differenza di
+//  usbFindIq() (che assume il formato perche' il solo dato noto a priori e'
+//  il comando CAT "Q9"), qui canali/risoluzione/frequenza vengono letti dal
+//  descrittore Format Type (UAC 1.0, CS_INTERFACE sottotipo 0x02) invece di
+//  essere assunti.
+//  *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun hardware
+//  disponibile per scriverlo): se questa interfaccia audio e' davvero
+//  presente quando il 705 e' collegato solo per CI-V/dati (non e' escluso
+//  serva un settaggio nel menu USB/AUDIO della radio); quale alt-setting
+//  scegliere se ce ne sono piu' di una valida (qui si prende quella con la
+//  banda (wMaxPacketSize) maggiore, assumendo sia l'audio "pieno" e non una
+//  eventuale modalita' ridotta); se il livello arriva gia' comparabile a
+//  quello WiFi o va applicato un guadagno software come per il microfono.
+static volatile bool     g_usbAudAvail     = false;  // interfaccia Audio trovata su questo dispositivo
+static volatile bool     g_usbAudRequested = false;  // richiesto da cw_assist_audio.h (vedi requestUsbAudio())
+static volatile bool     g_usbAudEnabled   = false;  // transfer isocroni davvero in volo
+static uint8_t  s_audIntf = 0, s_audAlt = 0, s_audEp = 0;
+static uint16_t s_audMps = 0;
+static uint8_t  s_audChannels = 1, s_audBitRes = 16;
+static uint32_t s_audSampleRateHz = 48000;
+static bool     s_audClaimed = false;
+static const int AUD_XFERS = 3, AUD_PKTS = 4;
+static usb_transfer_t *s_audXfer[AUD_XFERS] = {nullptr, nullptr, nullptr};
+
+// Ricevuto un blocco di pacchetti isocroni: estrae il primo canale (se
+// stereo) a 16 bit e lo passa al sink comune (lo stesso usato per l'audio
+// WiFi, vedi g_audioSink/AudioSink sopra) - a CW Assist non interessa il
+// trasporto, solo il flusso PCM. *** Formati diversi da 16 bit non sono
+// decodificati (vedi usbFindAudio: scartati a priori) ***.
+static void usbAudioXferDone(usb_transfer_t *t) {
+    if (g_usbAudEnabled && t->status == USB_TRANSFER_STATUS_COMPLETED && g_audioSink) {
+        int bytesPerFrame = 2 * (s_audChannels ? s_audChannels : 1);
+        for (int k = 0; k < t->num_isoc_packets; k++) {
+            int n = t->isoc_packet_desc[k].actual_num_bytes;
+            if (n <= 0) continue;
+            const uint8_t *d = t->data_buffer + k * s_audMps;
+            int frames = n / bytesPerFrame;
+            if (frames <= 0) continue;
+            static int16_t mono[1024];
+            int m = frames;
+            if (m > 1024) m = 1024;
+            for (int i = 0; i < m; i++) {
+                const uint8_t* s = d + i * bytesPerFrame;
+                mono[i] = (int16_t) (s[0] | (s[1] << 8));   // primo canale, 16 bit little-endian
+            }
+            g_audioSink(mono, m);
+        }
+    }
+    if (g_usbAudEnabled && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
+        t->num_bytes = s_audMps * AUD_PKTS;
+        for (int k = 0; k < AUD_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_audMps;
+        usb_host_transfer_submit(t);
+    }
+}
+
+// Cerca, nello STESSO descrittore di configurazione gia' letto da
+// usbFindCdc() sopra, un'interfaccia Audio Streaming (classe 0x01) con un
+// endpoint isocrono IN a banda non nulla, leggendo dal descrittore Format
+// Type (CS_INTERFACE, sottotipo 0x02, tipo TYPE_I) canali/bit/frequenza
+// reali della radio - l'alt-setting 0 di UAC e' quasi sempre "zero banda"
+// (stream spento) e viene scartata dal confronto sulla banda massima.
+static bool usbFindAudio(const usb_config_desc_t* cfg) {
+    const uint8_t* p = (const uint8_t*)cfg; int total = cfg->wTotalLength;
+    int curIntf = -1, curAlt = -1, curClass = -1, curSub = -1;
+    uint8_t curCh = 1, curBits = 16; uint32_t curRate = 48000;
+    uint8_t bestIntf = 0, bestAlt = 0, bestEp = 0; uint16_t bestMps = 0;
+    uint8_t bestCh = 1, bestBits = 16; uint32_t bestRate = 48000;
+    for (int off = 0; off + 2 <= total; off += p[off]) {
+        uint8_t len = p[off], type = p[off + 1]; if (len < 2) break;
+        if (type == 0x04 && off + 9 <= total) {                 // interfaccia standard
+            curIntf = p[off + 2]; curAlt = p[off + 3]; curClass = p[off + 5]; curSub = p[off + 6];
+        } else if (type == 0x24 && curClass == 0x01 && curSub == 0x02 /* AS, FORMAT_TYPE */
+                   && len >= 8 && p[off + 3] == 0x01 /* TYPE_I: PCM */) {
+            curCh = p[off + 4];
+            curBits = p[off + 6];
+            if (len >= 11) curRate = (uint32_t) p[off + 8] | ((uint32_t) p[off + 9] << 8) | ((uint32_t) p[off + 10] << 16);
+        } else if (type == 0x05 && off + 7 <= total && curClass == 0x01 /* AUDIO */ && curBits == 16) {
+            uint8_t addr = p[off + 2], attr = p[off + 3] & 0x03;
+            uint16_t m = p[off + 4] | (p[off + 5] << 8);
+            if (attr == 0x01 && (addr & 0x80) && m > bestMps) {       // isocrono, IN, banda massima vista finora
+                bestIntf = (uint8_t) curIntf; bestAlt = (uint8_t) curAlt; bestEp = addr; bestMps = m;
+                bestCh = curCh; bestBits = curBits; bestRate = curRate;
+            }
+        }
+    }
+    if (bestMps == 0) return false;
+    s_audIntf = bestIntf; s_audAlt = bestAlt; s_audEp = bestEp; s_audMps = bestMps;
+    s_audChannels = bestCh; s_audBitRes = bestBits; s_audSampleRateHz = bestRate ? bestRate : 48000;
+    return true;
+}
+
+// Avvia/ferma davvero lo streaming isocrono - chiamate SOLO da dentro
+// usbTask() (stessa disciplina "un solo task possiede il client USB" gia'
+// documentata per l'I/Q della QMX, vedi qmx.h/piano).
+static bool usbAudioStart() {
+    if (!s_usbDev || !s_usbClient || !g_usbAudAvail) return false;
+    if (!s_audClaimed) {
+        if (usb_host_interface_claim(s_usbClient, s_usbDev, s_audIntf, s_audAlt) != ESP_OK) return false;
+        s_audClaimed = true;
+    }
+    for (int i = 0; i < AUD_XFERS; i++) {
+        if (!s_audXfer[i]) {
+            if (usb_host_transfer_alloc(s_audMps * AUD_PKTS, AUD_PKTS, &s_audXfer[i]) != ESP_OK) return false;
+        }
+        usb_transfer_t* t = s_audXfer[i];
+        t->device_handle = s_usbDev;
+        t->bEndpointAddress = s_audEp;
+        t->callback = usbAudioXferDone;
+        t->num_bytes = s_audMps * AUD_PKTS;
+        for (int k = 0; k < AUD_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_audMps;
+        g_usbAudEnabled = true;             // va messo a true PRIMA di submit: il callback lo controlla
+        if (usb_host_transfer_submit(t) != ESP_OK) { g_usbAudEnabled = false; return false; }
+    }
+    return true;
+}
+
+static void usbAudioStop() { g_usbAudEnabled = false; }
+
 static void usbCloseDevice() {
     if (s_usbIn) { usb_host_endpoint_halt(s_usbDev, s_usbEpIn); usb_host_endpoint_flush(s_usbDev, s_usbEpIn); usb_host_endpoint_clear(s_usbDev, s_usbEpIn); }
     for (int i = 0; i < 20; i++) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(5));
+    if (s_audClaimed && s_usbDev) { usb_host_interface_release(s_usbClient, s_usbDev, s_audIntf); s_audClaimed = false; }
+    for (int i = 0; i < AUD_XFERS; i++) if (s_audXfer[i]) { usb_host_transfer_free(s_audXfer[i]); s_audXfer[i] = nullptr; }
+    g_usbAudEnabled = false; g_usbAudRequested = false; g_usbAudAvail = false;
     if (s_usbDev) {
         usb_host_interface_release(s_usbClient, s_usbDev, s_usbIntfData);
         usb_host_device_close(s_usbClient, s_usbDev);
@@ -880,6 +1011,7 @@ static void usbTask(void*) {
             if (usb_host_get_device_descriptor(h, &dd) == ESP_OK &&
                 usb_host_get_active_config_descriptor(h, &cd) == ESP_OK && usbFindCdc(cd)) {
                 s_usbDev = h;
+                g_usbAudAvail = usbFindAudio(cd);    // interfaccia audio UAC, se presente (CW Assist via USB)
                 if (dd->idVendor == 0x0C26) strcpy(g_radioName, dd->idProduct == 0x0036 ? "IC-705" : "Icom");
                 else strcpy(g_radioName, "USB");
                 ok = true;
@@ -928,6 +1060,12 @@ static void usbTask(void*) {
             s_usbOut->callback = usbOutDone;
             s_usbOutBusy = true;
             if (usb_host_transfer_submit(s_usbOut) != ESP_OK) s_usbOutBusy = false;
+        }
+        // Audio USB per CW Assist: avvia/ferma lo streaming isocrono solo
+        // quando richiesto da cw_assist_audio.h (stessa disciplina "solo
+        // questo task tocca il client USB" di iqStart()/iqStop() in qmx.h).
+        if (g_usbAudRequested != g_usbAudEnabled) {
+            if (g_usbAudRequested) usbAudioStart(); else usbAudioStop();
         }
     }
     if (s_usbGone && !g_stop) fail(E_LOST);
@@ -1058,6 +1196,9 @@ static bool start(const Config& c) {
         if (xTaskCreatePinnedToCore(usbTask, "ic705usb", 6144, nullptr, 2, &g_task, 1) != pdPASS) { g_task = nullptr; fail(E_USB_INSTALL); return false; }
         return true;
     }
+    // In WiFi (AP/rete) niente interfaccia USB da offrire: evita che un
+    // residuo della sessione USB precedente risulti ancora "disponibile".
+    g_usbAudAvail = false; g_usbAudRequested = false; g_usbAudEnabled = false;
     if (!c.user[0]) { fail(E_NO_USER); return false; }
     if (c.mode == MODE_AP && !c.ssid[0]) { fail(E_NO_SSID); return false; }
     if (!g_txq) g_txq = xQueueCreate(8, 1 + CIV_MAX);
@@ -1074,6 +1215,18 @@ static void stop() { g_stop = true; }
 static void setAudioSink(AudioSink f) { g_audioSink = f; }
 static bool audioReady() { return g_audReady; }
 static void setAppName(const char* n) { g_appName = n; }
+
+// Audio USB (CW Assist, v2.xx - vedi blocco "AUDIO USB" sopra): richiesta
+// non bloccante, letta solo dentro usbTask() (vale solo in MODE_USB - in
+// WiFi l'audio arriva gia' dalla sessione di rete, vedi handleAudioRx()).
+// cw_assist_audio.h chiama requestUsbAudio(true/false) e registra lo stesso
+// setAudioSink() usato per il WiFi: a valle (decoder CW) il trasporto e'
+// trasparente, cambia solo chi riempie il buffer PCM.
+static void requestUsbAudio(bool on) { g_usbAudRequested = on; }
+static bool usbAudioAvailable()   { return g_usbAudAvail; }
+static bool usbAudioEnabled()     { return g_usbAudEnabled; }
+static uint32_t usbAudioSampleRateHz() { return s_audSampleRateHz; }
+static uint8_t  usbAudioChannels()     { return s_audChannels; }
 
 static bool ready() { return g_state == ST_READY; }
 

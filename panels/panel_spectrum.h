@@ -67,6 +67,7 @@ public:
 
     bool connected = icom_ && icom_->isConnected();
     drawToggle(canvas, connected);
+    drawGainControl(canvas);
 
     canvas.setTextSize(Theme::TXT_SMALL);
     if (!connected) {
@@ -130,7 +131,15 @@ public:
       scopeOn_ = !scopeOn_;
       icom_->setScopeOn(scopeOn_);
       if (scopeOn_ && waterfall_.getBuffer()) waterfall_.fillScreen(Theme::COL_PANEL_BG);
+      return;
     }
+    // v2.xx: guadagno traccia/waterfall regolabile - richiesto dall'utente
+    // dopo il primo collegamento vero ("il waterfall va alzato un po' di
+    // livello"): il byte 0-255 che arriva dalla radio (vedi nota a inizio
+    // file, mai confermato il significato esatto) viene semplicemente
+    // moltiplicato prima di disegnare, non e' un problema del protocollo.
+    if (hit(x, y, gainMinusX_, gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ - 0.25f); return; }
+    if (hit(x, y, gainPlusX_, gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ + 0.25f); return; }
   }
 
 private:
@@ -151,8 +160,30 @@ private:
 
   static constexpr int toggleX_ = 900, toggleY_ = 20, toggleW_ = 200, toggleH_ = 40;
 
+  // v2.xx: guadagno applicato al livello 0-255 prima di disegnare traccia e
+  // waterfall - di fabbrica a 2.0 (invece di 1.0) perche' il livello grezzo
+  // della radio e' risultato troppo basso graficamente al primo collegamento
+  // vero (segnalazione dell'utente, 01/12/2026). Regolabile +/- 0.25, range
+  // 0.5-6.0 - *** valori scelti a occhio, da affinare sul campo ***.
+  float gain_ = 2.0f;
+  static constexpr int gainY_ = 70, gainBtnW_ = 40, gainBtnH_ = 36;
+  static constexpr int gainMinusX_ = 900, gainPlusX_ = 1060;
+
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
+  }
+
+  void setGain(float g) {
+    if (g < 0.5f) g = 0.5f;
+    if (g > 6.0f) g = 6.0f;
+    gain_ = g;
+  }
+
+  // Applica il guadagno e satura a 255 - usata sia dalla traccia che dal
+  // waterfall, cosi' restano sempre coerenti tra loro.
+  uint8_t gained(uint8_t raw) const {
+    int v = (int) (raw * gain_ + 0.5f);
+    return (uint8_t) (v > 255 ? 255 : (v < 0 ? 0 : v));
   }
 
   void drawToggle(M5Canvas &canvas, bool connected) {
@@ -161,6 +192,18 @@ private:
     canvas.setTextColor(connected ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(scopeOn_ ? "Spegni scope" : "Accendi scope", toggleX_ + 14, toggleY_ + 12);
+  }
+
+  void drawGainControl(M5Canvas &canvas) {
+    canvas.fillRoundRect(gainMinusX_, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(gainPlusX_, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("-", gainMinusX_ + 16, gainY_ + 8);
+    canvas.drawString("+", gainPlusX_ + 14, gainY_ + 8);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    String lbl = "Guadagno " + String(gain_, 2) + "x";
+    canvas.drawCenterString(lbl, gainMinusX_ + gainBtnW_ + (gainPlusX_ - gainMinusX_ - gainBtnW_) / 2, gainY_ + 8);
   }
 
   // Legge l'ultimo sweep arrivato (se nuovo) e aggiorna il buffer locale +
@@ -179,7 +222,7 @@ private:
     for (int x = 0; x < WF_W; x++) {
       int bin = (x * g_rawLen_) / WF_W;
       if (bin >= g_rawLen_) bin = g_rawLen_ - 1;
-      waterfall_.drawPixel(x, 0, wfColor(g_raw_[bin]));
+      waterfall_.drawPixel(x, 0, wfColor(gained(g_raw_[bin])));
     }
   }
 
@@ -242,7 +285,7 @@ private:
     for (int sx = 0; sx < w; sx++) {
       int bin = (sx * g_rawLen_) / w;
       if (bin >= g_rawLen_) bin = g_rawLen_ - 1;
-      int lvl = g_raw_[bin];                      // 0-255, *** DA VERIFICARE: vedi nota a inizio file ***
+      int lvl = gained(g_raw_[bin]);               // 0-255 dopo il guadagno regolabile (vedi gain_)
       int py = y + h - 1 - (lvl * (h - 1) / 255);
       if (prevX >= 0) canvas.drawLine(x + prevX, prevY, x + sx, py, Theme::COL_ACCENT);
       prevX = sx; prevY = py;
