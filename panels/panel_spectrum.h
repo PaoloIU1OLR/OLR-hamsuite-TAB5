@@ -42,11 +42,13 @@ public:
   const char *name() const override { return "Spettro IC-705"; }
 
   void onEnter() override {
-    if (!waterfall_.getBuffer()) {
-      waterfall_.setColorDepth(16);
-      waterfall_.createSprite(WF_W, WF_H);
-    }
-    if (waterfall_.getBuffer()) waterfall_.fillScreen(Theme::COL_PANEL_BG);
+    // v2.08-RTOSexp16: lo sprite del waterfall ora si crea/ridimensiona
+    // dinamicamente in draw() -> ensureWaterfall(), per usare tutta la
+    // larghezza disponibile dello schermo invece della vecchia risoluzione
+    // interna fissa 480x220 (richiesta utente: "va alzato un po' di
+    // livello... estenderlo alla larghezza della pagina disponibile").
+    // Qui si resetta solo lo stato: lo sprite vero e proprio viene creato
+    // al primo draw() con le dimensioni reali del canvas.
     lastSeq_ = 0;
   }
 
@@ -81,25 +83,43 @@ public:
       return;
     }
 
-    pollScope();
-
     int plotX = 20, plotY = 108;
-    int plotW = canvas.width() - 40;
-    if (plotW > WF_W) plotW = WF_W;         // niente stiramento oltre la risoluzione interna
     int plotH = 150;
+
+    // v2.08-RTOSexp16: largezza disponibile sul canvas - prima il grafico e
+    // il waterfall erano forzati a un massimo fisso di 480px (risoluzione
+    // interna dello sprite) anche su schermi molto piu' larghi, lasciando
+    // uno spazio vuoto enorme. Richiesta utente: usare tutta la larghezza
+    // disponibile. La colonna elenco spot a destra (v1.80) resta, ma solo
+    // se avanza spazio sufficiente (>= 260px) dopo aver dato la priorita'
+    // al grafico/waterfall; altrimenti il grafico prende tutta la pagina e
+    // l'elenco testuale si nasconde (gli spot restano comunque visibili
+    // come overlay sul grafico e, novita', sul waterfall stesso).
+    int availW = canvas.width() - 40;
+    const int kListColW = 260, kListGap = 20;
+    bool showList = (cluster_ != nullptr) && (availW - kListColW - kListGap >= 400);
+    int plotW = showList ? (availW - kListColW - kListGap) : availW;
+
+    int wfY = plotY + plotH + 14;
+    int wfH = canvas.height() - wfY - 10;
+    // ensureWaterfall()/pollScope() prima di disegnare: il secondo scrive la
+    // nuova riga nello sprite usando le dimensioni correnti (waterfall_.width()),
+    // quindi lo sprite va (ri)creato con la larghezza giusta per prima.
+    ensureWaterfall(plotW, wfH);
+    pollScope();
 
     drawFreqAxis(canvas, plotX, plotY - 18, plotW);
     drawSpectrumLine(canvas, plotX, plotY, plotW, plotH);
     drawOverlaySpots(canvas, plotX, plotY, plotW, plotH);
 
-    int wfY = plotY + plotH + 14;
-    int wfH = canvas.height() - wfY - 10;
     if (wfH > 20 && waterfall_.getBuffer()) {
-      // Risoluzione interna fissa (WF_W x WF_H): si incolla cosi' com'e',
-      // senza stirarla - quel che non entra nell'area disponibile viene
-      // semplicemente ritagliato dal canvas di destinazione (piu' largo o
-      // piu' basso di WF_W/WF_H a seconda di rotazione/doppio-pannello).
       waterfall_.pushSprite(&canvas, plotX, wfY);
+      // v2.08-RTOSexp16: spot Cluster sovrapposti anche sul waterfall
+      // (richiesta utente), non solo sulla linea spettro sopra - disegnati
+      // ogni draw() direttamente sul canvas (non dentro lo sprite che
+      // scorre), cosi' restano fissi come riga di riferimento in cima al
+      // waterfall invece di scorrere via col tempo.
+      drawWaterfallSpotMarkers(canvas, plotX, wfY, plotW, wfH);
     }
 
     // v1.80: elenco spot Cluster accanto allo spettro, a destra - richiesto
@@ -108,11 +128,9 @@ public:
     // solo quelli dentro lo span corrente), qui si vede anche l'elenco
     // testuale completo (ultimi spot, qualunque frequenza). Sola lettura di
     // cluster_->spots() - nessuna logica nuova, nessuna modifica al Cluster.
-    // Lo spazio usato e' esattamente quello che restava vuoto a destra del
-    // plot/waterfall (entrambi limitati a WF_W=480px, vedi nota sopra).
-    int listX = plotX + plotW + 24;
-    int listW = canvas.width() - listX - 20;
-    if (listW > 160) {
+    if (showList) {
+      int listX = plotX + plotW + kListGap;
+      int listW = canvas.width() - listX - 20;
       drawSpotList(canvas, listX, plotY - 18, listW, (wfY + wfH) - (plotY - 18));
     }
 
@@ -148,11 +166,29 @@ private:
   bool scopeOn_ = false;
   uint32_t lastSeq_ = 0;
 
-  // Risoluzione interna del waterfall - indipendente dalla rotazione/
-  // modalita' doppio-pannello dello schermo: si disegna sempre a questa
-  // risoluzione e si ritaglia (non si stira) nell'area disponibile.
-  static const int WF_W = 480, WF_H = 220;
+  // v2.08-RTOSexp16: lo sprite del waterfall viene (ri)creato alla
+  // larghezza/altezza reali dell'area disponibile (vedi ensureWaterfall()),
+  // non piu' a una risoluzione interna fissa 480x220 - cosi' si usa tutta
+  // la larghezza della pagina invece di ritagliare. Si ridimensiona solo
+  // quando le dimensioni cambiano davvero (rotazione/doppio-pannello), non
+  // ad ogni frame. Limite di sicurezza per non sprecare PSRAM se il canvas
+  // fosse enorme (non il caso sul Tab5, 1280px, ma per prudenza).
+  static const int WF_MAX_W = 1600, WF_MAX_H = 600;
+  int curWfW_ = 0, curWfH_ = 0;
   M5Canvas waterfall_{};
+
+  void ensureWaterfall(int w, int h) {
+    if (w < 20) w = 20;
+    if (h < 20) h = 20;
+    if (w > WF_MAX_W) w = WF_MAX_W;
+    if (h > WF_MAX_H) h = WF_MAX_H;
+    if (w == curWfW_ && h == curWfH_ && waterfall_.getBuffer()) return;
+    waterfall_.deleteSprite();
+    waterfall_.setColorDepth(16);
+    waterfall_.createSprite(w, h);
+    curWfW_ = w; curWfH_ = h;
+    if (waterfall_.getBuffer()) waterfall_.fillScreen(Theme::COL_PANEL_BG);
+  }
 
   static const int RAW_MAX = icom705::SCOPE_MAX;
   uint8_t g_raw_[RAW_MAX];
@@ -218,9 +254,10 @@ private:
     if (g_rawLen_ <= 0 || !waterfall_.getBuffer()) return;
 
     // *** DA VERIFICARE: verso di scroll() - vedi nota a inizio file ***
+    int w = waterfall_.width();
     waterfall_.scroll(0, 1);
-    for (int x = 0; x < WF_W; x++) {
-      int bin = (x * g_rawLen_) / WF_W;
+    for (int x = 0; x < w; x++) {
+      int bin = (x * g_rawLen_) / w;
       if (bin >= g_rawLen_) bin = g_rawLen_ - 1;
       waterfall_.drawPixel(x, 0, wfColor(gained(g_raw_[bin])));
     }
@@ -346,6 +383,29 @@ private:
       canvas.setTextColor(col);
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString(s.call, sx - 10, y - 24);
+    }
+  }
+
+  // v2.08-RTOSexp16: stessa idea di drawOverlaySpots() ma per il waterfall -
+  // richiesta utente ("aggiungere gli spot che compaiano sul waterfall").
+  // Disegnata ogni draw() sopra allo sprite appena incollato (non dentro lo
+  // sprite stesso, che scorre verso il basso nel tempo): un marcatore nello
+  // sprite verrebbe "trascinato giu'" dal prossimo scroll() e sparirebbe
+  // nel giro di una riga, mentre qui resta un riferimento fisso in cima al
+  // waterfall, riallineato automaticamente ad ogni frame alla frequenza
+  // corrente dello spot (utile se cambia lo span della radio).
+  void drawWaterfallSpotMarkers(M5Canvas &canvas, int x, int y, int w, int h) {
+    if (!cluster_) return;
+    double lo, hi;
+    if (!currentSpan(lo, hi)) return;
+    int tickH = 10;
+    if (tickH > h) tickH = h;
+    for (const ClusterSpot &s : cluster_->spots()) {
+      double hz = s.freqKHz * 1000.0;
+      if (hz < lo || hz > hi) continue;
+      int sx = x + (int) (((hz - lo) / (hi - lo)) * w);
+      uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_ACCENT);
+      canvas.fillTriangle(sx, y + tickH, sx - 4, y, sx + 4, y, col);
     }
   }
 };

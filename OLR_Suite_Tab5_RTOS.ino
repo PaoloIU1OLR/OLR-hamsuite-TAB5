@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp15 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp16 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1164,6 +1164,21 @@
 // solo se l'orologio e' sincronizzato (NTP) E il locatore e' impostato e valido in Settaggi (stesso
 // prerequisito del passaggio "Locatore non impostato o non valido" gia' mostrato dal pannello) - non
 // e' un bug di questa sessione, da verificare su hardware vero con locatore/ora effettivamente pronti.
+//
+// v2.08-RTOSexp16 (panels/panel_spectrum.h) - richiesta utente: "migliorare graficamente il
+// waterfall", estenderlo alla larghezza disponibile e mostrarci sopra gli spot Cluster:
+//  1. Lo sprite del waterfall non ha piu' una risoluzione interna fissa (prima 480x220, ritagliata
+//     su schermi piu' larghi) ma si (ri)crea dinamicamente (ensureWaterfall()) alla larghezza/altezza
+//     effettive dell'area disponibile sul canvas (fino a 1280px sul Tab5) - niente piu' spazio vuoto
+//     sprecato a destra. Si ridimensiona solo quando la dimensione cambia davvero (rotazione/doppio-
+//     pannello), non ad ogni frame.
+//  2. La colonna con l'elenco testuale degli spot (v1.80) resta a destra ma solo se avanzano almeno
+//     260px dopo aver dato la priorita' al grafico/waterfall; altrimenti si nasconde e il grafico usa
+//     tutta la pagina (gli spot restano comunque visibili come overlay grafico, vedi punto 3).
+//  3. Nuovo: gli spot Cluster dentro lo span corrente vengono ora marcati anche sul waterfall stesso
+//     (prima solo sulla linea spettro sopra), come piccola freccia in cima, ridisegnata ogni frame
+//     sopra allo sprite (non dentro, altrimenti lo scroll() la trascinerebbe via in una riga) cosi'
+//     resta un riferimento di frequenza fisso anche se cambia lo span della radio.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
