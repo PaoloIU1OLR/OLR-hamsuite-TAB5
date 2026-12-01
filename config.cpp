@@ -76,6 +76,7 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "CWKEYSWAP") cfg.cwKeySwap = val.toInt() != 0;
   else if (key == "CLBANDF") cfg.clusterBandFilter = (int) max(0L, val.toInt());
   else if (key == "CLMODEF") cfg.clusterModeFilter = (int) max(0L, val.toInt());
+  else if (key == "CLPOTAF") cfg.clusterPotaSotaOnly = val.toInt() != 0;
   else if (key == "SATFAVONLY") cfg.satFavOnly = val.toInt() != 0;
   else if (key == "LOOPSTEP") cfg.loopStepIdx = (int) constrain(val.toInt(), 0, 4);
   else if (key == "SIDEBARCOLL") cfg.sidebarCollapsed = val.toInt() != 0;
@@ -177,6 +178,7 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("CWKEYSWAP=%d\n", cfg.cwKeySwap ? 1 : 0);
   f.printf("CLBANDF=%d\n", cfg.clusterBandFilter);
   f.printf("CLMODEF=%d\n", cfg.clusterModeFilter);
+  f.printf("CLPOTAF=%d\n", cfg.clusterPotaSotaOnly ? 1 : 0);
   f.printf("SATFAVONLY=%d\n", cfg.satFavOnly ? 1 : 0);
   f.printf("LOOPSTEP=%d\n", cfg.loopStepIdx);
   f.printf("SIDEBARCOLL=%d\n", cfg.sidebarCollapsed ? 1 : 0);

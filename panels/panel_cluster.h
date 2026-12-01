@@ -59,6 +59,7 @@ public:
     if (!cfgLoaded_) {
       bandFilter_ = constrain(cfg_.clusterBandFilter, 0, (int) bandOptions_.size() - 1);
       modeFilter_ = constrain(cfg_.clusterModeFilter, 0, (int) modeOptions_.size() - 1);
+      potaSotaOnly_ = cfg_.clusterPotaSotaOnly;   // v2.1x
       cfgLoaded_ = true;
     }
   }
@@ -106,6 +107,16 @@ public:
         cfg_.clusterModeFilter = modeFilter_; configSave(cfg_);   // v2.04
         return;
       }
+    }
+    // v2.1x: filtro "solo POTA/SOTA" - pulsante sulla stessa riga dei
+    // filtri Modo, subito dopo l'ultimo di essi (richiesta dell'utente,
+    // 01/12/2026: "un pulsante sulla stessa riga delle modalita").
+    // Indipendente dal filtro Modo/Banda: si combinano tutti insieme in
+    // filteredSpots().
+    if (hit(x, y, potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 40)) {
+      potaSotaOnly_ = !potaSotaOnly_;
+      cfg_.clusterPotaSotaOnly = potaSotaOnly_; configSave(cfg_);
+      return;
     }
 
     // Riga spot
@@ -155,6 +166,7 @@ private:
 
   int bandFilter_ = 0; // indice in bandOptions_, 0 = "Tutte"
   int modeFilter_ = 0; // indice in modeOptions_, 0 = "Tutti"
+  bool potaSotaOnly_ = false; // v2.1x: mostra solo spot POTA/SOTA
   bool cfgLoaded_ = false; // v2.04: i filtri si caricano da OlrConfig una volta sola
   String selCall_;          // v1.90: spot selezionato, per identita' (vedi onTouch)
   double selFreqKHz_ = 0;
@@ -183,6 +195,10 @@ private:
   // v1.90: prima fisso a x=900 - in doppio pannello (~530 px) il bottone
   // "Vai in QRG" finiva fuori dal pannello. Ora ancorato al bordo destro.
   int qrgBtnX() const { return lastW_ - qrgBtnW_ - 20; }
+  // v2.1x: pulsante "solo POTA/SOTA", subito dopo l'ultimo filtro Modo
+  // sulla stessa riga (filterY_+48) - vedi richiesta utente in cima al file.
+  static constexpr int potaBtnW_ = 190, potaBtnGap_ = 14;
+  int potaBtnX() const { return filterX_ + (int) modeOptions_.size() * modeBtnW_ + potaBtnGap_; }
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -393,6 +409,7 @@ private:
     for (auto &s : spots_) {
       if (band != "Tutte" && s.band != band) continue;
       if (mode != "Tutti" && s.mode != mode) continue;   // v1.90: modo dedotto (vedi deduceMode())
+      if (potaSotaOnly_ && !s.isPota && !s.isSota) continue;   // v2.1x
       out.push_back(s);
     }
     return out;
@@ -436,6 +453,15 @@ private:
       canvas.fillRoundRect(bx, filterY_ + 48, modeBtnW_ - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
       canvas.drawString(modeOptions_[i], bx + 8, filterY_ + 56);
+    }
+    // v2.1x: pulsante "solo POTA/SOTA", stessa riga dei filtri Modo, colore
+    // OK (verde, come gli spot POTA in lista) quando attivo per riconoscerlo
+    // a colpo d'occhio dagli altri filtri (ACCENT_DIM).
+    {
+      bool sel = potaSotaOnly_;
+      canvas.fillRoundRect(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36, 6, sel ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(sel ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+      canvas.drawString("Solo POTA/SOTA", potaBtnX() + 8, filterY_ + 56);
     }
   }
 

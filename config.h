@@ -149,6 +149,10 @@ struct OlrConfig {
   // selezionato (indice nell'elenco fisso del pannello).
   int clusterBandFilter = 0;
   int clusterModeFilter = 0;
+  // v2.1x: filtro "solo spot POTA/SOTA" (pulsante sulla stessa riga del
+  // filtro Modo), richiesto dall'utente (01/12/2026). Indipendente dal
+  // filtro Modo/Banda sopra: si applicano tutti insieme.
+  bool clusterPotaSotaOnly = false;
 
   // Satelliti + Radar Satelliti (panel_sat.h/panel_radar.h): "solo
   // preferiti" e' lo stesso filtro logico (stessa lista satelliti/

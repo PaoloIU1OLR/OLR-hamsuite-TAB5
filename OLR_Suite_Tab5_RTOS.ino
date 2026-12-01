@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp9 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp10 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -961,6 +961,23 @@
 // recheck() automatico (entro 2s) o il prossimo tocco di un campo di testo la rileva
 // correttamente. *** DA VERIFICARE sull'hardware vero ***, come richiesto dall'utente
 // ("la tastiera la provo tra pochi minuti").
+//
+// Novita' v2.08-RTOSexp10 (01/12/2026): richiesto un filtro "solo spot POTA/SOTA" nel Cluster,
+// con un pulsante sulla stessa riga dei filtri Modo. panel_cluster.h: nuovo bottone "Solo
+// POTA/SOTA" subito dopo l'ultimo filtro Modo (stessa riga filterY_+48, colore verde Theme::
+// COL_OK quando attivo per distinguerlo a colpo d'occhio dai filtri Banda/Modo normali);
+// indipendente dai filtri Banda/Modo esistenti, si applicano tutti insieme in filteredSpots()
+// (s.isPota/s.isSota, gia' calcolati da parseLine()/parseShDxLine() cercando "POTA"/"SOTA" nel
+// commento dello spot). Persistito su SD come gli altri filtri Cluster (config.h/.cpp, nuovo
+// campo clusterPotaSotaOnly, chiave CLPOTAF).
+// Richiesta anche la connessione automatica al WiFi di casa all'avvio se una rete nota viene
+// rilevata: verificato leggendo il codice che questo esiste gia' da tempo (v0.82) -
+// WifiMgr::connectBestKnown(config, false) viene chiamata in setup() subito dopo aver caricato
+// la configurazione da SD, e prova in ordine di segnale tutte le reti salvate in Impostazioni
+// che risultano visibili alla scansione, senza bisogno di alcun intervento manuale. Nessuna
+// modifica di codice necessaria per questa parte - se nella pratica NON si collega da sola,
+// probabile causa piu' probabile e' che nessuna rete sia ancora stata salvata/corrisponda a
+// quella in portata (pagina WiFi di Impostazioni), da verificare con l'utente.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
