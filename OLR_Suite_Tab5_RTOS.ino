@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp10 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp11 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -978,6 +978,63 @@
 // modifica di codice necessaria per questa parte - se nella pratica NON si collega da sola,
 // probabile causa piu' probabile e' che nessuna rete sia ancora stata salvata/corrisponda a
 // quella in portata (pagina WiFi di Impostazioni), da verificare con l'utente.
+//
+// Novita' v2.08-RTOSexp11 (01/12/2026): tre richieste dell'utente sul Light QRP Log.
+//
+// 1) "il modo non dovrebbe essere da inserire con la tastiera ma da selezionare... se e'
+//    collegata una radio il modo deve essere letto da li'". panel_log.h: il campo Modo non apre
+//    piu' la tastiera - startFieldEdit() intercetta il campo 2 e apre invece un selettore a
+//    bottoni USB/LSB/CW/AM/FM (drawModePicker()/onTouchModePicker(), overlay sotto il blocco
+//    Nominativo, un tocco fuori dai 5 bottoni chiude senza scegliere nulla). Con una radio
+//    collegata il modo segue automaticamente il suo VFO ad ogni frame (syncModeFromRadio(),
+//    chiamata solo per un QSO NUOVO, mai durante una correzione) tramite un nuovo
+//    RadioLink::modeName() - implementato per ora SOLO sull'IC-705 (radio_icom705_link.h):
+//    nuovo comando CI-V 0x04 (richiesta modo, inviata subito alla connessione) e intercettato
+//    anche il comando 0x01 (broadcast "CI-V Transceive" che il 705 invia da solo quando il modo
+//    si cambia a mano sulla radio, a connessione gia' stabilita) - stessa tecnica gia' usata per
+//    la frequenza spontanea (comando 0x00). QMX/RedCorner NON hanno ancora un comando CAT di
+//    lettura modo in questo firmware (radio_qmx_link.h) - RadioLink::modeName() di base torna
+//    sempre stringa vuota, quindi con queste due radio resta comunque disponibile solo il
+//    selettore manuale (nessun crash/blocco, solo nessuna lettura automatica).
+//
+// 2) "ho locatore, pota e note, questi campi sono riferiti a me o al contatto?" - chiarito e
+//    corretta un'incoerenza trovata leggendo qso_log.h: il Locatore e' SEMPRE stato (e resta)
+//    quello del CORRISPONDENTE lavorato (tag ADIF standard GRIDSQUARE, non cambia), ma il campo
+//    "Parco POTA" veniva scritto SEMPRE come MY_SIG/MY_SIG_INFO (= la propria attivazione),
+//    anche quando in realta' si stava solo "cacciando" (hunting) l'attivazione di qualcun altro -
+//    la causa esatta della confusione segnalata. Aggiunto un nuovo tasto "Attivazione POTA/SOTA:
+//    SI/NO" sulla schermata principale del Log, stessa riga/stile del gia' esistente "Contest:
+//    SI/NO" (config.h/.cpp, nuovo campo logActivation, chiave SD LOGACT): quando SI, il campo si
+//    chiama "Mia attivazione POTA/SOTA", si precompila dal riferimento impostato nei Settaggi
+//    (cfg_.myPota, ora anche editabile direttamente da qui, subito accanto al tasto) e si scrive
+//    in ADIF come MY_SIG/MY_SIG_INFO; quando NO, il campo cambia nome in "POTA/SOTA del
+//    corrispondente", parte vuoto per ogni QSO (il riferimento del corrispondente cambia ad ogni
+//    contatto) e si scrive come SIG/SIG_INFO - nuovo campo QsoEntry::potaIsMine (qso_log.h),
+//    deciso al salvataggio da cfg_.logActivation e riletto dal file ADIF del giorno
+//    (loadTodayFromSd() riconosce sia MY_SIG_INFO sia SIG_INFO). POTA o SOTA nel tag SIG/MY_SIG
+//    e' dedotto dal formato del riferimento stesso (un rif. SOTA ha sempre una "/", es.
+//    "I/PM-123"; un rif. POTA no, es. "IT-1234"), senza bisogno di un selettore separato. I QSO
+//    gia' salvati prima di questa modifica restano "mia attivazione" (default potaIsMine=true,
+//    compatibile con come venivano scritti finora).
+//
+// 3) "nelle impostazioni inseriamo la possibilita' di configurare QRZ... per scaricare alcuni
+//    dati del QSO, ad esempio il nome". Nuovo modulo qrz_lookup.h: lookup manuale (MAI
+//    automatico) contro la QRZ.com XML Data API - due richieste HTTPS bloccanti (login poi
+//    ricerca, stesso compromesso gia' accettato per i TLE satellite in sat_core.h,
+//    WiFiClientSecure con setInsecure()), richiamate dal nuovo bottone "Cerca su QRZ" nell'angolo
+//    del blocco Nominativo del Log (visibile solo a nominativo gia' scritto). L'esito (nome,
+//    locatore, QTH, o l'errore restituito da QRZ) appare per qualche secondo accanto al bottone e
+//    compila Locatore/Note SOLO se ancora vuoti, per non sovrascrivere correzioni manuali gia'
+//    fatte sul QSO in corso. Richiede un abbonamento QRZ.com "XML Data" attivo - senza, la
+//    ricerca torna semplicemente l'errore di autorizzazione di QRZ in chiaro, nessun crash o
+//    comportamento silenzioso. Credenziali (utente/password) configurabili nella nuova pagina
+//    Generale dei Settaggi (panel_settings.h, campi F_QRZUSER/F_QRZPASS, chiavi SD QRZUSER/
+//    QRZPASS) - la scheda Generale era gia' al suo limite di 10 righe (MAX_ROWS): alzato a 12 e
+//    ridotta l'altezza riga da 48 a 42 px per restare dentro ai 664 px disponibili.
+//
+// Nota: nessuna delle tre modifiche tocca il pile-up rapido con sequenza INVIO (Nominativo ->
+// RST TX -> RST RX -> salva) - il selettore Modo, il tasto Attivazione e il bottone QRZ restano
+// tutti raggiungibili solo col touch, come gli altri campi "secondari" del modulo.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

@@ -53,6 +53,7 @@
 #include "../qso_log.h"
 #include "../log_backup.h"
 #include "../radio_link.h"
+#include "../qrz_lookup.h"
 #include <SD.h>
 #include <time.h>
 #include <vector>
@@ -91,6 +92,11 @@ public:
   }
 
   void draw(M5Canvas &canvas) override {
+    lastW_ = canvas.width();   // v2.1x: per i bottoni ancorati al bordo destro (qrzBtnX())
+    // v2.1x: se una radio e' collegata, il Modo segue il suo VFO ad ogni
+    // frame (solo per un QSO nuovo, mai mentre si corregge uno gia' salvato -
+    // editingIndex_ >= 0 - dove il valore storico non va alterato da solo).
+    if (formOpen_ && editingIndex_ < 0) syncModeFromRadio();
     canvas.fillScreen(Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_TITLE);
@@ -128,14 +134,40 @@ public:
       canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
+
+      // v2.1x: "sto facendo un'attivazione POTA/SOTA?" - stessa riga di
+      // Contest, richiesta esplicita dell'utente (01/12/2026). Quando SI, il
+      // riferimento (cfg_.myPota) si vede e si edita subito accanto, senza
+      // dover entrare nei Settaggi - vedi fieldRef()/commitFieldEdit() per
+      // il campo 50.
+      canvas.fillRoundRect(btnActX_, btnContestY_, btnActW_, btnH_, 8,
+                           cfg_.logActivation ? Theme::COL_OK : Theme::COL_PANEL_BG);
+      canvas.setTextColor(cfg_.logActivation ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+      canvas.drawString(String("Attivazione POTA/SOTA: ") + (cfg_.logActivation ? "SI" : "NO"),
+                         btnActX_ + 14, btnContestY_ + 12);
+
+      if (cfg_.logActivation) {
+        bool editingRef = (editingField_ == F_ACTREF);
+        canvas.setTextColor(editingRef ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
+        String shownRef = editingRef ? (buf_ + "_")
+                                      : (cfg_.myPota.length() ? cfg_.myPota : "(tocca per il riferimento)");
+        Theme::drawFit(canvas, shownRef, btnActRefX_, btnContestY_ + 12, canvas.width() - btnActRefX_ - 20);
+      }
     }
 
     // v2.01: l'avviso DUPE non e' piu' qui in una riga separata - e' nel
     // blocco Nominativo del modulo (drawCallBlock()), come sulla Cardputer.
     if (formOpen_) drawForm(canvas); else drawList(canvas);
+    if (formOpen_ && modePicking_) drawModePicker(canvas);   // v2.1x: overlay sopra il modulo
   }
 
   void onTouch(int x, int y) override {
+    // v2.1x: il selettore Modo (USB/LSB/CW/AM/FM) e' un overlay a tutta
+    // larghezza sopra il resto del modulo - mentre e' aperto, ogni tocco va
+    // SOLO a lui (stessa convenzione gia' usata per editingField_>=0 piu'
+    // sotto: un tocco "altrove" chiude senza scegliere nulla di nuovo).
+    if (modePicking_) { onTouchModePicker(x, y); return; }
+
     if (hit(x, y, btnNewX_, btnNewY_, btnW_, btnH_)) {
       if (editingField_ >= 0) commitFieldEdit();
       if (formOpen_) {
@@ -157,15 +189,35 @@ public:
     } else if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
       if (!formOpen_) { cfg_.logContest = !cfg_.logContest; configSave(cfg_); }
       return;
+    } else if (hit(x, y, btnActX_, btnContestY_, btnActW_, btnH_)) {
+      if (!formOpen_) { cfg_.logActivation = !cfg_.logActivation; configSave(cfg_); }
+      return;
+    } else if (cfg_.logActivation && hit(x, y, btnActRefX_, btnContestY_, btnActRefW_, btnH_)) {
+      if (!formOpen_) startFieldEdit(F_ACTREF);
+      return;
     }
 
     if (!formOpen_) {
+      // v2.1x: se si sta editando il riferimento attivazione (F_ACTREF, unico
+      // campo editabile fuori dal modulo QSO) un tocco altrove lo conferma,
+      // invece di restare bloccato in modifica - stessa convenzione usata
+      // sotto per i campi del modulo (editingField_ >= 0 -> commitFieldEdit()).
+      if (editingField_ >= 0) { commitFieldEdit(); return; }
       // v2.1x: tocco su una riga della lista -> apre il modulo per correggerla.
       int idx = rowAt(x, y);
       if (idx >= 0) startEditEntry(idx);
       return;
     }
     if (editingField_ >= 0) { commitFieldEdit(); return; }
+
+    // v2.1x: bottone "Cerca su QRZ" nell'angolo del blocco Nominativo - va
+    // controllato PRIMA della zona di tocco generica del blocco (sotto),
+    // altrimenti il tocco aprirebbe la tastiera sul Nominativo invece di
+    // lanciare la ricerca.
+    if (draft_.call.length() > 0 && hit(x, y, qrzBtnX(), qrzBtnY_, qrzBtnW_, qrzBtnH_)) {
+      doQrzLookup();
+      return;
+    }
 
     // v2.01: il blocco Nominativo (campo 0) e' grande e fisso in cima, non
     // nella griglia - ha la sua zona di tocco a parte.
@@ -254,9 +306,23 @@ private:
 
   static constexpr int kFieldCountBase = 8;
   static constexpr int kFieldCountContest = 10;   // +Scambio ricevuto, +Progressivo (v0.95)
+  // v2.1x: "campo" 50 = riferimento attivazione (cfg_.myPota, un'impostazione
+  // persistita, non un campo del QSO) - editabile da fieldRef()/
+  // commitFieldEdit() con lo stesso meccanismo testo/tastiera degli altri
+  // campi, ma fuori dalla griglia/sequenza INVIO del modulo QSO (vedi
+  // moveFieldFocus()/moveFieldFocusRow() sotto, che lo escludono).
+  static constexpr int F_ACTREF = 50;
   int editingField_ = -1;
   String buf_;
   QsoEntry draft_;
+  int lastW_ = 1060;   // v2.1x: larghezza canvas, per i bottoni ancorati a destra (qrzBtnX())
+  // v2.1x: true mentre e' aperto il selettore Modo (USB/LSB/CW/AM/FM) al
+  // posto della tastiera - vedi startFieldEdit()/onTouchModePicker().
+  bool modePicking_ = false;
+  // v2.1x: ultimo esito di "Cerca su QRZ" (bottone nel blocco Nominativo),
+  // mostrato per qualche secondo poi nascosto da solo.
+  String qrzStatus_;
+  unsigned long qrzStatusAtMs_ = 0;
   // v2.1x: -1 = modulo aperto per un QSO nuovo, altrimenti indice in
   // entries_ del QSO aperto in correzione (vedi startEditEntry()/
   // saveEditedEntry()/deleteEditedEntry()).
@@ -265,6 +331,17 @@ private:
   static constexpr int formX_ = 20;
   static constexpr int formY_ = 140;
   static constexpr int callBlockH_ = 96;   // v2.01: altezza del blocco Nominativo "in grande"
+  // v2.1x: bottone "Cerca su QRZ", nell'angolo in basso a destra del blocco
+  // Nominativo (ancorato al bordo destro come qrgBtnX() del Cluster, per
+  // restare dentro il pannello anche in doppio pannello).
+  static constexpr int qrzBtnY_ = formY_ + 50, qrzBtnW_ = 200, qrzBtnH_ = 34;
+  int qrzBtnX() const { return lastW_ - qrzBtnW_ - 20; }
+  // v2.1x: selettore Modo (USB/LSB/CW/AM/FM) - overlay a tutta larghezza
+  // subito sotto il blocco Nominativo, al posto della tastiera.
+  static constexpr const char *kModeOptions[] = {"USB", "LSB", "CW", "AM", "FM"};
+  static constexpr int kModeOptionCount = 5;
+  static constexpr int modePickY_ = formY_ + callBlockH_ + 8, modePickH_ = 64;
+  static constexpr int modePickBtnW_ = 150, modePickGap_ = 12;
   // v2.02: griglia dei campi sotto al Nominativo. cardH_ = altezza di ogni
   // card (stessa misura del blocco Nominativo, per lo stesso ritmo visivo);
   // cardTargetW_ = larghezza "comoda" di una card, usata per decidere quante
@@ -281,6 +358,12 @@ private:
   // tasto Contest - visibili solo in correzione (editingIndex_ >= 0).
   static constexpr int btnSaveEditX_ = 380, btnSaveEditW_ = 220;
   static constexpr int btnDeleteX_ = 620, btnDeleteW_ = 190;
+  // v2.1x: tasto "Attivazione POTA/SOTA: SI/NO", stessa riga di Contest,
+  // visibile solo FUORI dalla correzione (stessa condizione di Contest) -
+  // nessuna sovrapposizione reale con Salva/Elimina sopra, mai disegnati
+  // insieme. Il riferimento (cfg_.myPota) si edita subito dopo, se attiva.
+  static constexpr int btnActX_ = 366, btnActW_ = 360;
+  static constexpr int btnActRefX_ = 742, btnActRefW_ = 260;
 
   // v2.02: geometria della griglia, calcolata da layoutGrid() (chiamato da
   // drawForm()) e riusata da onTouch() - stessa convenzione di
@@ -307,11 +390,22 @@ private:
       case 7: return &draft_.notes;
       case 8: return &draft_.exchR;    // solo se cfg_.logContest (v0.95)
       case 9: return &draft_.serial;
+      case F_ACTREF: return &cfg_.myPota;   // v2.1x: riferimento attivazione, fuori dalla griglia QSO
     }
     return nullptr;
   }
 
   const char *fieldLabel(int row) {
+    // v2.1x: il campo 6 cambia etichetta (e significato) secondo il tasto
+    // "Attivazione POTA/SOTA" della schermata precedente - richiesto
+    // esplicitamente dall'utente, che si era chiesto se "Locatore"/"POTA"
+    // fossero riferiti a se' o al corrispondente: Locatore (campo 5) e'
+    // SEMPRE del corrispondente lavorato (standard ADIF GRIDSQUARE, non
+    // cambia); questo campo invece e' la MIA attivazione quando il tasto e'
+    // SI (precompilato da cfg_.myPota, scritto come MY_SIG/MY_SIG_INFO), o
+    // il riferimento del corrispondente quando e' NO (scritto come SIG/
+    // SIG_INFO) - vedi qso_log.h::buildAdifLine()/prefillFromLast().
+    if (row == 6) return cfg_.logActivation ? "Mia attivazione POTA/SOTA" : "POTA/SOTA del corrispondente";
     static const char *labels[kFieldCountContest] = {
       "Nominativo", "Frequenza (kHz)", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note",
       "Scambio ricevuto", "Progressivo (S/N)"
@@ -348,11 +442,99 @@ private:
   }
 
   void startFieldEdit(int row) {
+    // v2.1x: il campo Modo non si digita piu' - richiesta esplicita
+    // dell'utente ("vorrei che il modo non fosse da inserire con la
+    // tastiera"). Intercetta qui PRIMA della tastiera cosi' che valga per
+    // ogni modo di raggiungere il campo (touch sulla card, frecce da
+    // tastiera via moveFieldFocus()/moveFieldFocusRow()).
+    if (row == 2) { openModePicker(); return; }
     String *ref = fieldRef(row);
     if (!ref) return;
     editingField_ = row;
     buf_ = *ref;
     TextInput::setTextEntryMode(true);
+  }
+
+  // v2.1x: apre il selettore Modo (USB/LSB/CW/AM/FM) - usato sia quando si
+  // tocca la card Modo sia quando ci si arriva con le frecce da tastiera.
+  void openModePicker() {
+    editingField_ = -1;
+    TextInput::setTextEntryMode(false);
+    modePicking_ = true;
+  }
+
+  // v2.1x: tocco dentro il selettore Modo - FUORI dai 5 bottoni chiude senza
+  // scegliere nulla (stessa convenzione "tocco altrove annulla" degli altri
+  // overlay del Tab5, es. i menu a tendina).
+  void onTouchModePicker(int x, int y) {
+    int bx = formX_ + 12;
+    for (int i = 0; i < kModeOptionCount; i++) {
+      if (hit(x, y, bx, modePickY_, modePickBtnW_, modePickH_ - 16)) {
+        draft_.mode = kModeOptions[i];
+        applyDefaultRst();   // v1.90: stesso effetto collaterale di quando il modo si scriveva a mano
+        modePicking_ = false;
+        return;
+      }
+      bx += modePickBtnW_ + modePickGap_;
+    }
+    modePicking_ = false;
+  }
+
+  void drawModePicker(M5Canvas &canvas) {
+    int w = canvas.width() - formX_ - 20;
+    canvas.fillRoundRect(formX_, modePickY_ - 8, w, modePickH_, 8, Theme::COL_PANEL_BG);
+    canvas.drawRoundRect(formX_, modePickY_ - 8, w, modePickH_, 8, Theme::COL_ACCENT);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Modo:", formX_ + 12, modePickY_ - 4);
+    int bx = formX_ + 12;
+    int by = modePickY_ + 14;
+    canvas.setTextSize(Theme::TXT_BODY);
+    for (int i = 0; i < kModeOptionCount; i++) {
+      bool sel = draft_.mode == kModeOptions[i];
+      canvas.fillRoundRect(bx, by, modePickBtnW_, modePickH_ - 16, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
+      canvas.drawString(kModeOptions[i], bx + 14, by + 8);
+      bx += modePickBtnW_ + modePickGap_;
+    }
+  }
+
+  // v2.1x: lettura automatica del modo dalla radio, se collegata - richiesta
+  // esplicita dell'utente ("se e' collegata anche il modo deve essere letto
+  // dalla radio"). Solo IC-705 per ora (radio_icom705_link.h); QMX/RedCorner
+  // non espongono ancora un comando CAT di lettura modo in questo firmware
+  // (vedi radio_qmx_link.h) - RadioLink::modeName() di base torna sempre "",
+  // il che lascia semplicemente il selettore manuale come unica scelta.
+  void syncModeFromRadio() {
+    if (!radio() || !radio()->isConnected()) return;
+    String m = radio()->modeName();
+    if (m.length() > 0 && m != draft_.mode) {
+      draft_.mode = m;
+      applyDefaultRst();
+    }
+  }
+
+  // v2.1x: ricerca manuale su QRZ.com (bottone nel blocco Nominativo) -
+  // richiesta esplicita dell'utente. Chiamata bloccante (vedi qrz_lookup.h):
+  // accettabile perche' e' un tocco esplicito, non qualcosa che gira da
+  // solo. Compila Locatore/Note solo se vuoti, per non sovrascrivere
+  // correzioni manuali gia' fatte sul QSO in corso.
+  void doQrzLookup() {
+    String call = draft_.call;
+    call.trim();
+    call.toUpperCase();
+    if (call.length() == 0) return;
+    qrzlookup::Result r = qrzlookup::lookup(cfg_.qrzUser, cfg_.qrzPass, call);
+    if (r.ok) {
+      if (draft_.locator.length() == 0 && r.grid.length()) draft_.locator = r.grid;
+      String info = r.name;
+      if (r.qth.length()) info += (info.length() ? " - " : "") + r.qth;
+      if (draft_.notes.length() == 0) draft_.notes = info;
+      qrzStatus_ = "QRZ: " + info;
+    } else {
+      qrzStatus_ = "QRZ: " + r.error;
+    }
+    qrzStatusAtMs_ = millis();
   }
 
   // v2.1x: sequenza INVIO rapida per il pile-up - richiesta esplicita
@@ -377,6 +559,15 @@ private:
     if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
     if (finished == 1) applyFreqDerived();  // v2.1x: frequenza appena scritta -> banda/FREQ ADIF derivati
     if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
+    if (finished == F_ACTREF) {
+      // v2.1x: F_ACTREF scrive direttamente cfg_.myPota (un'impostazione
+      // persistita, non un campo del QSO) - va salvata su SD qui, e anche
+      // riproposta subito nel QSO in corso se l'attivazione e' "mia" (stesso
+      // comportamento di prefillFromLast(), senza aspettare il prossimo QSO).
+      configSave(cfg_);
+      if (cfg_.logActivation) draft_.pota = cfg_.myPota;
+      return;
+    }
 
     // v2.1x: in correzione di un QSO gia' salvato (editingIndex_ >= 0) niente
     // avanzamento automatico ne' salvataggio - si corregge un campo per volta
@@ -407,6 +598,7 @@ private:
   // proposto), applicati al campo che si lascia.
   void moveFieldFocus(int delta) {
     if (editingField_ < 0) return;
+    if (editingField_ == F_ACTREF) return;   // v2.1x: fuori dalla griglia QSO, niente frecce
     int leaving = editingField_;
     String *ref = fieldRef(leaving);
     if (ref) *ref = buf_;
@@ -595,6 +787,25 @@ private:
     } else {
       canvas.setTextColor(dk == 1 ? Theme::COL_ERR : (editing ? Theme::COL_ACCENT : Theme::COL_TEXT));
       canvas.drawString(call + (editing ? "_" : ""), formX_ + 16, formY_ + 32);
+    }
+
+    // v2.1x: bottone "Cerca su QRZ" (richiesta esplicita dell'utente:
+    // "scaricare alcuni dati del QSO... il nome o altri dati salienti") -
+    // solo con un nominativo gia' scritto, altrimenti non c'e' nulla da
+    // cercare. L'esito resta visibile per qualche secondo accanto al
+    // bottone (qrzStatus_), poi sparisce da solo.
+    if (draft_.call.length() > 0) {
+      int bx = qrzBtnX();
+      canvas.fillRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_SIDEBAR_BG);
+      canvas.drawRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_ACCENT);
+      canvas.setTextColor(Theme::COL_ACCENT);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString("Cerca su QRZ", bx + 16, qrzBtnY_ + 10);
+
+      if (qrzStatus_.length() > 0 && millis() - qrzStatusAtMs_ < 6000) {
+        canvas.setTextColor(Theme::COL_TEXT_DIM);
+        Theme::drawFit(canvas, qrzStatus_, formX_ + 16, qrzBtnY_ + 10, bx - formX_ - 32);
+      }
     }
   }
 
@@ -813,7 +1024,14 @@ private:
     // referenza della mia eventuale attivazione pota?"): prima andava
     // ridigitato a mano identico per ogni QSO dell'attivazione. Resta comunque
     // modificabile/azzerabile per il singolo QSO (es. un contatto fuori POTA).
-    if (draft_.pota.length() == 0 && cfg_.myPota.length() > 0) draft_.pota = cfg_.myPota;
+    // v2.1x: precompilazione e significato (mia attivazione vs. riferimento
+    // del corrispondente) seguono il tasto "Attivazione POTA/SOTA" della
+    // schermata precedente - vedi fieldLabel()/qso_log.h::buildAdifLine().
+    // Quando il tasto e' NO, il campo parte vuoto ad ogni nuovo QSO (il
+    // riferimento del corrispondente e' diverso per ogni QSO, non ha senso
+    // riproporre quello del QSO precedente).
+    draft_.potaIsMine = cfg_.logActivation;
+    if (cfg_.logActivation && draft_.pota.length() == 0 && cfg_.myPota.length() > 0) draft_.pota = cfg_.myPota;
     applyDefaultRst();
   }
 
@@ -918,7 +1136,8 @@ private:
       else if (tag == "RST_SENT") cur.rstTx = val;
       else if (tag == "RST_RCVD") cur.rstRx = val;
       else if (tag == "GRIDSQUARE") cur.locator = val;
-      else if (tag == "MY_SIG_INFO") cur.pota = val;
+      else if (tag == "MY_SIG_INFO") { cur.pota = val; cur.potaIsMine = true; }   // v2.1x: mia attivazione
+      else if (tag == "SIG_INFO") { cur.pota = val; cur.potaIsMine = false; }     // v2.1x: riferimento del corrispondente
       else if (tag == "STX") cur.serial = val;         // v0.95
       else if (tag == "SRX_STRING") cur.exchR = val;   // v0.95
       else if (tag == "FREQ") cur.freqTxMHz = val;     // v1.4x

@@ -125,6 +125,17 @@ public:
       if (len >= 10 && (f[4] == 0x00 || f[4] == 0x03 || f[4] == 0x05)) { // frequenza (broadcast/risposta/eco)
         freqHz_ = bcdToHz(&f[5]);
         gotAnyFrame_ = true;
+      } else if (len >= 7 && (f[4] == 0x04 || f[4] == 0x01)) {
+        // v2.1x: modo (risposta a requestMode(), comando 0x04, oppure
+        // broadcast spontaneo "CI-V Transceive" comando 0x01 quando si
+        // cambia modo a mano sulla radio - stesso meccanismo gia' usato
+        // sopra per la frequenza spontanea, comando 0x00) - richiesto
+        // esplicitamente dall'utente per il Log ("se e' collegata una
+        // radio il modo deve essere letto da li'"). f[5] = codice modo,
+        // f[6] = filtro (non serve al Log, si ignora).
+        const char *name = civModeToName(f[5]);
+        if (name[0]) modeName_ = name;
+        gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
       }
@@ -142,8 +153,10 @@ public:
     if (nowConn && !wasConnected_) {
       wasConnected_ = true;
       icomsnap::onConnected(*this);
+      requestMode();   // v2.1x: modo attuale subito alla connessione, non solo al primo cambio manuale
     } else if (!nowConn) {
       wasConnected_ = false;
+      modeName_ = "";  // v2.1x: radio sparita -> il Log torna al selettore manuale (modeName() vuoto)
     }
     icomsnap::pump(*this);
 
@@ -167,6 +180,7 @@ public:
   bool usesOwnWifiNetwork() const override { return icom705::wifiActive() && icom705::mode() == icom705::MODE_AP; }
   bool recentActivity() const override { return icom705::recentActivity(); }
   double frequencyHz() const override { return freqHz_; }
+  String modeName() const override { return modeName_; }   // v2.1x
 
   bool setFrequencyHz(double hz) override {
     if (!icom705::ready()) return false;
@@ -185,6 +199,34 @@ public:
     if (!icom705::ready()) return false;
     uint8_t frame[6] = {0xFE, 0xFE, civAddr_, myAddr_, 0x03, 0xFD};
     return icom705::sendCiv(frame, sizeof(frame));
+  }
+
+  // v2.1x: richiede alla radio il modo attuale (comando CI-V 0x04); la
+  // risposta arriva nel prossimo update() e aggiorna modeName(). Chiamata
+  // subito alla connessione (vedi update()); non serve altrove perche' da
+  // li' in poi il 705 avvisa da solo (CI-V Transceive, comando 0x01) ad ogni
+  // cambio modo fatto a mano sulla radio.
+  bool requestMode() {
+    if (!icom705::ready()) return false;
+    uint8_t frame[6] = {0xFE, 0xFE, civAddr_, myAddr_, 0x04, 0xFD};
+    return icom705::sendCiv(frame, sizeof(frame));
+  }
+
+  // v2.1x: codice modo CI-V (usato sia nelle risposte 0x04 sia nei broadcast
+  // 0x01) -> nome mostrato nel Log. 0x02=AM e 0x07=CW-R dedotti dalla
+  // documentazione CI-V Icom (stessa numerazione di tutta la serie IC-7xxx/
+  // IC-705); stringa vuota per un codice non riconosciuto (RTTY/altri modi
+  // dati non tra le 5 scelte richieste dall'utente per il Log restano quindi
+  // "non letti", il selettore manuale resta comunque disponibile).
+  static const char *civModeToName(uint8_t m) {
+    switch (m) {
+      case 0x00: return "LSB";
+      case 0x01: return "USB";
+      case 0x02: return "AM";
+      case 0x03: return "CW";
+      case 0x05: return "FM";
+      default: return "";
+    }
   }
 
   // ---- Comandi aggiunti in v0.70 per il tracking Doppler dei satelliti
@@ -298,6 +340,7 @@ private:
   uint8_t civAddr_, myAddr_;
   bool gotAnyFrame_ = false;
   double freqHz_ = 0;
+  String modeName_;   // v2.1x: vedi modeName()/civModeToName()
 
   // ---- Stato connessione/disconnessione differita e coda fan-out, v1.16.
   bool wasConnected_ = false;

@@ -46,4 +46,12 @@ public:
   virtual double frequencyHz() const = 0;
 
   virtual const char *transportName() const = 0; // "WiFi" / "USB" / "Nessuno"
+
+  // v2.1x: modo attuale letto dalla radio (es. "USB", "LSB", "CW", "AM",
+  // "FM"), richiesto esplicitamente dall'utente per il Log ("se e' collegata
+  // una radio il modo deve essere letto da li'"). Stringa vuota = radio non
+  // collegata o modo non leggibile con questo collegamento (default qui,
+  // comportamento invariato per chi non lo implementa) - solo IC-705 lo
+  // implementa per ora via CI-V, vedi radio_icom705_link.h.
+  virtual String modeName() const { return ""; }
 };

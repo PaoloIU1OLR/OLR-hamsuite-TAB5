@@ -27,6 +27,24 @@ struct OlrConfig {
   // e panel_log.h::prefillFromLast() lo ripropone in automatico su ogni
   // nuovo QSO (resta comunque modificabile/azzerabile per il singolo QSO).
   String myPota;
+  // v2.1x: "sto facendo un'attivazione POTA/SOTA in questa sessione?" -
+  // tasto sulla schermata principale del Log, accanto a "Contest: SI/NO"
+  // (richiesta esplicita dell'utente, 01/12/2026: prima myPota sopra si
+  // poteva impostare solo nei Settaggi, senza un modo per dire "oggi NON sto
+  // attivando"). Quando true, il campo "Parco POTA" per-QSO del Log resta
+  // quello di sempre (precompilato da myPota, scritto in ADIF come
+  // MY_SIG/MY_SIG_INFO = la MIA attivazione); quando false, lo stesso campo
+  // cambia significato e serve per il riferimento POTA/SOTA del
+  // CORRISPONDENTE che si sta lavorando (scritto come SIG/SIG_INFO) - vedi
+  // qso_log.h::buildAdifLine() e panel_log.h::fieldLabel()/prefillFromLast().
+  bool logActivation = false;
+
+  // v2.1x: credenziali QRZ.com (XML Lookup API, richiede un abbonamento "XML
+  // Data" su QRZ.com - senza, ogni ricerca torna un errore di autorizzazione
+  // in chiaro) - richiesto esplicitamente dall'utente per scaricare nome e
+  // altri dati del corrispondente dal Log. Vedi qrz_lookup.h.
+  String qrzUser;
+  String qrzPass;
 
   // Reti WiFi note (stesso schema multi-slot del Cardputer: auto-connessione
   // alla piu' forte visibile tra quelle note, fallback alle altre)

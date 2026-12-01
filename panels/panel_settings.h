@@ -152,10 +152,11 @@ private:
   int scanCount_ = 0;
 
   static constexpr int TAB_Y = 70, TAB_H = 44;
-  // v2.1x: 54 -> 48 px per riga - fa posto al nuovo campo "Parco POTA" nella
-  // pagina Generale (10 righe adesso, invece di 9) restando dentro ai 664 px
-  // del pannello (720 - barra di stato) senza tagliare l'ultima riga.
-  static constexpr int ROWS_Y = 140, ROW_H = 48;
+  // v2.1x: 48 -> 42 px per riga - fa posto alle due nuove righe QRZ.com
+  // (utente/password) nella pagina Generale (12 righe adesso, invece di 10),
+  // restando dentro ai 664 px del pannello (720 - barra di stato): 140 +
+  // 12*42 = 644, + la riga d'aiuto sotto = 650, ancora dentro.
+  static constexpr int ROWS_Y = 140, ROW_H = 42;
 
   int tabW() const { int w = (lastW_ - 48 - 2 * 12) / 3; return w > 220 ? 220 : w; }
   int tabX(int i) const { return 24 + i * (tabW() + 12); }
@@ -171,7 +172,7 @@ private:
     uint32_t color = Theme::COL_TEXT;
     bool secret = false;
   };
-  static constexpr int MAX_ROWS = 10;
+  static constexpr int MAX_ROWS = 12;
   Row rows_[MAX_ROWS];
   int rowCount_ = 0;
 
@@ -182,6 +183,7 @@ private:
     F_WIFI_PASS = 40,   // 40..43 (nuovo v1.90)
     F_CLHOST = 20, F_CLPORT = 21, F_ALT = 22, F_BACKUP = 25,
     F_RSSID = 31, F_RWPASS = 32, F_RIP = 33, F_RUSER = 34, F_RPASS = 35,
+    F_QRZUSER = 26, F_QRZPASS = 27,   // v2.1x
   };
   enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_RTYPE, A_RMODE, A_RCONNECT,
                   A_WIFI_SCAN = 200, A_WIFI_SCAN_CANCEL = 201, A_WIFI_PICK_BASE = 210 /* .. +MAX_SCAN-1 */ };
@@ -215,6 +217,13 @@ private:
       addEdit(F_CLHOST, "Cluster host", cfg_.clusterHost);
       addEdit(F_CLPORT, "Cluster porta", String(cfg_.clusterPort));
       addEdit(F_BACKUP, "Backup log (URL, vuoto=OFF)", cfg_.logBackupUrl);
+      // v2.1x: credenziali QRZ.com (XML Lookup API) - richiesto esplicitamente
+      // dall'utente per scaricare nome/altri dati dal Log col bottone "Cerca
+      // su QRZ" (vedi qrz_lookup.h, panel_log.h). Richiede un abbonamento
+      // "XML Data" su QRZ.com, altrimenti la ricerca torna un errore di
+      // autorizzazione (visibile nel Log, non qui).
+      addEdit(F_QRZUSER, "QRZ.com utente", cfg_.qrzUser);
+      addEdit(F_QRZPASS, "QRZ.com password", cfg_.qrzPass, true);
     } else if (page_ == 1) {
       if (wifiScanning_) {
         addAction(A_WIFI_SCAN_CANCEL, "< Annulla ricerca", "torna all'elenco slot");
@@ -259,6 +268,8 @@ private:
     if (fieldId >= F_WIFI_PASS && fieldId < F_WIFI_PASS + OlrConfig::MAX_WIFI_SLOTS) return &cfg_.wifi[fieldId - F_WIFI_PASS].pass;
     if (fieldId == F_CLHOST) return &cfg_.clusterHost;
     if (fieldId == F_BACKUP) return &cfg_.logBackupUrl;
+    if (fieldId == F_QRZUSER) return &cfg_.qrzUser;   // v2.1x
+    if (fieldId == F_QRZPASS) return &cfg_.qrzPass;   // v2.1x
     if (fieldId == F_RSSID) return &cfg_.radioSsid;
     if (fieldId == F_RWPASS) return &cfg_.radioWpass;
     if (fieldId == F_RIP) return &cfg_.radioIp;

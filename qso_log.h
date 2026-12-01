@@ -26,7 +26,14 @@ struct QsoEntry {
   String rstTx;
   String rstRx;
   String locator;
-  String pota;       // codice parco POTA (es. IT-1234), vuoto se non attivazione
+  String pota;       // codice parco POTA/SOTA, vuoto se non applicabile
+  // v2.1x: a chi si riferisce "pota" sopra - true = MIA attivazione (scritto
+  // in ADIF come MY_SIG/MY_SIG_INFO), false = riferimento del CORRISPONDENTE
+  // che sto lavorando (scritto come SIG/SIG_INFO) - deciso dal tasto
+  // "Attivazione POTA/SOTA: SI/NO" del Log al momento del salvataggio, vedi
+  // panel_log.h::saveDraft(). Default true per compatibilita' con le entry
+  // salvate prima di questo campo (scrivevano sempre e solo MY_SIG_INFO).
+  bool potaIsMine = true;
   String notes;
   String exchR;      // scambio ricevuto (solo modo Contest) - ADIF SRX_STRING
   String serial;     // progressivo inviato (solo modo Contest) - ADIF STX
@@ -65,7 +72,22 @@ inline String buildAdifLine(const QsoEntry &e) {
            e.rstTx.length(), e.rstTx.c_str(), e.rstRx.length(), e.rstRx.c_str());
   String s = hdr;
   if (e.locator.length()) s += " <GRIDSQUARE:" + String(e.locator.length()) + ">" + e.locator;
-  if (e.pota.length()) s += " <MY_SIG:4>POTA <MY_SIG_INFO:" + String(e.pota.length()) + ">" + e.pota;
+  // v2.1x: POTA o SOTA (il tag SIG/MY_SIG vuole il nome del programma, non
+  // solo il riferimento) - dedotto dal formato del riferimento stesso, senza
+  // bisogno di un campo separato: un riferimento SOTA ha sempre una "/"
+  // (associazione/vetta, es. "I/PM-123"), un riferimento POTA no (es.
+  // "IT-1234"). MY_SIG/MY_SIG_INFO = la mia attivazione, SIG/SIG_INFO = il
+  // riferimento del corrispondente che sto lavorando - vedi potaIsMine sopra.
+  if (e.pota.length()) {
+    String sig = (e.pota.indexOf('/') >= 0) ? "SOTA" : "POTA";
+    if (e.potaIsMine) {
+      s += " <MY_SIG:" + String(sig.length()) + ">" + sig +
+           " <MY_SIG_INFO:" + String(e.pota.length()) + ">" + e.pota;
+    } else {
+      s += " <SIG:" + String(sig.length()) + ">" + sig +
+           " <SIG_INFO:" + String(e.pota.length()) + ">" + e.pota;
+    }
+  }
   if (e.serial.length()) s += " <STX:" + String(e.serial.length()) + ">" + e.serial;       // progressivo inviato (v0.95)
   if (e.exchR.length()) s += " <SRX_STRING:" + String(e.exchR.length()) + ">" + e.exchR;    // scambio ricevuto (v0.95)
   if (e.freqTxMHz.length()) s += " <FREQ:" + String(e.freqTxMHz.length()) + ">" + e.freqTxMHz;             // v1.4x
