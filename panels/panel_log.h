@@ -75,7 +75,16 @@ public:
     // ancora i QSO del giorno prima con il contatore POTA sbagliato).
     String today, dummyTime;
     nowUtc(today, dummyTime);
-    if (!loaded_ || today != loadedDay_) { loadTodayFromSd(); loaded_ = true; loadedDay_ = today; }
+    if (!loaded_ || today != loadedDay_) {
+      loadTodayFromSd();
+      loaded_ = true;
+      loadedDay_ = today;
+      // v2.1x: se cambia il giorno UTC mentre si era a meta' di una
+      // correzione (editingIndex_ puntava a un indice del vettore appena
+      // ricostruito da SD), si abbandona senza salvare invece di rischiare
+      // di sovrascrivere un QSO sbagliato con un indice non piu' valido.
+      if (editingIndex_ >= 0) { editingIndex_ = -1; formOpen_ = false; draft_ = QsoEntry(); }
+    }
   }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
@@ -85,24 +94,41 @@ public:
     canvas.fillScreen(Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Light QRP Log", 20, 20);
+    canvas.drawString(editingIndex_ >= 0 ? "Light QRP Log - Correzione QSO" : "Light QRP Log", 20, 20);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     String info = String(entries_.size()) + " QSO oggi  -  " + String(potaCount()) + " POTA";
+    // v2.1x: richiesta esplicita dell'utente ("non c'e' un modo per
+    // correggere il logbook") - tocca una riga della lista per aprirla in
+    // modifica, vedi rowAt()/startEditEntry().
+    if (!formOpen_ && !entries_.empty()) info += "  -  tocca un QSO per correggerlo";
     canvas.drawString(info, 20, 60);
 
     canvas.fillRoundRect(btnNewX_, btnNewY_, btnW_, btnH_, 8,
                           formOpen_ ? Theme::COL_ACCENT_DIM : Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(formOpen_ ? "Chiudi" : "Nuovo QSO", btnNewX_ + 16, btnNewY_ + 12);
+    String btn1 = !formOpen_ ? "Nuovo QSO" : (editingIndex_ >= 0 ? "Annulla" : "Chiudi");
+    canvas.drawString(btn1, btnNewX_ + 16, btnNewY_ + 12);
 
-    canvas.fillRoundRect(btnContestX_, btnContestY_, btnContestW_, btnH_, 8,
-                         cfg_.logContest ? Theme::COL_OK : Theme::COL_PANEL_BG);
-    canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
+    if (editingIndex_ >= 0) {
+      // v2.1x: in correzione, al posto del tasto Contest ci sono Salva/Elimina.
+      canvas.fillRoundRect(btnSaveEditX_, btnContestY_, btnSaveEditW_, btnH_, 8, Theme::COL_OK);
+      canvas.setTextColor(Theme::COL_BG);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString("Salva modifiche", btnSaveEditX_ + 14, btnContestY_ + 12);
+
+      canvas.fillRoundRect(btnDeleteX_, btnContestY_, btnDeleteW_, btnH_, 8, Theme::COL_ERR);
+      canvas.setTextColor(Theme::COL_BG);
+      canvas.drawString("Elimina QSO", btnDeleteX_ + 14, btnContestY_ + 12);
+    } else {
+      canvas.fillRoundRect(btnContestX_, btnContestY_, btnContestW_, btnH_, 8,
+                           cfg_.logContest ? Theme::COL_OK : Theme::COL_PANEL_BG);
+      canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
+    }
 
     // v2.01: l'avviso DUPE non e' piu' qui in una riga separata - e' nel
     // blocco Nominativo del modulo (drawCallBlock()), come sulla Cardputer.
@@ -112,16 +138,33 @@ public:
   void onTouch(int x, int y) override {
     if (hit(x, y, btnNewX_, btnNewY_, btnW_, btnH_)) {
       if (editingField_ >= 0) commitFieldEdit();
-      formOpen_ = !formOpen_;
-      if (formOpen_) prefillFromLast();
+      if (formOpen_) {
+        // "Chiudi" (QSO nuovo abbandonato) o "Annulla" (correzione scartata)
+        formOpen_ = false;
+        editingIndex_ = -1;
+        draft_ = QsoEntry();
+      } else {
+        formOpen_ = true;
+        editingIndex_ = -1;
+        draft_ = QsoEntry();
+        prefillFromLast();
+      }
       return;
     }
-    if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
+    if (editingIndex_ >= 0) {
+      if (hit(x, y, btnSaveEditX_, btnContestY_, btnSaveEditW_, btnH_)) { saveEditedEntry(); return; }
+      if (hit(x, y, btnDeleteX_, btnContestY_, btnDeleteW_, btnH_)) { deleteEditedEntry(); return; }
+    } else if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
       if (!formOpen_) { cfg_.logContest = !cfg_.logContest; configSave(cfg_); }
       return;
     }
 
-    if (!formOpen_) return;
+    if (!formOpen_) {
+      // v2.1x: tocco su una riga della lista -> apre il modulo per correggerla.
+      int idx = rowAt(x, y);
+      if (idx >= 0) startEditEntry(idx);
+      return;
+    }
     if (editingField_ >= 0) { commitFieldEdit(); return; }
 
     // v2.01: il blocco Nominativo (campo 0) e' grande e fisso in cima, non
@@ -214,6 +257,10 @@ private:
   int editingField_ = -1;
   String buf_;
   QsoEntry draft_;
+  // v2.1x: -1 = modulo aperto per un QSO nuovo, altrimenti indice in
+  // entries_ del QSO aperto in correzione (vedi startEditEntry()/
+  // saveEditedEntry()/deleteEditedEntry()).
+  int editingIndex_ = -1;
 
   static constexpr int formX_ = 20;
   static constexpr int formY_ = 140;
@@ -230,6 +277,10 @@ private:
   // ritenuto di misura giusta dall'utente) non toccati.
   static constexpr int btnNewX_ = 20, btnNewY_ = 80, btnW_ = 160, btnH_ = 48;
   static constexpr int btnContestX_ = 200, btnContestY_ = 80, btnContestW_ = 150;
+  // v2.1x: bottoni "Salva modifiche"/"Elimina QSO", stessa riga/altezza del
+  // tasto Contest - visibili solo in correzione (editingIndex_ >= 0).
+  static constexpr int btnSaveEditX_ = 380, btnSaveEditW_ = 220;
+  static constexpr int btnDeleteX_ = 620, btnDeleteW_ = 190;
 
   // v2.02: geometria della griglia, calcolata da layoutGrid() (chiamato da
   // drawForm()) e riusata da onTouch() - stessa convenzione di
@@ -326,6 +377,15 @@ private:
     if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
     if (finished == 1) applyFreqDerived();  // v2.1x: frequenza appena scritta -> banda/FREQ ADIF derivati
     if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
+
+    // v2.1x: in correzione di un QSO gia' salvato (editingIndex_ >= 0) niente
+    // avanzamento automatico ne' salvataggio - si corregge un campo per volta
+    // col touch e si conferma tutto insieme col tasto "Salva modifiche"
+    // (vedi saveEditedEntry()), altrimenti la sequenza INVIO qui sotto
+    // (pensata per il pile-up di un QSO NUOVO) finirebbe per richiamare
+    // saveDraft() e accodare un QSO duplicato invece di correggere quello
+    // aperto.
+    if (editingIndex_ >= 0) return;
 
     if (finished == 0) startFieldEdit(3);        // Nominativo -> RST TX
     else if (finished == 3) startFieldEdit(4);   // RST TX -> RST RX
@@ -550,7 +610,9 @@ private:
     if (call.length() < 3) return 0;
     String me = baseCallOf(call);
     bool otherBandMode = false;
-    for (auto &x : entries_) {
+    for (size_t i = 0; i < entries_.size(); i++) {
+      if ((int) i == editingIndex_) continue;   // v2.1x: in correzione, non confrontare il QSO con se stesso
+      const QsoEntry &x = entries_[i];
       if (baseCallOf(x.call) != me) continue;
       if (x.band == draft_.band && x.mode == draft_.mode) return 1;
       otherBandMode = true;
@@ -588,7 +650,12 @@ private:
   static constexpr int listTop_ = 190;
   static constexpr int listRowH_ = 48;
 
+  // v2.1x: indice in entries_ di ogni riga visibile (dall'alto in basso),
+  // ricostruito ad ogni drawList() - usato da rowAt() per il tocco (correzione).
+  std::vector<int> visibleRows_;
+
   void drawList(M5Canvas &canvas) {
+    visibleRows_.clear();
     int y = listTop_;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -608,12 +675,73 @@ private:
       if (cfg_.logContest) line += pad(e.serial, 5) + e.exchR;
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(line, formX_, y);
+      visibleRows_.push_back(i);
       y += listRowH_;
     }
     if (entries_.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.drawString("Nessun QSO loggato in questa sessione.", formX_, y);
     }
+  }
+
+  // v2.1x: indice in entries_ della riga della lista toccata in (x,y), o -1
+  // se il tocco e' fuori dalle righe disegnate da drawList() (intestazione
+  // compresa).
+  int rowAt(int x, int y) const {
+    if (x < formX_) return -1;
+    int rowsTop = listTop_ + listRowH_;   // sotto l'intestazione
+    if (y < rowsTop) return -1;
+    int row = (y - rowsTop) / listRowH_;
+    if (row < 0 || row >= (int) visibleRows_.size()) return -1;
+    return visibleRows_[row];
+  }
+
+  void startEditEntry(int idx) {
+    if (idx < 0 || idx >= (int) entries_.size()) return;
+    if (editingField_ >= 0) cancelFieldEdit();
+    editingIndex_ = idx;
+    draft_ = entries_[idx];
+    formOpen_ = true;
+    formScroll_ = 0;
+  }
+
+  // v2.1x: conferma le correzioni fatte sul QSO in editingIndex_ - sostituisce
+  // l'entry in entries_[] e riscrive per intero il file ADIF del giorno
+  // (rewriteTodayFile()), visto che e' un formato ad append e non si puo'
+  // correggere una riga sola gia' scritta su SD.
+  void saveEditedEntry() {
+    if (editingIndex_ < 0 || editingIndex_ >= (int) entries_.size()) return;
+    if (editingField_ >= 0) { String *ref = fieldRef(editingField_); if (ref) *ref = buf_; editingField_ = -1; TextInput::setTextEntryMode(false); }
+    draft_.call.trim();
+    draft_.call.toUpperCase();
+    entries_[editingIndex_] = draft_;
+    rewriteTodayFile();
+    formOpen_ = false;
+    editingIndex_ = -1;
+    draft_ = QsoEntry();
+  }
+
+  void deleteEditedEntry() {
+    if (editingIndex_ < 0 || editingIndex_ >= (int) entries_.size()) return;
+    entries_.erase(entries_.begin() + editingIndex_);
+    rewriteTodayFile();
+    formOpen_ = false;
+    editingIndex_ = -1;
+    draft_ = QsoEntry();
+  }
+
+  // v2.1x: riscrive da zero il file ADIF di oggi a partire da entries_[] (in
+  // RAM) - serve per correggere/eliminare un QSO, dato che appendToFile()
+  // scrive solo in append e qui potrebbe servire cambiare/togliere una riga
+  // nel mezzo del file. Stesso formato/stesse funzioni di scrittura di
+  // qso_log.h (buildAdifLine()/appendLineToFile()), nessun formato nuovo.
+  void rewriteTodayFile() {
+    String today, dummyTime;
+    nowUtc(today, dummyTime);
+    String path = qsolog::pathForDate(today);
+    qsolog::ensureLogDir("LOG");
+    SD.remove(path);
+    for (auto &e : entries_) qsolog::appendLineToFile("LOG", path, qsolog::buildAdifLine(e));
   }
 
   String pad(String s, int n) {
@@ -680,6 +808,12 @@ private:
       if (draft_.freqKHz.length() == 0) { draft_.freqKHz = entries_.back().freqKHz; applyFreqDerived(); }
       if (draft_.mode.length() == 0) draft_.mode = entries_.back().mode;
     }
+    // v2.1x: "Parco POTA" precompilato dalla propria attivazione (Settaggi,
+    // cfg_.myPota) - richiesta esplicita dell'utente ("dove inserisco la
+    // referenza della mia eventuale attivazione pota?"): prima andava
+    // ridigitato a mano identico per ogni QSO dell'attivazione. Resta comunque
+    // modificabile/azzerabile per il singolo QSO (es. un contatto fuori POTA).
+    if (draft_.pota.length() == 0 && cfg_.myPota.length() > 0) draft_.pota = cfg_.myPota;
     applyDefaultRst();
   }
 

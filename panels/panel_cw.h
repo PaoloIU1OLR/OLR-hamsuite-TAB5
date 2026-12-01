@@ -100,6 +100,7 @@ public:
     editing_ = false;
     customEditing_ = false;   // v1.98
     autoNextPending_ = false;   // v2.1x: si esce dal pannello, niente auto-continua in sospeso al rientro
+    txAutoNextPending_ = false; // v2.1x: idem per un bersaglio TX in sospeso
     if (cwassist::isRunning()) { cwassist::stop(); assistOn_ = false; }
   }
 
@@ -167,11 +168,18 @@ public:
     if (hit(x, y, aClearX_, y2, 140, 40)) { assistText_ = ""; return; }
   }
 
-  // v2.1x: scheda TX (paddle) - solo il tasto "Cancella" del testo
-  // decodificato; il keyer vero e proprio si legge dall'hardware ad ogni
-  // frame (keyerTick(), chiamato da drawTx()), non dal tocco.
+  // v2.1x: scheda TX (paddle) - interruttore Libero/Esercizio, Riascolta/
+  // Nuovo bersaglio/Valuta (solo in Esercizio) e Cancella; il keyer vero e
+  // proprio si legge dall'hardware ad ogni frame (keyerTick(), chiamato da
+  // drawTx()), non dal tocco.
   void onTouchTx(int x, int y) {
-    if (hit(x, y, txClearX_, txClearY_, txClearW_, txClearH_)) { txBuf_ = ""; txCur_ = ""; return; }
+    if (hit(x, y, txToggleX_, txToggleY_, txToggleW_, txToggleH_)) { toggleTxExercise(); return; }
+    if (txExerciseOn_) {
+      if (hit(x, y, txListenX_, txToggleY_, txListenW_, txToggleH_)) { playTxTarget(); return; }
+      if (hit(x, y, txSkipX_, txToggleY_, txSkipW_, txToggleH_)) { startNewTxTarget(); return; }
+      if (txWaitingSend_ && hit(x, y, txEvalX_, txOnAirY_, txEvalW_, txOnAirH_)) { evaluateTx(); return; }
+    }
+    if (hit(x, y, txClearX_, txOnAirY_, txClearW_, txOnAirH_)) { txBuf_ = ""; txCur_ = ""; return; }
   }
 
   // v2.1x: scheda Impostazioni - tutto cio' che prima stava nella Trainer
@@ -330,6 +338,34 @@ private:
   String txBuf_;                     // testo decodificato di questa sessione TX
   unsigned long txLastElEndMs_ = 0;  // per segmentare lettere/parole dal silenzio
 
+  // v2.1x: "Esercizio" TX - PORTATO da runTxSession()/txMakeTarget()/
+  // txRegister() della Cardputer (OLR_Suite_v2.8.ino righe ~10682-10940),
+  // segnalato mancante dall'utente ("non vedo gli esercizi di tx con il
+  // paddle"): prima la scheda TX era solo un oscillatore di pratica libero
+  // (sempre, senza bersaglio ne' valutazione). Qui si aggiunge un modo
+  // "Esercizio" alternativo: un bersaglio generato con la STESSA logica
+  // della scheda Trainer (generateSequence() - rispetta mode_/categorie/
+  // caratteri custom della scheda Impostazioni, un solo selettore di
+  // contenuto condiviso invece della pool separata echoPool() della
+  // Cardputer), fatto ascoltare, poi si attende l'invio col paddle e si
+  // valuta il confronto (normalizzato, maiuscolo/senza spazi, come
+  // txNorm()). NON portata la simulazione QSO completa (txMode==5 sulla
+  // Cardputer): fuori scopo per questa richiesta, aggiungibile in seguito
+  // se serve davvero.
+  bool txExerciseOn_ = false;
+  String txTarget_;
+  bool txWaitingSend_ = false;
+  bool txSessionActive_ = false;
+  unsigned long txSessionStartMs_ = 0;
+  int txSessCorrect_ = 0, txSessWrong_ = 0;
+  bool txResultShown_ = false;
+  bool txLastCorrect_ = false;
+  String txLastGot_;
+  bool txAutoNextPending_ = false;
+  unsigned long txAutoNextAtMs_ = 0;
+  int txSessBaseChar_ = 0, txSessBaseEff_ = 0, txSessChar_ = 0, txSessEff_ = 0;
+  int txStreakCorrect_ = 0, txWrongStreak_ = 0;
+
   // ---- CW Assist
   Icom705Link *radio_;
   cwdec::Decoder decoder_;
@@ -382,10 +418,14 @@ private:
   static constexpr int tabSettingsX_ = 710;    // v2.1x: nuova scheda Impostazioni
 
   // ---- Trainer: solo il percorso di allenamento (v2.1x) ----
-  static constexpr int listenX_ = 20, listenY_ = 140, btnW_ = 160, btnH_ = 48;
-  static constexpr int answerX_ = 20, answerY_ = 240;
-  static constexpr int checkX_ = 440, checkY_ = 240;
-  static constexpr int resultY_ = 320;         // v2.1x: molto piu' su - niente piu' righe sotto in questa scheda
+  // v2.1x: righe piu' distanziate (richiesta esplicita dell'utente, "diamo
+  // piu' spazio tra le righe") - listenY_/answerY_=checkY_/resultY_ spostate
+  // piu' in basso rispetto a prima (140/240/240/320), stesso ordine e stessa
+  // logica, solo piu' margine libero tra un blocco e il successivo.
+  static constexpr int listenX_ = 20, listenY_ = 170, btnW_ = 160, btnH_ = 48;
+  static constexpr int answerX_ = 20, answerY_ = 280;
+  static constexpr int checkX_ = 440, checkY_ = 280;
+  static constexpr int resultY_ = 380;
 
   // ---- Impostazioni (v2.1x: tutto cio' che prima stava nella Trainer, piu'
   // durata/auto-velocita'/keyer - spostato qui apposta per lasciare la
@@ -411,10 +451,18 @@ private:
   static constexpr int customToggleX_ = 20, customToggleW_ = 220;
   static constexpr int customFieldX_ = 260, customFieldW_ = 420;
 
-  // ---- TX (paddle) - v2.1x: nuova scheda
-  static constexpr int txOnAirX_ = 20, txOnAirY_ = 110, txOnAirW_ = 200, txOnAirH_ = 60;
-  static constexpr int txClearX_ = 20, txClearY_ = 190, txClearW_ = 200, txClearH_ = 44;
-  static constexpr int txTextY_ = 270;
+  // ---- TX (paddle) - v2.1x: nuova scheda. Riga 1: interruttore Libero/
+  // Esercizio + (solo se Esercizio) Riascolta/Nuovo bersaglio. Riga 2: stato
+  // (tempo/OK/ER/WPM o bersaglio/"tocca a te"). Riga 3: indicatore ON AIR +
+  // (solo se in attesa d'invio) Valuta + Cancella. Sotto: testo decodificato.
+  static constexpr int txToggleX_ = 20, txToggleY_ = 130, txToggleW_ = 260, txToggleH_ = 44;
+  static constexpr int txListenX_ = 300, txListenW_ = 220;     // "Riascolta bersaglio", solo se Esercizio
+  static constexpr int txSkipX_ = 540, txSkipW_ = 220;         // "Nuovo bersaglio", solo se Esercizio
+  static constexpr int txStatusY_ = 194;
+  static constexpr int txOnAirX_ = 20, txOnAirY_ = 250, txOnAirW_ = 200, txOnAirH_ = 60;
+  static constexpr int txEvalX_ = 240, txEvalW_ = 180;         // "Valuta", solo se in attesa d'invio
+  static constexpr int txClearX_ = 440, txClearW_ = 180;
+  static constexpr int txTextY_ = 350;
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -491,7 +539,7 @@ private:
     } else {
       info2 = "Tocca Ascolta per iniziare una sessione di " + String(durationSec_) + "s  -  serie corrette di fila: " + String(streak_);
     }
-    canvas.drawString(info2, 20, 122);
+    canvas.drawString(info2, 20, 136);   // v2.1x: piu' staccata dalla riga sopra (era 122, +14px)
 
     canvas.fillRoundRect(listenX_, listenY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
@@ -890,32 +938,194 @@ private:
     keyerFlushIfSilent(unit);
   }
 
-  // v2.1x: scheda TX - oscillatore di pratica per paddle esterno. Mostra
-  // l'indicatore "IN TRASMISSIONE", il testo via via decodificato dal
-  // proprio invio e un tasto per pulirlo. NON invia nulla via CAT/radio
-  // (vedi nota in testa al file).
+  // v2.1x: scheda TX - oscillatore di pratica per paddle esterno (Libero,
+  // comportamento di sempre) oppure "Esercizio" (bersaglio ascoltato + invio
+  // col paddle + valutazione, vedi toggleTxExercise()/evaluateTx()). NON
+  // invia nulla via CAT/radio (vedi nota in testa al file).
   void drawTx(M5Canvas &canvas) {
     keyerTick();
 
+    if (txAutoNextPending_ && (long) (millis() - txAutoNextAtMs_) >= 0) startNewTxTarget();
+    if (txExerciseOn_ && txSessionActive_ && millis() - txSessionStartMs_ >= (unsigned long) durationSec_ * 1000UL) {
+      // v2.1x: stessa durata a tempo della scheda Trainer (durationSec_,
+      // Impostazioni) - fine sessione, torna in modo Libero.
+      txExerciseOn_ = false;
+      txSessionActive_ = false;
+      txWaitingSend_ = false;
+      txAutoNextPending_ = false;
+    }
+
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
+    // v2.1x: a y=104 (subito sotto la barra delle schede, tabY_=60/tabH_=40 ->
+    // finisce a 100) invece di "txToggleY_ - 28" (=82): quella posizione
+    // cadeva DENTRO la barra delle schede, sovrapponendosi visivamente -
+    // bug preesistente dalla v2.08-RTOSexp4, corretto qui di passata.
     canvas.drawString("Paddle su Grove: G53=punto (dit), G54=linea (dah) - " +
                        String(keyModeLabel(keyMode_)) + (keySwap_ ? ", invertito" : ""),
-                       20, txOnAirY_ - 28);
+                       20, 104);
+
+    canvas.fillRoundRect(txToggleX_, txToggleY_, txToggleW_, txToggleH_, 8,
+                          txExerciseOn_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(txExerciseOn_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(txExerciseOn_ ? "Modo: Esercizio" : "Modo: Libero", txToggleX_ + 14, txToggleY_ + 10);
+
+    if (txExerciseOn_) {
+      canvas.fillRoundRect(txListenX_, txToggleY_, txListenW_, txToggleH_, 8, Theme::COL_ACCENT_DIM);
+      canvas.setTextColor(Theme::COL_ACCENT);
+      canvas.drawString("Riascolta bersaglio", txListenX_ + 14, txToggleY_ + 10);
+
+      canvas.fillRoundRect(txSkipX_, txToggleY_, txSkipW_, txToggleH_, 8, Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Nuovo bersaglio", txSkipX_ + 14, txToggleY_ + 10);
+
+      canvas.setTextSize(Theme::TXT_BODY);
+      if (txResultShown_) {
+        canvas.setTextColor(txLastCorrect_ ? Theme::COL_OK : Theme::COL_ERR);
+        String msg = txLastCorrect_ ? ("Corretto! Era: " + txTarget_)
+                                     : ("Non proprio: era " + txTarget_ + ", hai inviato " + txLastGot_);
+        canvas.drawString(msg, 20, txStatusY_);
+      } else if (txWaitingSend_) {
+        canvas.setTextColor(Theme::COL_OK);
+        canvas.drawString("Tocca a te - invia col paddle quello che hai sentito, poi Valuta", 20, txStatusY_);
+      } else {
+        canvas.setTextColor(Theme::COL_TEXT_DIM);
+        canvas.drawString("Ascolta...", 20, txStatusY_);
+      }
+
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      long remain = (long) durationSec_ - (long) ((millis() - txSessionStartMs_) / 1000);
+      if (remain < 0) remain = 0;
+      String info2 = String(remain) + "s rimanenti  -  OK:" + String(txSessCorrect_) + "  ER:" + String(txSessWrong_) +
+                     "  -  " + String(curTxChar()) + "/" + String(curTxEff()) + " WPM";
+      if (autoSpeed_) info2 += "  (auto)";
+      canvas.drawString(info2, 20, txStatusY_ + 26);
+    }
 
     canvas.fillRoundRect(txOnAirX_, txOnAirY_, txOnAirW_, txOnAirH_, 10, keying_ ? Theme::COL_ERR : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(keying_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(keying_ ? "IN TRASMISSIONE" : "fermo", txOnAirX_ + 16, txOnAirY_ + 20);
 
-    canvas.fillRoundRect(txClearX_, txClearY_, txClearW_, txClearH_, 8, Theme::COL_SIDEBAR_BG);
+    if (txExerciseOn_ && txWaitingSend_) {
+      canvas.fillRoundRect(txEvalX_, txOnAirY_, txEvalW_, txOnAirH_, 10, Theme::COL_ACCENT);
+      canvas.setTextColor(Theme::COL_BG);
+      canvas.drawString("Valuta", txEvalX_ + 40, txOnAirY_ + 20);
+    }
+
+    canvas.fillRoundRect(txClearX_, txOnAirY_, txClearW_, txOnAirH_, 10, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("Cancella", txClearX_ + 30, txClearY_ + 12);
+    canvas.drawString("Cancella", txClearX_ + 30, txOnAirY_ + 20);
 
     canvas.setTextColor(Theme::COL_RX);
     canvas.setTextSize(Theme::TXT_BODY);
     String shown = txBuf_ + (txCur_.length() ? (" [" + txCur_ + "]") : "");
     drawWrapped(canvas, shown, 20, txTextY_, canvas.width() - 40, 10);
+  }
+
+  // ---- "Esercizio" TX (v2.1x) - vedi commento sui membri txExerciseOn_ ecc.
+
+  int curTxChar() const { return txSessionActive_ ? txSessChar_ : charWpm_; }
+  int curTxEff()  const { return txSessionActive_ ? txSessEff_  : effWpm_; }
+
+  void toggleTxExercise() {
+    txExerciseOn_ = !txExerciseOn_;
+    txBuf_ = ""; txCur_ = "";
+    txAutoNextPending_ = false;
+    txResultShown_ = false;
+    if (txExerciseOn_) {
+      txSessionActive_ = true;
+      txSessionStartMs_ = millis();
+      txSessCorrect_ = 0; txSessWrong_ = 0;
+      txStreakCorrect_ = 0; txWrongStreak_ = 0;
+      txSessBaseChar_ = charWpm_; txSessBaseEff_ = effWpm_;
+      txSessChar_ = charWpm_; txSessEff_ = effWpm_;
+      startNewTxTarget();
+    } else {
+      txSessionActive_ = false;
+      txWaitingSend_ = false;
+      txTarget_ = "";
+    }
+  }
+
+  void startNewTxTarget() {
+    txAutoNextPending_ = false;
+    txResultShown_ = false;
+    txTarget_ = generateSequence();   // stessa generazione (mode_/categorie/custom) della scheda Trainer
+    playTxTarget();
+  }
+
+  // Riproduce il bersaglio via altoparlante - stessa sintesi di
+  // playSequence(), ma costruita qui direttamente (invece di riusarla)
+  // per non toccare lo stato della scheda Trainer (sequence_/editing_/buf_)
+  // se le due schede fossero usate a sessioni alternate.
+  void playTxTarget() {
+    if (txTarget_.length() == 0) return;
+    int chUsed = curTxChar();
+    int effUsed = curTxEff();
+    if (mode_ == CwMode::Koch) {
+      int kw = max(5, chUsed / 2);
+      if (effUsed > kw) effUsed = kw;
+    }
+    float dit = 1200.0f / chUsed;
+    float ta = dit;
+    if (effUsed < chUsed) ta = (60000.0f / effUsed - 31.0f * dit) / 19.0f;
+    if (ta < dit) ta = dit;
+    uint32_t letterGap = (uint32_t) (3.0f * ta + 0.5f);
+
+    M5.Speaker.setVolume(volume_);
+    for (size_t i = 0; i < txTarget_.length(); i++) {
+      const char *pattern = morsePattern((char) toupper(txTarget_[i]));
+      if (!pattern) continue;
+      for (int k = 0; pattern[k] != '\0'; k++) {
+        int dur = (pattern[k] == '.') ? (int) dit : (int) (dit * 3);
+        M5.Speaker.tone(600, (uint32_t) dur);
+        delay(dur + (int) dit);
+      }
+      delay(letterGap);
+    }
+    txBuf_ = ""; txCur_ = "";   // pronto a ricevere SOLO l'invio di questo bersaglio
+    txWaitingSend_ = true;
+  }
+
+  // v2.1x: valutazione dell'invio - PORTATO da txRegister() della Cardputer
+  // (OLR_Suite_v2.8.ino righe ~10539-10563): confronto normalizzato
+  // (maiuscolo, senza spazi, come txNorm()), poi la stessa auto-velocita'
+  // per streak (10 corrette di fila -> +2 WPM, tetto 50; 2 errate di fila ->
+  // -1 WPM, pavimento alla velocita' di partenza della sessione).
+  void evaluateTx() {
+    if (!txWaitingSend_) return;
+    String got = txBuf_; got.toUpperCase(); got.replace(" ", ""); got.trim();
+    String exp = txTarget_; exp.toUpperCase(); exp.replace(" ", ""); exp.trim();
+    txLastCorrect_ = got.equals(exp) && got.length() > 0;
+    txLastGot_ = txBuf_;
+    txResultShown_ = true;
+    txWaitingSend_ = false;
+
+    if (txLastCorrect_) {
+      txSessCorrect_++;
+      txStreakCorrect_++;
+      txWrongStreak_ = 0;
+      if (autoSpeed_ && txStreakCorrect_ >= 10 && txSessChar_ < 50) {
+        txSessChar_ = min(50, txSessChar_ + 2);
+        txStreakCorrect_ = 0;
+      }
+    } else {
+      txSessWrong_++;
+      txStreakCorrect_ = 0;
+      txWrongStreak_++;
+      M5.Speaker.tone(200, 200);
+      if (autoSpeed_ && txWrongStreak_ >= 2) {
+        txWrongStreak_ = 0;
+        if (txSessChar_ > txSessBaseChar_) txSessChar_--;
+      }
+    }
+    txSessEff_ = constrain(txSessBaseEff_ + (txSessChar_ - txSessBaseChar_), 3, txSessChar_);
+
+    txAutoNextPending_ = true;
+    txAutoNextAtMs_ = millis() + (txLastCorrect_ ? 900 : 1300);   // un po' piu' lungo della RX: c'e' da rileggere cosa si e' inviato
   }
 
   void pumpAssist() {

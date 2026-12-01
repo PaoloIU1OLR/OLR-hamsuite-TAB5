@@ -30,6 +30,7 @@ static bool strToMac(const char *s, uint8_t *m) {
 static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   if (key == "CALL") cfg.callsign = val;
   else if (key == "LOC") cfg.locator = val;
+  else if (key == "MYPOTA") cfg.myPota = val;   // v2.1x
   else if (key == "WIFI1_SSID") cfg.wifi[0].ssid = val;
   else if (key == "WIFI1_PASS") cfg.wifi[0].pass = val;
   else if (key == "WIFI2_SSID") cfg.wifi[1].ssid = val;
@@ -132,6 +133,7 @@ bool configSave(const OlrConfig &cfg) {
 
   f.printf("CALL=%s\n", cfg.callsign.c_str());
   f.printf("LOC=%s\n", cfg.locator.c_str());
+  f.printf("MYPOTA=%s\n", cfg.myPota.c_str());   // v2.1x
   for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
     f.printf("WIFI%d_SSID=%s\n", i + 1, cfg.wifi[i].ssid.c_str());
     f.printf("WIFI%d_PASS=%s\n", i + 1, cfg.wifi[i].pass.c_str());

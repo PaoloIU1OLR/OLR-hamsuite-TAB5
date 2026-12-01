@@ -71,6 +71,18 @@ static m5::unit::UnitTab5Keyboard unit;
 bool Tab5Keyboard::begin() {
   Wire.end();
   Wire.begin(0 /*SDA G0*/, 1 /*SCL G1*/, unit.component_config().clock);
+  // v2.1x: segnalato dall'utente come lenta l'immissione da tastiera fisica -
+  // Units.update() (chiamato ad ogni giro di loop(), fino a 3 volte, vedi
+  // TextInput::update()/pollInputAgain() nel .ino) fa una transazione I2C ad
+  // ogni chiamata: se component_config().clock e' rimasto al default
+  // "sicuro" (100 kHz, I2C Standard Mode), ogni lettura costa piu' tempo del
+  // necessario e si somma al budget di loop(). L'A164, come la generalita'
+  // degli Unit M5Stack, supporta I2C Fast Mode (400 kHz): qui lo si forza
+  // esplicitamente dopo Wire.begin() invece di fidarsi del default della
+  // libreria. *** DA VERIFICARE sull'hardware vero ***: se con questa
+  // velocita' la tastiera risultasse instabile (caratteri persi/ripetuti),
+  // tornare a Wire.setClock(100000) o rimuovere la riga.
+  Wire.setClock(400000);
 
   auto cfg = unit.config();
   cfg.mode = m5::unit::tab5_keyboard::Mode::HID;

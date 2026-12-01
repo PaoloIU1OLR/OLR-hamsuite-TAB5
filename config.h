@@ -17,6 +17,16 @@ struct OlrConfig {
   // Identita' stazione
   String callsign;
   String locator;
+  // v2.1x: codice parco POTA della propria eventuale attivazione (es.
+  // "IT-1234"), vuoto se non si sta attivando - richiesto esplicitamente
+  // dall'utente ("dove inserisco la referenza della mia eventuale
+  // attivazione pota?"): prima il campo "Parco POTA" esisteva solo nel
+  // modulo del Log (per QSO, scritto in ADIF come MY_SIG_INFO - vedi
+  // qso_log.h), da ridigitare per ogni contatto durante tutta
+  // l'attivazione. Qui si imposta UNA volta sola prima di uscire in POTA,
+  // e panel_log.h::prefillFromLast() lo ripropone in automatico su ogni
+  // nuovo QSO (resta comunque modificabile/azzerabile per il singolo QSO).
+  String myPota;
 
   // Reti WiFi note (stesso schema multi-slot del Cardputer: auto-connessione
   // alla piu' forte visibile tra quelle note, fallback alle altre)

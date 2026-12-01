@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp6 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp7 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -846,6 +846,55 @@
 //    forzato col tasto "Cerca passaggi") si vede "Aggiornamento in corso... X%" invece di un
 //    elenco incompleto che cambierebbe a scatti (passes()/nPasses() vengono svuotati e
 //    ricostruiti un satellite alla volta durante il calcolo).
+//
+// Novita' v2.08-RTOSexp7 (01/12/2026): cinque segnalazioni dell'utente dopo la prova pratica
+// di v2.08-RTOSexp6 - CW Trainer (spaziatura), CW TX (esercizi col paddle), Log (riferimento
+// POTA della propria attivazione, correzione QSO), tastiera fisica (velocita').
+// CW TRAINER (panel_cw.h):
+//  - richiesta: "diamo piu' spazio tra le righe" - righe della scheda Trainer piu' staccate fra
+//    loro (listenY_/answerY_=checkY_/resultY_ spostate piu' in basso, stessa disposizione).
+// CW TX / PADDLE (panel_cw.h):
+//  - richiesta: "non vedo gli esercizi di tx con il paddle (importa le modalita e le logiche dal
+//    progetto cardputer)" - la scheda TX prima era SOLO un oscillatore di pratica libero (si
+//    sentiva il proprio invio decodificato, nessun bersaglio, nessuna valutazione): mancava
+//    l'"esercizio" vero e proprio che la Cardputer ha in runTxSession()/txMakeTarget()/
+//    txRegister() (OLR_Suite_v2.8.ino righe ~10682-10940).
+//  - aggiunto un interruttore Libero/Esercizio nella scheda TX: in Esercizio, un bersaglio viene
+//    generato con la STESSA logica della scheda Trainer (generateSequence() - rispetta mode_/
+//    categorie/caratteri custom della scheda Impostazioni, un solo selettore di contenuto
+//    condiviso invece di duplicarne uno apposta per il TX come la pool echoPool() della
+//    Cardputer), fatto ascoltare, poi si attende l'invio col paddle (pulsante "Valuta" quando si
+//    e' finito, "Riascolta bersaglio"/"Nuovo bersaglio" per riascoltare o saltare) - confronto
+//    normalizzato (maiuscolo, senza spazi, come txNorm()), punteggio OK/ER e la stessa
+//    auto-velocita' per streak della RX (+2 WPM ogni 10 corrette di fila, tetto 50; -1 WPM ogni 2
+//    errate, pavimento alla velocita' di partenza), sessione a tempo con la STESSA durata
+//    (durationSec_) della scheda Impostazioni.
+//  - NON portata la simulazione QSO completa (txMode==5 sulla Cardputer, scambio CQ/RST/73):
+//    fuori scopo per questa richiesta, si puo' aggiungere in seguito se serve davvero.
+// LOG (panel_log.h/config.h/.cpp, panel_settings.h):
+//  - richiesta: "dove inserisco la referenza della mia eventuale attivazione pota?" - il campo
+//    "Parco POTA" esisteva gia' (per QSO, ADIF MY_SIG_INFO) ma andava ridigitato identico per
+//    ogni singolo contatto di tutta l'attivazione. Aggiunto un campo "Parco POTA (mia
+//    attivazione)" nei Settaggi (pagina Generale, nuova chiave SD MYPOTA) impostabile UNA volta
+//    sola prima di uscire in POTA: prefillFromLast() lo ripropone ora in automatico su ogni nuovo
+//    QSO (resta comunque modificabile/azzerabile per il singolo contatto).
+//  - richiesta: "non c'e' un modo per correggere il logbook" - la lista dei QSO di oggi ora si
+//    puo' toccare riga per riga per aprirla in correzione (stesso modulo di inserimento,
+//    intestazione "Correzione QSO"): i bottoni Nuovo QSO/Contest diventano Annulla/Salva
+//    modifiche/Elimina QSO. Il controllo DUPE non confronta piu' il QSO con se stesso durante la
+//    correzione. Dato che il Log scrive in ADIF append-only (nessuna riga si puo' cambiare al
+//    volo su SD), Salva/Elimina riscrivono per intero il file del giorno da entries_[] in RAM
+//    (rewriteTodayFile(), stesse funzioni di scrittura di qso_log.h - nessun formato nuovo).
+// TASTIERA FISICA A164 (keyboard.cpp):
+//  - richiesta: "l'immissione da tastiera fisica e' un po' lenta, si puo' velocizzare?" -
+//    Units.update() (una transazione I2C) viene gia' chiamato fino a 3 volte per giro di loop()
+//    (TextInput::update()/pollInputAgain()) e gli eventi in coda vengono gia' svuotati tutti
+//    insieme (handleKeyboard(): "while hasEvent()", non uno a frame) - l'I2C stesso restava pero'
+//    al default prudente (100 kHz, Standard Mode): forzato esplicitamente a 400 kHz (Fast Mode,
+//    supportato dalla generalita' degli Unit M5Stack) dopo Wire.begin(), per accorciare ogni
+//    singola transazione e lasciare piu' budget al resto del giro di loop(). *** DA VERIFICARE
+//    sull'hardware vero ***: se risultasse instabile (caratteri persi/ripetuti), si puo' tornare
+//    a 100 kHz in keyboard.cpp::begin().
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

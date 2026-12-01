@@ -152,7 +152,10 @@ private:
   int scanCount_ = 0;
 
   static constexpr int TAB_Y = 70, TAB_H = 44;
-  static constexpr int ROWS_Y = 140, ROW_H = 54;
+  // v2.1x: 54 -> 48 px per riga - fa posto al nuovo campo "Parco POTA" nella
+  // pagina Generale (10 righe adesso, invece di 9) restando dentro ai 664 px
+  // del pannello (720 - barra di stato) senza tagliare l'ultima riga.
+  static constexpr int ROWS_Y = 140, ROW_H = 48;
 
   int tabW() const { int w = (lastW_ - 48 - 2 * 12) / 3; return w > 220 ? 220 : w; }
   int tabX(int i) const { return 24 + i * (tabW() + 12); }
@@ -174,7 +177,7 @@ private:
 
   // id dei campi di testo (stessa numerazione storica dove esisteva gia')
   enum FieldId {
-    F_CALL = 0, F_LOC = 1,
+    F_CALL = 0, F_LOC = 1, F_MYPOTA = 2,   // v2.1x
     F_WIFI_SSID = 10,   // 10..13
     F_WIFI_PASS = 40,   // 40..43 (nuovo v1.90)
     F_CLHOST = 20, F_CLPORT = 21, F_ALT = 22, F_BACKUP = 25,
@@ -200,6 +203,7 @@ private:
     if (page_ == 0) {
       addEdit(F_CALL, "Nominativo", cfg_.callsign);
       addEdit(F_LOC, "Locatore", cfg_.locator);
+      addEdit(F_MYPOTA, "Parco POTA (mia attivazione)", cfg_.myPota);   // v2.1x
       static const char *rot[3] = {"Automatica (sensore)", "Orizzontale (bloccata)", "Verticale (bloccata)"};
       addAction(A_ROTATION, "Rotazione schermo", rot[cfg_.rotationMode % 3]);
       int off = cfg_.utcOffsetMin;
@@ -250,6 +254,7 @@ private:
   String *fieldRef(int fieldId) {
     if (fieldId == F_CALL) return &cfg_.callsign;
     if (fieldId == F_LOC) return &cfg_.locator;
+    if (fieldId == F_MYPOTA) return &cfg_.myPota;   // v2.1x
     if (fieldId >= F_WIFI_SSID && fieldId < F_WIFI_SSID + OlrConfig::MAX_WIFI_SLOTS) return &cfg_.wifi[fieldId - F_WIFI_SSID].ssid;
     if (fieldId >= F_WIFI_PASS && fieldId < F_WIFI_PASS + OlrConfig::MAX_WIFI_SLOTS) return &cfg_.wifi[fieldId - F_WIFI_PASS].pass;
     if (fieldId == F_CLHOST) return &cfg_.clusterHost;
@@ -283,7 +288,7 @@ private:
     } else {
       String *ref = fieldRef(editingField_);
       if (ref) {
-        if (editingField_ == F_CALL || editingField_ == F_LOC) { buf_.trim(); buf_.toUpperCase(); }
+        if (editingField_ == F_CALL || editingField_ == F_LOC || editingField_ == F_MYPOTA) { buf_.trim(); buf_.toUpperCase(); }
         *ref = buf_;
       }
     }
