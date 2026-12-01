@@ -1,0 +1,1568 @@
+// OLR Suite Tab5 - v2.08-RTOSexp4 (FORK SPERIMENTALE, vedi nota sotto)
+// Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
+// della OLR Suite QRP nata per il Cardputer ADV.
+//
+// Novita' v0.20: tastiera touch a schermo (fallback se la A164 non e'
+// collegata), rotazione schermo, doppio pannello, Light QRP Log (primo
+// modulo reale).
+// Novita' v0.21: rotazione automatica via IMU (BMI270) con blocco
+// Orizzontale/Verticale - segno/asse accelerometro DA VERIFICARE, scritto
+// senza hardware sotto mano.
+// Novita' v0.30: Cluster DX/POTA-SOTA (telnet) e CW Trainer (metodo Koch)
+// portati come moduli reali; abbozzata l'interfaccia RadioLink per l'IC-705.
+// Novita' v0.40: collegamento IC-705 reale, PORTATO dal codice gia'
+// funzionante della OLR Suite Cardputer v2.8 dell'utente (icom705.h) - sia
+// WiFi (protocollo di rete Icom, login/token, porte 50001/50002/50003) sia
+// USB (Host CDC-ACM nativo del Tab5/ESP32-P4, CI-V diretto senza login).
+// Vedi radio_icom705.h (motore) + radio_icom705_link.h (adattatore
+// RadioLink) + sezione "Radio IC-705" in Settaggi. Chiavi di config.txt
+// allineate a quelle della Cardputer (CALL/LOC/RMODE/RSSID/.../CLHOST/
+// CLPORT) per SD davvero condivisibile tra i due firmware.
+// Novita' v0.50: CW Assist reale (decodifica CW dall'audio, PORTATA dalla
+// Cardputer: cw_decoder.h = cwdecoder.h identico, cw_assist_audio.h =
+// sorgenti audio WiFi 705/microfono Tab5, senza la taratura del codec
+// ES8311 specifica dell'ADV). Light QRP Log: rilegge l'ADIF del giorno da
+// SD all'ingresso e precompila banda/modo dall'ultimo QSO.
+// Novita' v0.60: Loop Magnetica e Rotore az/el (controllo MANUALE), PORTATI
+// dal client ESP-NOW della Cardputer v2.8 (OLR_LoopProto.h/RotorProto.h
+// identici, motore pairing/heartbeat in espnow_loop_rotor.h). Il calcolo
+// satellitare automatico (SGP4/TLE/calibrazione/Doppler, invio di un intero
+// passaggio al rotore) NON e' stato portato: resta disponibile dall'app web
+// che il rotore stesso serve su http://192.168.4.1/app (vedi
+// ESPNOW_Rotore_HTTP.ino), usabile da telefono indipendentemente dal Tab5.
+// Novita' v0.70: Satelliti (SGP4/TLE/ricerca passaggi/satellite DEMO/
+// Doppler calcolato), PORTATI dal motore della Cardputer v2.8 (sat_core.h
+// = sgp4lite.h/gps.h verbatim + logica .ino, pannello Satelliti con
+// schede Passaggi/Tracking). Calibrazione e invio automatico al Rotore
+// (RCMD_PASS_LOAD) riusando espnow_loop_rotor.h. Il Doppler calcolato
+// non era ancora inviato alla radio.
+// Novita' v0.80: il Doppler calcolato in v0.70 e' ora AGGANCIATO ALLA
+// RADIO (sat_doppler.h, adattato da dopplerStep()/engState della
+// Cardputer - vedi commento in testa al file per le differenze), tramite
+// lo stesso radioLink/Icom705Link condiviso con Cluster (nuovi comandi
+// CI-V: split, VFO selezionato/non selezionato, scambio A/B, toni, in
+// radio_icom705_link.h). Selettore transponder e aggancia/sgancia/blocca
+// nel pannello Satelliti. Ripristino della radio dopo lo sgancio
+// SEMPLIFICATO (solo la frequenza del VFO selezionato, non l'intera
+// fotografia come sulla Cardputer) - vedi sat_doppler.h.
+// Novita' v0.81: il pairing ESP-NOW di Loop/Rotore (e la calibrazione del
+// Rotore: inversione azimut, trim) PERSISTE su SD tra un riavvio e
+// l'altro (chiavi LOOPMAC/ROTORMAC/ROTORTRIM/ROTORELTRIM/ROTORAZREV in
+// config.h/.cpp, identiche alla Cardputer) - prima andava ripetuto ad
+// ogni riavvio con "Cerca ricevitore". Aprire il pannello Loop, Rotore o
+// Satelliti porta su ESP-NOW il pairing salvato (se c'e'), senza bisogno
+// di ripremere nulla.
+// Novita' v0.82: riconnessione WiFi di casa robusta (wifi_mgr.h) -
+// ADATTATA, non portata pari pari, dalla macchina a stati async della
+// Cardputer (BG_IDLE/BG_SCAN/BG_CONN/BG_NTP/BG_FETCH, intrecciata con NTP
+// e lo spot-fetch Cluster: pensata per il loop() cooperativo della S3).
+// Stessa garanzia - tutte le reti note vengono provate in ordine di
+// segnale, non solo la migliore, e si ritenta da sola quando serve - con
+// una macchina a stati minima (IDLE/SCANNING/CONNECTING), non bloccante,
+// richiamata da Cluster/Settaggi-Radio all'apertura e periodicamente dal
+// loop(). I dati di reti WiFi e accesso radio erano gia' persistenti
+// come sulla Cardputer fin dalla v0.40 (stesse chiavi SD) - qui si
+// migliora solo quante volte/come si ritenta la connessione.
+// Novita' v0.83: barra di stato IN ALTO su ogni schermata, stile telefono
+// (richiesta esplicita dell'utente) - vedi status_bar.h: ora locale+UTC
+// (nuovo fuso orario impostabile in Settaggi, offset fisso senza cambio
+// automatico ora legale), iconina "scambio dati" (si accende su traffico
+// CAT/Cluster/ESP-NOW reale, non finta), WiFi (barre di segnale + SSID),
+// Bluetooth (stato persistito, ma NON ancora una vera radio BT accesa -
+// il Tab5/ESP32-P4 non ha un controller BT integrato, passa dal
+// coprocessore ESP32-C6: da verificare se/come esporlo prima di collegare
+// un controllo vero), scorciatoia Impostazioni. La sidebar/i pannelli
+// ora iniziano sotto la barra (prima lo spazio "TOPBAR_H" era già
+// riservato, ma disegnato in fondo allo schermo invece che in alto).
+// Novita' v0.84: trim meccanico del Rotore (bussola/zero elevazione) ora
+// regolabile da UI nel pannello Rotore (tasti +/- 1.0 grado, persistito
+// su SD - rotornow::trimDeciDeg()/elTrimDeciDeg(), gia' portati dalla
+// Cardputer in v0.60/v0.70 ma modificabili solo da codice finora).
+// ADATTATO rispetto alla Cardputer: la' il trim AZ si aggiusta con un
+// meccanismo di "nudge" durante la calibrazione di un passaggio (si
+// accumula e si conferma solo a fine calibrazione); qui, senza ancora un
+// flusso di calibrazione touch dedicato, il tasto scrive e persiste
+// subito - come gia' avviene per l'elevazione sulla Cardputer stessa.
+// Novita' v0.85: quota stazione impostabile in Settaggi (config.
+// stationAltM, nuova chiave SD QTHALT) e usata davvero dal modulo
+// Satelliti (satcore::qthAltM(), gia' presente ma fissa a 0 m) per il
+// calcolo di AOS/LOS/elevazione - non presente sulla Cardputer (che
+// aggiorna la quota solo da un eventuale GPS, non da un'impostazione
+// manuale): novita' di questo progetto, non un porting.
+// Novita' v0.90: collegamento radio **QRP Labs QMX e RedCorner/uSDX+**
+// (CAT stile Kenwood TS-480, PORTATO da qmx.h della Cardputer - stessa
+// infrastruttura USB Host di radio_icom705.h, nessuna modifica di logica
+// a parte i timestamp per l'iconina "scambio dati"). Nuovo campo
+// config.radioType (chiave SD RTYPE, NON compatibile 1:1 con l'enum della
+// Cardputer: niente Xiegu, l'utente non li possiede) seleziona quale
+// radio e' "attiva" tra IC-705 e QMX/RedCorner (stesso protocollo CAT,
+// cambia solo il nome mostrato) - un tipo alla volta, come sulla
+// Cardputer. Cluster ("Vai in QRG") funziona con qualunque radio attiva
+// tramite l'interfaccia RadioLink generica (nuovo QmxLink in
+// radio_qmx_link.h); Doppler satelliti e audio WiFi del CW Assist restano
+// legati solo all'IC-705 (nessun equivalente Kenwood dei comandi CI-V per
+// split/VFO/toni - stessa limitazione della Cardputer). Sezione Radio in
+// Settaggi riorganizzata: tipo radio in cima, campi WiFi-specifici
+// dell'IC-705 nascosti quando e' attivo QMX/RedCorner (solo USB).
+// Novita' v0.95: calendario contest WA7BNM, nuovo pannello "Contest"
+// (contestcal.h PORTATO identico dalla Cardputer - parsing del feed RSS,
+// puro C++ senza Arduino; contest_core.h nuovo, ADATTATO: stesso schema
+// HTTPClient/WiFiClientSecure gia' usato per i TLE in sat_core.h invece
+// del download auto-contenuto della Cardputer, e WifiMgr al posto del suo
+// connetti/scollega interno). Lista/dettaglio dei prossimi contest, cache
+// su SD (/OLR_TAB5/CONTEST/cache.txt, aggiornata manualmente - un feed
+// all'ora e' sufficiente, copre comunque solo ~8 giorni), tabella
+// "tipica" hardcoded come fallback se non si e' mai scaricato nulla
+// (stessa lista della Cardputer, scambio compreso - il feed non lo da').
+// Modo "Contest" nel Light QRP Log (panel_log.h): scambio ricevuto +
+// progressivo inviato, salvati in ADIF come SRX_STRING/STX (stessi tag
+// della Cardputer).
+// Novita' v0.96: ricerca su un progetto esterno citabile ("QMX+
+// Panadapter" di OZ1LAV, GPLv3 - codice mai copiato, solo fatti di
+// protocollo pubblici incrociati col manuale CAT QRP Labs) per rifinire
+// qmx.h: etichetta diagnostica QMX/RedCorner via VID/PID, note citate su
+// baud/doppia interfaccia CDC/comando IQ per un futuro panadapter QMX
+// (deliberatamente non implementato qui).
+// Novita' v1.06: pannello "Spettro" per l'IC-705 - spettro live +
+// waterfall scorrevole dai comandi CI-V 27 xx (scope waveform data: la
+// RADIO calcola la FFT, non noi - nessuna libreria nuova), con sovrapposti
+// gli spot Cluster/POTA/SOTA alla loro frequenza. Nessun equivalente per
+// la QMX (non ha uno scope interno da leggere via CAT): un vero panadapter
+// per la QMX resta l'idea futura via I/Q USB (comando "Q9 1;", vedi nota
+// v0.96 in qmx.h), non implementata qui. Vedi il blocco "SCOPE/WATERFALL"
+// in radio_icom705.h (fonti citate: CI-V Reference Guide IC-705) e
+// panels/panel_spectrum.h per i dettagli e le ipotesi *** DA VERIFICARE
+// AL PRIMO COLLEGAMENTO VERO *** (formato esatto di alcuni campi del
+// comando 27 00, non confermato dalla documentazione pubblica
+// consultata). Corretto anche un bug di indicizzazione in
+// Icom705Link::update() (leggeva f[2] invece di f[4] per riconoscere il
+// comando CI-V in arrivo: frequencyHz() non si aggiornava mai dall'eco
+// della radio) - trovato rileggendo quel file per aggiungere i comandi
+// scope.
+// Novita' v1.16: fotografia/ripristino completo della radio AGGANCIATI
+// ALLA CONNESSIONE/DISCONNESSIONE, non al Doppler satellitare - richiesta
+// esplicita dell'utente ("il salvataggio e ripristino dovrebbe essere
+// automatico alla connessione e disconnessione della radio... a
+// prescindere che io usa il Doppler o solo altre funzioni piu' leggere").
+// Alla connessione dell'IC-705 si fotografano VFO selezionato E l'altro
+// (frequenza, modo, filtro), toni, split; alla richiesta di disconnessione
+// (nuovo requestDisconnect(), chiamato da Settaggi invece di disconnect())
+// si ripristina tutto e SOLO DOPO si chiude davvero la connessione -
+// cosi' qualunque cosa sia stata fatta nel frattempo (Cluster, CW Assist,
+// Doppler satellitare, Spettro...) non conta: alla disconnessione la
+// radio torna sempre al punto di origine. Fotografia/ripristino vivono in
+// radio_icom705_link.h (namespace icomsnap::, coda di letture/scritture
+// CI-V asincrona con timeout, persistita su SD in
+// /705SAT/radio_restore.txt - se il Tab5 si riavvia/crasha con una
+// fotografia non ancora ripristinata, la prossima connessione la trova e
+// NON ne fa una nuova, aspettando la disconnessione successiva per
+// ripristinarla: nessuna UI dedicata necessaria). satdop:: (sat_doppler.h)
+// torna quindi semplice: aggancia/sgancia il satellite senza preoccuparsi
+// piu' di fotografia/ripristino, che non gli competono. Per QMX/RedCorner
+// (QmxLink, radio_qmx_link.h) la fotografia e' molto piu' semplice (solo
+// la frequenza, sincrona: e' l'unico parametro che il CAT Kenwood e
+// l'interfaccia RadioLink comune espongono). Il pannello Settaggi mostra
+// "Ripristino in corso..." mentre si aspetta la fine del ripristino
+// dell'IC-705 prima di disconnettere davvero (timeout di sicurezza: 4s).
+// Novita' v1.26: pannello "Spettro QMX" - panadapter via I/Q USB (comando
+// CAT "Q9 1;" dal manuale QRP Labs ufficiale, pubblico), passo successivo
+// esplicitamente concordato con l'utente dopo lo Spettro IC-705: qui, A
+// DIFFERENZA del 705, la radio manda solo campioni I/Q grezzi (via la
+// stessa interfaccia USB Audio Class/UAC usata anche per l'audio demodulato)
+// - la FFT la facciamo noi (fft_lite.h, radice-2 Cooley-Tukey scritta da
+// zero, prima vera FFT del progetto). Nuovo blocco "I/Q USB" in qmx.h
+// (streaming isocrono con l'API raw ESP-IDF usb_host.h gia' usata per il
+// CDC-ACM, nessuna libreria/componente di terzi aggiunta) - vedi quel file
+// per tutte le ipotesi *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***
+// (alt-setting giusta, ordine canali I/Q, sample rate, nessuna gestione
+// del feedback di sincronizzazione: il punto piu' incerto del progetto
+// finora). panels/panel_spectrum_qmx.h riusa quasi parola per parola il
+// disegno (spettro/waterfall/overlay Cluster-POTA-SOTA) gia' scritto per
+// panel_spectrum.h (v1.06). Indipendente dalla fotografia/ripristino di
+// v1.16 qui sopra: setIqMode() non tocca frequenza/snapshot.
+// Novita' v1.27: pallino "CAT" verde/rosso/grigio nella barra di stato
+// (status_bar.h) al posto del Bluetooth (mai stato una radio vera, solo
+// stato persistito dalla v0.83 - rimosso insieme a config.btEnabled/
+// BTENABLED). Nuovo metodo comune RadioLink::lastErrorCode() (default 0,
+// override in Icom705Link/QmxLink che richiama il loro lastError() gia'
+// esistente) indica se la radio attiva (IC-705 o QMX/RedCorner, quale
+// sia) e' collegata, in errore o inattiva - indipendente dal trasporto
+// USB/WiFi, come richiesto dall'utente. Lavorata ORIGINARIAMENTE in una
+// terza sessione Claude in parallelo a questa e a quella di v1.16 (vedi
+// piano di progetto): quella sessione aveva scritto le modifiche sul PC
+// ma non era riuscita a pusharle su GitHub ("Unauthorized Access" dal
+// classificatore). Questa sessione, lavorando sul proprio pannello
+// Spettro QMX, ha dovuto sovrascrivere .ino/radio_qmx_link.h/README.md
+// sul PC per unire il proprio lavoro con quello di v1.16 (vedi commit
+// git) senza prima accorgersi che conteneva anche le modifiche v1.17 non
+// ancora arrivate su GitHub - radio_qmx_link.h e' stato quindi
+// ricostruito qui (override lastErrorCode(), nuovo metodo comune in
+// radio_link.h) dalla descrizione nel piano di progetto, non da una
+// copia byte-per-byte dell'originale: funzionalmente equivalente, ma
+// l'utente potrebbe notare piccole differenze di commento/stile rispetto
+// a quanto la sessione originale aveva scritto. status_bar.h/config.h/
+// config.cpp/radio_icom705_link.h NON sono stati toccati da questa
+// sessione (mai sovrascritti) e dovrebbero gia' contenere le modifiche
+// v1.17 originali intatte sul PC.
+// Novita' v1.37: grafica di Loop Magnetica e Rotore az/el RIDISEGNATA a
+// card (richiesta esplicita dell'utente, 21/11/2026), a somiglianza della
+// web app del rotore satellitare (http://192.168.4.1/app, vedi
+// ESPNOW_Rotore_HTTP.ino): card scure con bordo sottile, badge "pill"
+// colorati per lo stato (verde/ambra/grigio), bottoni primari/secondari/
+// warn/danger - nuovo file condiviso ui_widgets.h (namespace UI), pensato
+// come base di stile anche per i prossimi pannelli ("uno stile che
+// manterremo in tutte le schermate", istruzione dell'utente). Aggiunti
+// anche pochi colori a theme.h (COL_BORDER/COL_PANEL2/COL_*_DIM) che
+// mancavano per questo stile - la palette di base (BG/ACCENT/OK/WARN/ERR)
+// era già vicina a quella della web app. Nessuna logica toccata (ESP-NOW,
+// pairing, protocollo Loop/Rotore identici); solo il disegno dei due
+// pannelli e' cambiato, restando su un'unica schermata senza scrolling.
+// Novita' v1.47: pannello Satelliti RIDISEGNATO a card (stesso stile di
+// v1.37), su richiesta esplicita dell'utente (21/11/2026): in cima un
+// selettore a tendina dei prossimi passaggi (gia' ordinati per AOS
+// crescente da sat_core.h, qui solo presentati), con selezione automatica
+// del piu' vicino; sotto, card "Dati satellite" con TUTTI i dati che sulla
+// Cardputer erano su due pagine separate (AZ/EL, direzione/range/range-
+// rate, fase AOS/LOS, punto sotto il satellite, AOS/MAX/LOS con azimut e
+// durata, NORAD+eta' TLE - nuovo satcore::tleAgeDays() - transponder e
+// RX/TX corretti per Doppler) PIU' la vista polare (stessa della
+// Cardputer, drawPolar/polarXY, qui con la palette del progetto); in
+// fondo tre card - Rotore (invio/calibrazione passaggio, E la posizione
+// live del rotore, mai mostrata qui prima - rotornow::remoteAz()/
+// remoteEl() arrivava gia' dal heartbeat ma restava inutilizzata),
+// Radio/Doppler (aggancia/sgancia/blocca, come prima) e la new entry
+// "Log QSO rapido": apre il Log gia' precompilato con banda/modo/
+// frequenze TX-RX corrette e nome satellite, cosi' resta solo da digitare
+// il nominativo. Nuovo file condiviso qso_log.h (struct QsoEntry+scrittura
+// ADIF, prima dentro panel_log.h, ora usato anche da SatPanel) e
+// PanelNav::requestSwitch() in panel_base.h (un pannello puo' chiedere di
+// passare a un altro, consumato in handleTouch() del .ino) per portare
+// davvero in primo piano il Log dopo aver premuto quel tasto. Nessuna
+// logica di pairing/Doppler/calibrazione toccata, solo il disegno e il
+// nuovo collegamento al Log.
+// Novita' v1.48: indicatore di batteria (icona + percentuale + stato
+// carica) nella barra di stato in ALTO (status_bar.h), su richiesta
+// esplicita dell'utente (21/11/2026: "inseriamo se non l'abbiamo fatto un
+// indicatore di stato e livello batteria, cosa importantissima!"). Essendo
+// la barra di stato comune a tutti i pannelli, l'indicatore compare
+// automaticamente su OGNI schermata senza toccare i singoli pannelli.
+// Letto via M5.Power.getBatteryLevel() (0-100%, gia' fornito da M5Unified
+// per il Tab5 - nessun sensore aggiuntivo) e M5.Power.isCharging(); colore
+// verde/arancio/rosso secondo soglie (35%/15%), blu + fulmine stilizzato
+// quando in carica, icona grigia con "--%" se il fuel gauge non e'
+// leggibile (nessun dato inventato in quel caso).
+// Novita' v1.49: aggiornamento librerie M5GFX/M5Unified a 0.3.0 (richiesto
+// dall'utente). M5GFX 0.3.0 rinumera le rotazioni (rotazione 0 e' ora
+// "dritta" su ogni board, dove prima lo era la rotazione 1: un vecchio
+// setRotation(n) diventa setRotation((n+3)%4)) - cambio che tocca in pieno
+// la nostra Automatica/Orizzontale/Verticale (v0.21/v0.83), mai verificata
+// su hardware vero. Compensato in applyRotation() con lo stesso identico
+// shift (rot+3)%4, cosi' la mappatura segno/asse IMU->rotazione resta
+// quella gia' annotata (e ancora da verificare) in computeRotation(),
+// invece di aggiungerci un secondo spostamento sconosciuto sopra. Altri
+// cambi "breaking" di M5GFX 0.3.0 (DMA asincrono per gli sprite in PSRAM
+// su S3/C5/C61/P4, rimozione di autodetect()) NON toccano questo progetto:
+// nessun nostro pushSprite() e' racchiuso in un startWrite()/endWrite()
+// manuale (verificato: nessuna occorrenza nel codice), quindi ogni
+// pushSprite() resta "semplice" e si blocca da solo fino a fine DMA prima
+// di tornare al chiamante (vedi note di rilascio M5GFX 0.3.0); nessun
+// nostro codice chiama M5GFX::autodetect() direttamente. M5Unified 0.3.0
+// non introduce rotture per le API che usiamo (M5.Power/M5.Imu/M5.Display)
+// - solo requisito di versione abbinata a M5GFX 0.3.0.
+//
+// Nota di processo (25/11/2026): tra v1.49 e questa versione il README.md
+// documenta già v1.59 (pannello "Radar Satelliti") e v1.69 (log backup,
+// vedi panel_settings.h/log_backup.h - già presenti sul PC a inizio
+// sessione, scritti da un'altra sessione Claude) - MAI riportate qui nel
+// commento di testa del .ino. Gap segnalato esplicitamente, non colmato in
+// questa sessione (richiederebbe ricostruire changelog non proprio): si
+// riparte dalla v1.69 reale (titolo README) per questa voce.
+// Novita' v1.79: nuovo accento secondario COL_ACCENT2 (arancio) in
+// theme.h e due widget condivisi in ui_widgets.h - UI::header() (titolo in
+// risalto + barra colorata sotto) e UI::slider()/UI::sliderValueFromX()
+// (slider a gradiente con manopola, per controlli continui come
+// luminosita'/volume, non ancora collegato a nessun campo reale) - presi
+// da uno screenshot di riferimento condiviso dall'utente ("Smart Desk
+// Display", LCD Wizard/VolosProjects). Applicato subito solo ai titoli dei
+// pannelli già a card (Loop/Rotore/Satelliti, v1.37/v1.47) e all'orario
+// UTC della barra di stato, ridipinti in COL_ACCENT2: nessuna logica
+// toccata, nessun layout cambiato. Resta disegno diretto M5GFX (non LVGL,
+// non LCD Wizard): l'utente ha scelto esplicitamente di riprendere solo lo
+// stile, non lo strumento/libreria.
+// Novita' v1.80: elenco testuale degli spot Cluster accanto allo
+// spettro/waterfall nel pannello Spettro IC-705 (panel_spectrum.h,
+// drawSpotList()) - l'utente ha visto un mockup del pannello e ha chiesto
+// di vedere li' anche l'elenco, non solo i triangolini overlay sul grafico.
+// Sola lettura di ClusterPanel::spots() (stesso accesso read-only gia'
+// usato da drawOverlaySpots() dalla v1.06), nessuna modifica al Cluster.
+// Usa lo spazio che restava vuoto a destra del plot/waterfall, entrambi
+// limitati a WF_W=480px (vedi nota scope/waterfall sopra) anche su schermo
+// pieno.
+// Novita' v1.90 (28/11/2026): revisione generale del codice prima
+// dell'arrivo del Tab5 - primo controllo di compilazione dal v0.1 (g++/
+// clang++ con header reali M5GFX/M5Unified 0.3.0 e USB Host ESP-IDF 5.5).
+// Corretti 3 errori che impedivano la compilazione (TOGGLE_BT qui sotto,
+// Theme::COL_RX mai definito, cast enum in radio_icom705.h) e diversi bug
+// veri: overflow di g_radioName in qmx.h, variabile non inizializzata in
+// sat_doppler.h, sezione Radio dei Settaggi fuori schermo (pannello
+// riscritto a schede, con password WiFi e luminosita'), testo col Font0
+// 6x8 di default (ora Theme::applyFont()), NTP mai avviato se il WiFi
+// arrivava dopo il boot (ora + salvataggio nell'RTC del Tab5), DUPE del
+// Log mai visibile, selezione del Cluster che scivolava sui nuovi spot,
+// sovrapposizioni in Contest/CW Assist, backup log che bloccava la UI.
+// Migliorie: widget veri nella home, ricerca passaggi automatica, ADIF con
+// STATION_CALLSIGN/OPERATOR/MY_GRIDSQUARE/FREQ, RST di default, sh/dx 30
+// all'avvio del Cluster, CI-V transceive 0x00, simboli sulle tastiere,
+// canvas dei pannelli persistenti. Dettagli nel README (sezione v1.90).
+// Novita' v1.91 (30/11/2026): sbloccato l'errore di LINK "undefined
+// reference to esp_now_*" sulla scheda "M5Tab5" (qualsiasi schema di
+// partizione - non c'entrava). Causa: il Tab5/ESP32-P4 non ha radio WiFi
+// nativo, il WiFi passa dal coprocessore ESP32-C6 via esp-hosted/
+// esp_wifi_remote, e ad oggi (confermato su forum Espressif, 2026) quel
+// livello "hosted" NON implementa ESP-NOW - gli header compilano (i
+// prototipi esp_now_* esistono), ma nulla li implementa per questo target,
+// da cui l'errore solo in fase di link. Aggiunto in espnow_loop_rotor.h un
+// livello now_init()/now_register_recv_cb()/now_add_peer()/now_send() in
+// espnow_shared:: che o chiama le vere esp_now_* (altre schede) o e' un
+// no-op che fallisce pulito (solo su target ESP32-P4, via
+// CONFIG_IDF_TARGET_ESP32P4) - NESSUNA modifica alle firme pubbliche
+// usate dai pannelli (loopnow::/rotornow::), quindi Rotore/Loop restano
+// "mute" ma compilano e non bloccano il resto della suite. Stesso
+// instradamento applicato alla singola chiamata diretta esp_now_send() in
+// sat_core.h (rotorSendPass(), invio RCMD_PASS_LOAD). Pannelli Loop/Rotore:
+// pill di stato e bottone pairing segnalano ora esplicitamente "ESP-NOW non
+// disponibile su Tab5" invece di restare in "Ricerca..." per 10s senza
+// spiegazione. Non e' un bug risolvibile lato nostro codice: quando/se
+// Espressif aggiungera' ESP-NOW all'hosted sul P4 bastera' rialzare
+// OLR_ESPNOW_SUPPORTED. Nel frattempo il Rotore resta raggiungibile dal
+// Tab5 solo passando a WiFi/HTTP (schema gia' pronto lato rotore,
+// ESPNOW_Rotore_HTTP.ino / POST /api/passload) - non ancora collegato da
+// qui, essendo Rotore l'ultimo modulo nell'ordine di porting concordato.
+// Novita' v1.92 (30/11/2026, primi test con hardware in consegna): due
+// correzioni segnalate dall'utente. 1) Rotazione "Orizzontale bloccata"
+// mostrava lo schermo capovolto di 180 - bug in computeRotation()
+// (restituiva lo stesso valore logico "capovolto" usato dall'Automatica
+// per ax<0, invece di quello "dritto" per ax>0): corretto restituendo 2
+// invece di 0. "Verticale bloccata" era gia' giusta (confermato
+// dall'utente), non toccata. 2) Pagina WiFi dei Settaggi, finora solo
+// campi di testo liberi (SSID/password) per i 4 slot: aggiunta una riga
+// "Cerca reti disponibili" che fa una scansione (WiFi.scanNetworks(),
+// bloccante - stessa tecnica gia' usata da WifiMgr::connectBestKnown() al
+// boot) e mostra l'elenco delle reti visibili (ordinate per segnale,
+// deduplicate) da toccare per compilare l'SSID dello slot su cui si stava
+// lavorando (segue l'ultimo campo WiFi toccato, default slot 1) - la
+// password resta comunque da digitare a mano (mai trasmessa via scan).
+// Novita' v1.93 (30/11/2026): due altre segnalazioni dall'utente.
+// 1) Tastiera touch a schermo: i numeri spostati in cima (prima riga, come
+// su una tastiera fisica) - richiesta esplicita, prima erano una riga a
+// parte sotto QWERTY/ASDF/ZXCV (vedi virtual_keyboard.h). 2) Tastiera
+// fisica A164: se non e' agganciata al boot (es. collegata DOPO
+// l'accensione del Tab5, come sospettava l'utente) restava non rilevata
+// per sempre - Keyboard5.begin() veniva chiamato una volta sola in
+// setup(), senza nessun nuovo tentativo in seguito. Aggiunto
+// Keyboard5.recheck() (keyboard.h/.cpp), richiamato automaticamente da
+// TextInput::update() ad ogni giro di loop() mentre non e' ancora
+// presente (rate-limitato a 1 tentativo ogni 2s, smette da solo appena la
+// trova): ora basta collegarla in qualunque momento, anche a Tab5 gia'
+// acceso, e viene agganciata entro un paio di secondi senza bisogno di
+// riavviare.
+// Novita' v1.94 (30/11/2026): su richiesta dell'utente, il ritentativo
+// A164 della v1.93 non aspetta piu' il prossimo giro automatico (fino a
+// 2s) - Keyboard5.recheck(true) viene chiamato SUBITO ogni volta che si
+// tocca un campo di testo (TextInput::setTextEntryMode(true)), saltando
+// il rate-limit: se la tastiera fisica e' li' la trova ed usa all'istante,
+// altrimenti apre quella touch come prima. Se nel frattempo l'A164 viene
+// trovata mentre la touch era gia' aperta, la touch si chiude da sola.
+// Novita' v1.95 (30/11/2026): risposta del touch segnalata lenta
+// dall'utente - causa quasi certa, la v1.94 appena sopra. Senza l'A164
+// collegata, ogni tocco su un campo di testo faceva ripartire il motore
+// COMPLETO M5UnitUnified (Units.add()/begin()) per scoprire che non c'era
+// nulla sul bus I2C - costoso se il dispositivo non risponde (retry/
+// timeout interni della libreria). Aggiunto in keyboard.cpp un test di
+// presenza rapido (quickProbe(): solo indirizzo I2C + ACK/NACK, poche
+// centinaia di us) PRIMA del motore completo: se l'A164 non c'e' (caso
+// comune, non ancora collegata) si esce quasi subito, il motore pesante
+// parte solo quando c'e' davvero qualcosa a quell'indirizzo da inizializzare.
+// Nessun altro comportamento cambiato (stesso indirizzo 0x6D, stessa
+// cadenza di ritentativo).
+// Novita' v1.96 (30/11/2026): l'utente ha chiarito che la lentezza non era
+// nell'immissione testo (gia' affrontata in v1.95) ma generale, in tutto
+// l'uso. Due interventi, nessuno dei due e' ancora confermato risolutivo
+// in assenza di una misura reale sull'hardware. 1) delay(20) FISSO a fine
+// loop() sostituito con un delay ADATTIVO: prima, un giro gia' piu' lento
+// di 20ms (pannello pesante da disegnare, scrittura SD, scansione WiFi...)
+// si vedeva comunque sommare 20ms fissi IN PIU', invece di limitarsi a non
+// rallentare oltre - ora si dorme solo il resto fino al budget di 20ms per
+// quel giro (zero se il giro l'ha gia' superato da solo). 2) diagnostica
+// via Serial Monitor (115200 baud, nessun hardware aggiuntivo): ogni 3s
+// stampa il giro di loop() piu' lento osservato e quale pannello era
+// aperto in quel momento - se la lentezza persiste, questo dice ESATTAMENTE
+// dove guardare (un pannello specifico spesso sopra la soglia, o sempre
+// uniforme = non e' un pannello, e' il frame loop stesso).
+// *** NOTA DI PROCESSO: questa v1.96 risulta scritta con un testo diverso
+// da quello di una sessione precedente che aveva applicato la stessa
+// modifica (stesso effetto, parole diverse) - segno concreto che piu'
+// sessioni Claude hanno lavorato in parallelo su questo progetto. Non e'
+// un problema per il codice (il risultato e' equivalente), ma e' il
+// motivo per cui, da qui in avanti, ogni sessione deve rileggere lo stato
+// vero del file prima di scrivere invece di fidarsi del proprio storico. ***
+// Novita' v1.97 (30/11/2026): Trainer CW RIALLINEATO alle modalita' e
+// impostazioni della Cardputer v2.8, su richiesta esplicita dell'utente.
+// Tutto in panels/panel_cw.h, vedi commento in testa al file per i
+// dettagli: 4 modalita' (Caratteri/Gruppi-5/Nominativi/Koch, prima solo
+// Koch), spaziatura/velocita' effettiva Farnsworth regolabile
+// separatamente dalla velocita' caratteri (prima assente), regolazione
+// volume 20..255 (il Trainer non chiamava mai M5.Speaker.setVolume(), da
+// cui l'audio "molto molto basso" segnalato), categorie di caratteri
+// attivabili per le modalita' Caratteri/Gruppi-5.
+// Novita' v1.98 (30/11/2026): tre segnalazioni dell'utente dopo altri
+// test con l'hardware.
+// 1) Rotazione Automatica orizzontale ANCORA capovolta di 180 (la v1.92
+//    aveva corretto solo "Orizzontale bloccata", un bug diverso - enum
+//    logico sbagliato nel mapping fisso, non nel segno dell'IMU). In
+//    computeRotation(), ramo Automatico/IMU: la corrispondenza
+//    ax>0/ax<0 -> dritto/capovolto era "la mia miglior ipotesi" mai
+//    verificata (vedi commento originale alla funzione) - scambiata.
+//    L'asse verticale (ay) NON e' stato toccato: mai segnalato come
+//    sbagliato.
+// 2) Touch lento/si blocca spesso, a confronto con un altro firmware
+//    (OrcSDR) molto piu' reattivo sullo stesso Tab5. handleTouch()/
+//    handleKeyboard() spostati in cima a loop(), SUBITO dopo M5.update()
+//    e prima di tutto il lavoro di sottofondo (CAT radio, WiFi, pairing/
+//    tick Loop-Rotore-Satelliti, salvataggio config, rotazione) che prima
+//    li ritardava - nessuno di quei compiti deve finire prima di
+//    rispondere al tocco. *** Non confermato quanto risolva da solo: la
+//    causa dei blocchi piu' vistosi e' probabilmente updateTleNow() in
+//    sat_core.h (bottone "Aggiorna TLE" di Satelliti), sincrona e
+//    bloccante per diversi secondi durante lo scaricamento HTTP - NON
+//    ancora resa asincrona, da fare se si conferma essere la causa. La
+//    diagnostica [perf] della v1.96 qui sopra resta il modo piu' diretto
+//    per localizzare dove va il tempo: dati ancora non ricevuti
+//    dall'utente. ***
+// 3) Settaggi raggiungibile da due posti (menu laterale E scorciatoia
+//    nella barra di stato) - tolto dal menu laterale su richiesta,
+//    resta solo nella barra di stato.
+// Novita' v1.99 (30/11/2026): su richiesta esplicita dell'utente, i TLE dei
+// satelliti non devono piu' essere scaricati "a mano" ad ogni accensione -
+// solo se obsoleti, altrimenti restano quelli gia' su SD. In panel_sat.h,
+// nuovo maybeAutoUpdateTle()/tleIsStale() (soglia 3 giorni, o TLE mai
+// scaricato), un solo tentativo per sessione, chiamato SOLO da onEnter()
+// (mai in sottofondo da tick(), che gira anche a pannello chiuso) -
+// updateTleNow() resta sincrona/bloccante per qualche secondo (vedi nota
+// v1.98 sopra), quindi deliberatamente NON fatta scattare mentre l'utente
+// usa un altro pannello: un blocco a sorpresa senza causa visibile
+// sarebbe peggio del bottone manuale. "Aggiorna TLE" a mano resta
+// disponibile come sempre, per forzare un aggiornamento anche se non
+// ancora scaduto. *** NOTA DI PROCESSO: questo changelog era andato
+// perso dopo il primo commit (il codice in panel_sat.h c'era gia', questo
+// file .ino era pero' tornato al testo della v1.98) - ragione non chiara
+// (nessun segno di un'altra sessione parallela stavolta, a differenza
+// della v1.96/v1.97), aggiunto ora insieme alla v2.00. ***
+// Novita' v2.00 (30/11/2026): lista di richieste dell'utente sul menu
+// laterale, per accorciarlo e renderlo piu' leggibile.
+// 1) Etichette accorciate: "Light QRP Log"->"Logbook", "Cluster/POTA-SOTA"->
+//    "Cluster/POTA", "CW Trainer/Assist"->"CW", "Loop Magnetica"->"Loop",
+//    "Rotore (manuale)"->"Rotore", "Satelliti" invariato, "Contest"
+//    invariato. Testo delle voci ingrandito (nuovo Theme::TXT_SIDEBAR in
+//    theme.h, prima TXT_BODY), c'e' piu' spazio con le etichette corte.
+// 2) "Spettro IC-705" e "Spettro QMX" diventano UNA voce sola "Waterfall":
+//    nuovo panels/panel_waterfall.h, due card grandi "IC-705"/"QMX" che
+//    scelgono poi il pannello vero (invariati) tramite PanelNav, stesso
+//    schema gia' usato da "Log QSO rapido". I due pannelli di spettro non
+//    sono piu' raggiungibili direttamente dal menu, solo passando da qui.
+// 3) "Radar Satelliti" non ha piu' una voce propria nel menu: si raggiunge
+//    da un nuovo bottone "Radar" dentro il pannello Satelliti (header,
+//    accanto a "Solo preferiti"), stesso schema PanelNav. RadarPanel
+//    stesso e' INVARIATO (il "tocca una barra" per tornare a Satelliti
+//    continua a funzionare come prima).
+// 4) Sidebar comprimibile: nuova maniglia "<< Chiudi menu"/">>" in cima
+//    alla sidebar (Dashboard::hitTestToggle()/toggleCollapsed() in
+//    dashboard.h) - compressa, ogni voce mostra solo le prime lettere
+//    dell'etichetta (es. "SAT", "LOO") invece del testo intero, e la
+//    sidebar si restringe da Theme::SIDEBAR_W (220px) a
+//    Theme::SIDEBAR_W_COLLAPSED (64px), lasciando piu' spazio al
+//    pannello aperto. Theme::SIDEBAR_W non e' piu' usato direttamente nel
+//    resto del progetto: ogni punto che aveva bisogno della larghezza
+//    della sidebar (layout doppio pannello, area toccabile dei pannelli,
+//    widget della home) ora chiama dashboard.width(), che sceglie da
+//    solo fra le due misure. *** DA VERIFICARE SU HARDWARE VERO: leggibilita'
+//    delle abbreviazioni a 3 lettere nella sidebar compressa; se 64px
+//    bastano per il dito su schermo touch. ***
+// Novita' v2.01 (30/11/2026): schermata Log ridisegnata su richiesta
+// dell'utente ("Nominativo deve avere uno spazio piu' grande degli altri
+// campi" + "importa il funzionamento dal fw per Cardputer mantenendo la
+// logica e le funzionalita'"). Confrontato il vero drawLogExt()/
+// checkDupe() della Cardputer (OLR_Suite_v2.8.ino) con panel_log.h del
+// Tab5. In panel_log.h:
+//  - Nuovo blocco Nominativo "in grande" (Theme::TXT_HUGE, nuova costante
+//    in theme.h, stesso fattore gia' usato per i numeri di Loop Magnetica)
+//    SEMPRE visibile in cima al modulo QSO, non scorre via con gli altri
+//    campi come prima - stesso trattamento del "NOMINATIVO in grande"
+//    della Cardputer.
+//  - Controllo DUPE portato a due livelli come checkDupe() della Cardputer
+//    (1 = DUPE vero: stesso nominativo/banda/modo di oggi; 2 = nominativo
+//    gia' lavorato oggi ma su banda/modo diversi, solo informativo),
+//    ricalcolato LIVE ad ogni fotogramma mentre si digita (prima: un
+//    semplice booleano, controllato solo al termine della digitazione del
+//    campo). Nuovo baseCallOf() (porta /P, /QRP, /M, prefissi DX...) per
+//    il confronto, come sulla Cardputer - prima confronto testuale esatto.
+//  - L'avviso DUPE non e' piu' una riga separata in alto nel pannello: e'
+//    accanto all'etichetta "NOMINATIVO" nel blocco grande, come sulla
+//    Cardputer.
+// INVARIATO (su esplicita richiesta di mantenere "la logica e le
+// funzionalita'"): il set di campi del Log Tab5 (Banda, Locatore, Parco
+// POTA, Note...) e' piu' ricco di quello della Cardputer e resta cosi';
+// modalita' Contest, editing sequenziale campo-per-campo con tastiera
+// touch/A164, salvataggio ADIF - tutto invariato, solo lo stile del campo
+// Nominativo e del controllo DUPE sono cambiati.
+// Novita' v2.02 (30/11/2026): su richiesta dell'utente ("organizza la
+// schermata in modo che le voci compaiano piu' grandi, sfruttando meglio
+// la dimensione del display") - i campi del Log sotto al Nominativo (Banda,
+// Modo, RST TX/RX, Locatore, Parco POTA, Note, + i due campi Contest) non
+// sono piu' una lista stretta a una colonna con testo piccolo (pensata per
+// un display molto piu' stretto del 5" 1280x720 del Tab5): ora sono una
+// griglia di card, 2-4 colonne secondo lo spazio libero (dashboard aperta/
+// compressa, pannello singolo/doppio), stesso stile a card del blocco
+// Nominativo ma piu' piccole. Testo dei valori piu' grande (nuovo
+// Theme::TXT_FIELD in theme.h, tra TXT_BODY e TXT_HUGE). Lo scorrimento
+// verticale (se la tastiera touch copre il fondo) ora scorre righe intere
+// della griglia invece di singoli campi. Nessun cambiamento a editing,
+// dupe-check o salvataggio ADIF - solo la disposizione a schermo.
+// Novita' v2.03 (CW Trainer, 30/11/2026): su richiesta dell'utente
+// ("nel cw trainer mancano delle funzionalita' di allenamento che avevamo
+// sul cardputer, verifica ed integra - ad esempio l'allenamento su un
+// elenco di caratteri specifici") - confrontato con la Cardputer
+// (OLR_Suite_v2.8.ino, customCharsString/useCustomChars/handleCustomInput(),
+// righe ~10286-10366 e ~11034-11036) e trovata la mancanza: "Caratteri
+// custom", una lista libera (max 20 caratteri/cifre, maiuscolo) che
+// l'utente digita, con un interruttore ON/OFF. In panel_cw.h:
+//  - Nuova riga "Caratteri custom" nella schermata Trainer (sotto le
+//    categorie, visibile in ogni modalita' tranne Koch, che ha sempre il
+//    proprio set fisso): bottone ON/OFF (si accende solo se la lista non
+//    e' vuota, come sulla Cardputer) + campo di testo toccabile, stesso
+//    editing a riquadro gia' usato per "Cosa hai sentito?" (editing
+//    reciprocamente esclusivo fra i due campi).
+//  - generateSequence() ora controlla per primo lo stato custom: se ON e
+//    la lista non e' vuota, pesca un carattere a caso da li' - stessa
+//    priorita' della Cardputer, vince su Caratteri/Gruppi-5/Nominativi,
+//    mai su Koch.
+//  - Riga info del Trainer: mostra la lista attiva quando il custom e' ON.
+// Non persistito su SD in questa versione (si azzerava a un nuovo avvio) -
+// DIVENTATO persistito in v2.04, vedi sotto.
+//
+// Novita' v2.04 (30/11-01/12/2026): su richiesta dell'utente ("ogni valore
+// che imposto in qualsiasi schermata deve memorizzarsi e devo ritrovarlo al
+// riavvio") - tutte le impostazioni dei pannelli che restavano solo in RAM
+// ora si caricano da OlrConfig al primo onEnter() del pannello e si
+// salvano su SD (configSave()) subito dopo ogni modifica, stesso schema
+// gia' usato da Settaggi/Log/Rotore per i propri campi. Nuovi campi in
+// config.h/config.cpp (chiavi SD elencate li'):
+//  - CW Trainer (panel_cw.h): modo, livello Koch, velocita' carattere/
+//    effettiva, volume, categorie attive, stato e lista "caratteri custom".
+//  - Cluster/POTA-SOTA (panel_cluster.h): filtro banda e filtro modo.
+//  - Satelliti + Radar Satelliti (panel_sat.h/panel_radar.h): "solo
+//    preferiti" - UN SOLO valore condiviso fra i due pannelli (stessa
+//    lista satelliti/preferiti), cosi' restano sempre allineati; RadarPanel
+//    ha ora bisogno di OlrConfig& nel costruttore (prima non la riceveva).
+//  - Loop Magnetica (panel_loop.h): passo di movimento manuale; anche
+//    questo pannello ora riceve OlrConfig& (prima costruito senza).
+//  - Menu laterale (dashboard.h/.ino): ridotto a icona e modalita' doppio
+//    pannello, ripristinati in setup() dopo configLoad() (la dashboard e'
+//    sempre visibile, non "si apre" come un pannello, quindi non ha un
+//    proprio onEnter() da cui caricare).
+// NON toccato (gia' persistito prima, o deliberatamente volatile): tutti i
+// campi di Settaggi/Log/Rotore gia' salvati in precedenza; lo stato di
+// acquisizione "live" di Spettro IC-705/QMX (scopeOn_/iqOn_) resta volatile
+// di proposito - riaccendere da solo l'acquisizione ad ogni avvio, prima
+// ancora che la radio sia collegata, non avrebbe senso.
+//
+// Novita' v2.05 (01/12/2026): primi riscontri dell'utente su hardware vero -
+// avvio/interfaccia molto lenti, tocchi che a volte non rispondono (serve
+// cliccare piu' volte), frecce della tastiera fisica A164 che non spostano
+// il focus tra i campi. Due cause individuate col codice (non ancora con
+// diagnostica seriale, non disponibile da questa sessione) e corrette:
+//  - sat_core.h, predTick(): budget per giro di loop() ridotto da 15 a 4 ms.
+//    La ricerca passaggi automatica (v1.90) gira ad OGNI giro di loop() -
+//    qualunque pannello sia aperto, anche la home - per qualche secondo ad
+//    ogni avvio e poi ogni 6 ore; sommati al ridisegno completo dello
+//    schermo 1280x720 ad ogni giro (gia' il costo maggiore da solo), 15 ms
+//    fissi in piu' per giro ne raddoppiavano quasi la durata per tutta la
+//    ricerca - probabile causa diretta sia della lentezza "ad ogni avvio"
+//    segnalata sia, insieme al costo del ridisegno, dei tocchi persi (il
+//    touch GT911 e' letto per campionamento ad ogni M5.update(), non in
+//    coda: un tocco breve che inizia e finisce durante un giro di loop()
+//    troppo lento puo' non essere mai visto). Il lavoro totale e' lo
+//    stesso, solo spalmato su piu' giri (la ricerca finisce in piu' tempo,
+//    ma rallenta meno l'interfaccia nel frattempo).
+//  - panel_log.h, onKey(): le frecce Su/Giu'/Sinistra/Destra ora spostano il
+//    focus tra i campi del modulo QSO (moveFieldFocus()) - PRIMA generavano
+//    gia' l'evento giusto (keyboard.h, verificato) ma nessun pannello le
+//    usava: l'UNICO modo di cambiare campo da tastiera era Invio, che va
+//    sempre e solo avanti in sequenza e sull'ultimo campo salva subito il
+//    QSO. Ora Sinistra/Destra vanno al campo precedente/successivo, Su/Giu'
+//    si spostano di una riga nella griglia (gridCols_ campi), senza mai
+//    salvare il QSO da soli (si fermano al primo/ultimo campo). Stessa
+//    funzionalita' NON ancora aggiunta a Settaggi/Contest (schema di editing
+//    diverso, un campo alla volta senza avanzamento automatico) - da fare se
+//    serve anche li'.
+// NON ancora affrontato in questa versione (serve la diagnostica seriale
+// v1.96, "[perf] giro piu' lento...", per avere numeri reali invece di
+// ipotesi): la causa di fondo piu' probabile della lentezza generale resta
+// il ridisegno COMPLETO dello schermo 1280x720 (sidebar + pannello attivo,
+// ricalcolato e ridisegnato da zero) ad OGNI giro di loop() anche quando
+// nulla e' cambiato - architettura ereditata dalla Cardputer (schermo molto
+// piu' piccolo), gia' messa a confronto con OrcSDR (altro firmware Tab5,
+// task FreeRTOS separati per radio/UI) in una sessione precedente: una
+// correzione strutturale (ridisegno solo se serve, o split su piu' task)
+// resta probabilmente necessaria ma e' un intervento piu' grande, rimandato
+// finche' non si hanno i numeri della diagnostica seriale per capire quanto
+// pesa davvero e dove.
+//
+// Novita' v2.06 (01/12/2026): monitor seriale vuoto segnalato dall'utente -
+// una sola porta COM (giusta), Tab5 acceso e funzionante (non in download
+// mode), eppure nessuna riga "[perf]" dopo piu' di 3s. Aggiunta in setup(),
+// SUBITO dopo M5.begin(), una Serial.begin(115200) esplicita + 5 righe di
+// test ripetute ogni 300ms ("OLR Suite Tab5: test monitor seriale, riga
+// N/5") - PRIMA ci si affidava solo a M5.begin() per avviare Serial (come
+// sulle altre schede M5, mai verificato esplicitamente su ESP32-P4). Se
+// queste righe non compaiono nemmeno loro, il problema e' nell'ambiente
+// (IDE/driver/programma di monitor), non nel firmware; se compaiono invece
+// solo queste e mai il "[perf]" periodico, il problema e' piu' a valle (nel
+// loop() o nella diagnostica stessa). Solo diagnostica, nessun'altra
+// modifica funzionale.
+//
+// Novita' v2.07 (01/12/2026): intervento sulla lentezza generale/tocchi
+// persi senza aspettare oltre i numeri della diagnostica seriale (rimasta
+// bloccata lato monitor) - identificato nel codice (header di
+// panel_radar.h: "satcore::lookAt() per le posizioni correnti... di OGNI
+// satellite") che Satelliti e Radar ricalcolano posizione/orbita per ogni
+// satellite dentro il loro STESSO draw(), non solo nel tick() di
+// sottofondo (quello e' separato e resta invariato) - farlo a schermo
+// intero 1280x720 fino a 50 volte/secondo (un giro di loop() pieno) e' il
+// sospetto principale sia della lentezza generale sia dei tocchi persi (un
+// giro di loop() piu' lungo lascia il touch GT911 non controllato per piu'
+// tempo - non e' una coda, un tocco breve durante un giro cosi' lungo puo'
+// non essere mai visto, vedi anche la nota su predTick() in sat_core.h).
+// .ino, drawPanelInto(): questi due pannelli ora si ridisegnano "solo" a
+// ritmo ridotto (~8 volte/secondo, kHeavyPanelIntervalMs=120), riusando il
+// contenuto gia' disegnato del canvas persistente per i giri intermedi -
+// ancora fluidi da vedere (i dati orbitali cambiano lentamente all'occhio),
+// ma liberano moltissimi giri di loop() per leggere subito il prossimo
+// tocco. Il cambio di pannello forza sempre un ridisegno immediato, mai il
+// contenuto del pannello precedente per un giro. NON toccati i due
+// pannelli Spettro (non e' chiaro da qui se il loro draw() guida anche il
+// pompaggio dei campioni/FFT oltre al disegno - throttlarli alla cieca
+// rischierebbe di rallentare anche l'acquisizione) ne' gli altri pannelli
+// (Log/Cluster/CW/Loop/Rotore/Settaggi/Contest - piu' leggeri, nessuna
+// segnalazione specifica). Resta comunque valido l'avviso delle versioni
+// precedenti: senza i numeri reali della diagnostica seriale questo e' il
+// sospetto piu' fondato dal codice, non una certezza - utile confermarlo
+// sull'hardware (confronto prima/dopo) non appena possibile.
+//
+// Novita' v2.08 (01/12/2026): l'utente ha confermato con un confronto reale
+// (OrcSDR/BeeSDR, altri firmware Tab5, restano fluidi al tocco pur avendo
+// un panadapter altrettanto pesante da disegnare) che il limite vero non e'
+// QUANTO costa disegnare, ma che girano su ESP-IDF con touch e rendering su
+// task FreeRTOS separati - il nostro loop() Arduino e' un unico flusso:
+// finche' un giro sta facendo qualunque lavoro (disegnare un pannello
+// incluso), il touch non viene riletto, punto. Replicare lo schema a due
+// task richiederebbe proteggere con un mutex lo stato di OGNI pannello
+// letto da draw() e scritto da onTouch()/onKey() (circa 12 file) - rischio
+// concreto di corruzioni sottili (soprattutto sulle String, non
+// thread-safe) difficile da escludere senza l'hardware davanti: rimandato
+// in attesa di conferma esplicita dell'utente, spiegato nel codice stesso
+// (vedi il commento grande in loop()). Fatto invece, A RISCHIO ZERO (nessun
+// nuovo task, nessuna concorrenza - sono le STESSE funzioni di sempre,
+// richiamate piu' volte nello stesso giro): nuovo pollInputAgain() in
+// loop(), che rilegge touch/tastiera anche subito prima di ciascuna fase
+// pesante del giro (disegno sidebar, tra i due pannelli in doppio
+// pannello, subito prima di pushSprite). Non risolve un singolo draw()
+// internamente lento (non lo si puo' interrompere a meta' senza un vero
+// secondo task), ma recupera il tempo perso nelle fasi PRIMA di quel
+// draw() - un tocco arrivato nel frattempo non aspetta piu' la fine
+// dell'intero giro per essere visto.
+//
+// *** QUESTO SKETCH (OLR_Suite_Tab5_RTOS) E' UN FORK SPERIMENTALE ***,
+// duplicato da v2.08 su richiesta esplicita dell'utente (01/12/2026, "
+// duplichiamo il progetto e facciamo una prova in questa strada del task
+// FreeRTOS?") per provare il primo passo verso lo schema OrcSDR/BeeSDR
+// SENZA rischiare la versione stabile (OLR_Suite_Tab5.ino, rimasta a
+// v2.08, intatta). Novita' v2.08-RTOSexp1: un secondo task FreeRTOS
+// (core 0, nome "touchPoll") chiama SOLO M5.update()+M5.Touch.getDetail()
+// in un giro stretto (~4ms) e mette in coda (FreeRTOS queue, thread-safe
+// di suo) i tocchi gia' rilevati (wasPressed(), l'unico usato in questo
+// firmware - nessun pannello legge wasReleased()/isHolding()); loop()
+// (core 1, come sempre) svuota quella coda in handleTouch() invece di
+// rileggere l'hardware. Deliberatamente NON toccata la tastiera
+// (Keyboard5/TextInput): il problema frecce era gia' risolto in v2.05, e
+// la libreria M5Unit-KEYBOARD non da' garanzie note di sicurezza se
+// letta/scritta da due thread - nessun motivo per rischiarlo qui.
+// onTouch()/onKey()/draw() dei pannelli restano TUTTI sullo stesso
+// thread di sempre: zero nuovo rischio di corruzione su String/campi dei
+// pannelli, a differenza della riscrittura completa (ancora rimandata).
+// Vedi il commento esteso sopra handleTouch()/inputPollTask() per il
+// dettaglio. Da provare sull'hardware vero e confrontare con v2.08 prima
+// di decidere se vale la pena estendere lo schema anche ai pannelli.
+//
+// Novita' v2.08-RTOSexp2 (01/12/2026): portato qui il fix crash SDIO/mempool trovato e corretto
+// sul fork stabile (v2.09+v2.10, vedi claude/olr-suite-tab5-v2.09-fix-sdio-mempool.md e
+// claude/olr-suite-tab5-v2.10-fix-sdio-leak.md per la diagnosi completa) - questo fork era stato
+// duplicato da v2.08, cioe' PRIMA di entrambi quei fix, quindi aveva ancora il bug per intero (e
+// piu' evidente: la reattivita' del touch su task separato fa navigare tra i pannelli ancora piu'
+// in fretta, esaurendo il pool SDIO ancora prima). Causa riassunta: su Tab5 l'ESP-NOW e' un no-op
+// dichiarato (OLR_ESPNOW_SUPPORTED==0), quindi espnow_loop_rotor_init() - chiamata da onEnter() di
+// Loop/Rotore/Satelliti - richiamava una vera esp_wifi_set_channel() via SDIO ad ogni ingresso
+// pannello, per sempre, a vuoto. Corretto in espnow_loop_rotor.h: wifiBringUp() salta il ciclo
+// pesante se il WiFi e' gia' in STA (v2.09), e espnow_loop_rotor_init()/startPairing()/pairTick()
+// non toccano proprio WiFi/SDIO quando l'ESP-NOW non e' supportato (v2.10). Nessuna logica del
+// task touchPoll/coda tocchi toccata - stesso schema di v2.08-RTOSexp1, solo il bug SDIO corretto.
+//
+// Novita' v2.08-RTOSexp3 (01/12/2026): richiesta esplicita dell'utente ("continuiamo a lavorare
+// in questa direzione" sul fork RTOS) - sistemata la schermata LOGBOOK e il CW Trainer.
+// LOGBOOK (panel_log.h):
+//  - prima schermata (elenco QSO della sessione, drawList()) INGRANDITA: prima usava testo
+//    piccolo (TXT_SMALL) e un massimo fisso di 10 righe, lasciando vuota buona parte dei 664px
+//    disponibili ("occupa una porzione minima del display"). Ora testo piu' grande (TXT_FIELD) e
+//    numero di righe calcolato per riempire davvero lo spazio verticale.
+//  - RST TX e RST RX ora condividono SEMPRE la stessa card/riga della griglia (prima potevano
+//    finire su righe diverse secondo il numero di colonne) - vedi buildSlots()/drawFieldCardPair().
+//  - il campo "Banda" e' sostituito da "Frequenza (kHz)" (es. "7150", come comunemente scritto in
+//    POTA/SOTA): banda ADIF e tag FREQ sono ora DERIVATI dalla frequenza digitata
+//    (applyFreqDerived(), qso_log.h: nuovo campo QsoEntry::freqKHz) invece di essere scelti a mano.
+// CW (panel_cw.h):
+//  - corrette le Y della scheda Trainer: la riga "Caratteri custom" si sovrapponeva ai tasti verdi
+//    delle categorie sopra di essa ("alcune righe di descrizione si sovrappongono coi tasti
+//    verdi") - tutte le righe ora hanno margine di sicurezza, verificato entro l'altezza disponibile.
+//  - l'esercizio ora CONTINUA DA SOLO dopo "Verifica" invece di fermarsi ("quando un esercizio
+//    parte non continua, premo Verifica e l'esercizio si ferma") - replica del meccanismo
+//    submitAnswer()/runTraining() della Cardputer (OLR_Suite_v2.8.ino, PH_LISTEN/PH_INPUT):
+//    dopo il feedback, riparte da sola la prossima sequenza, senza ri-toccare "Ascolta" ogni
+//    volta. Implementato SENZA il delay() bloccante della Cardputer (autoNextPending_/
+//    autoNextAtMs_, controllato ad ogni frame) per non bloccare il loop() su questo fork RTOS.
+//  - confronto con il meccanismo CW reale della Cardputer: il lato RX/training (selectNewTarget(),
+//    submitAnswer(), runTraining()) e' quello appena replicato sopra. Il lato TX/keyer
+//    (cwassist.h: tasto CW/break-in/invio CAT, paddle keyer keyMode/keySwap/keyDitPin/keyDahPin)
+//    resta DELIBERATAMENTE non portato in questa versione - il Tab5 non ha un paddle fisico
+//    collegato come la Cardputer, quindi serve prima stabilire con l'utente cosa deve
+//    concretamente significare "TX" qui (es. invio CW via CAT a una radio collegata con comandi
+//    a schermo, vs. un paddle virtuale touch) prima di scrivere codice che arriva davvero a
+//    trasmettere su una radio vera.
+//
+// Novita' v2.08-RTOSexp4 (01/12/2026): risposta alle richieste dell'utente dopo la prova di
+// v2.08-RTOSexp3 - risolto il punto lasciato aperto sul "TX" (risposta dell'utente: paddle
+// esterno via Grove, come sulla Cardputer) e aggiunta la parte di allenamento ancora mancante
+// rispetto alla Cardputer (durata, focus automatico, auto-velocita'). Le impostazioni CW sono
+// state spostate in una scheda dedicata, per non far tornare affollata la Trainer (valutazione
+// richiesta esplicitamente dall'utente - vedi sotto).
+// CW (panel_cw.h):
+//  - NUOVA scheda "TX (paddle)": keyer CW per paddle esterno collegato alla Grove del Tab5 (porta
+//    dedicata HY2.0-4P su G53=punto/G54=linea, verificata libera - nessun altro periferico del
+//    progetto usa GPIO raw). PORTATO da readPad()/sendEl()/il ciclo iambic di runTxSession() della
+//    Cardputer (OLR_Suite_v2.8.ino righe ~10682-10900): iambic A/B + tasto verticale, inversione
+//    paddle (keySwap) per mancini - tutto riscritto come macchina a stati avanzata un passo per
+//    frame (keyerTick()) invece che con waitUntil()/delay() bloccanti, per non fermare il loop()
+//    di questo fork RTOS mentre il paddle resta premuto (vedi commento esteso su keyerTick()).
+//    E' un oscillatore di pratica (sidetone + decodifica a schermo del proprio invio): NON invia
+//    nulla via CAT/radio, per restare nello scopo "allenamento" - stessa scelta gia' fatta per non
+//    portare cwassist.h (tasto CW/break-in via CAT), vedi nota piu' sopra.
+//  - CW Trainer: aggiunta la DURATA dell'esercizio (durationSec_, 30-600s, default 60s) - prima
+//    completamente assente rispetto alla Cardputer ("rispetto a cardputer manca la durata
+//    dell'esercizio"). Il tasto "Ascolta" ora avvia/continua una sessione a tempo con contatore a
+//    schermo (OK/errori/velocita'), PORTATO da startTraining()/runTraining() della Cardputer.
+//  - CW Trainer: il campo risposta si attiva DA SOLO sia dopo "Ascolta" sia dopo ogni ripresa
+//    automatica dell'esercizio, e dopo "Invio" si ri-attiva da solo per la lettera successiva -
+//    richiesta esplicita dell'utente ("il cursore deve andare direttamente nell'inserimento della
+//    lettera ascoltata... se ogni volta devo cliccare perdo tempo"): niente piu' tocco manuale sul
+//    campo risposta durante un esercizio a tempo.
+//  - CW Trainer: auto-velocita' (toggle in Impostazioni) - dopo 10 risposte corrette consecutive
+//    +2 WPM (tetto 50), dopo 2 errate consecutive -1 WPM (pavimento = velocita' di partenza della
+//    sessione) - PORTATO IDENTICO dalla formula di submitAnswer() della Cardputer (righe
+//    ~11192-11217), indipendente dal meccanismo di avanzamento di livello Koch (gia' presente,
+//    invariato). Richiesto esplicitamente: "guarda il comportamento su cardputer e replicalo".
+//  - NUOVA scheda "Impostazioni": su valutazione richiesta dall'utente ("valuta se queste
+//    impostazioni cw metterle in impostazioni con una scheda dedicata... o se metterle all'interno
+//    della schermata cw d'allenamento"), tutte le impostazioni (tono/velocita'/pausa/volume/
+//    categorie/caratteri custom/durata/auto-velocita'/modo keyer/inversione paddle) sono state
+//    spostate qui dalla Trainer, che resta cosi' ridotta al solo percorso Ascolta/risposta/
+//    Verifica/risultato - per non rischiare di far tornare affollata la schermata appena sistemata
+//    in v2.08-RTOSexp3.
+//  - config.h/.cpp: 4 nuovi campi persistiti su SD (cwDurationSec/cwAutoSpeed/cwKeyMode/
+//    cwKeySwap), stesso schema delle impostazioni CW gia' esistenti.
+//
+// Librerie richieste (Arduino IDE, scheda "M5Tab5"):
+//   - M5Unified  >= 0.3.0
+//   - M5GFX      >= 0.3.0
+//   - M5Unit-KEYBOARD + M5UnitUnified + M5Utility + M5HAL (driver tastiera A164)
+// La SD condivisa con OLR Suite Cardputer / 705-Sat usa lo stesso formato
+// di config.txt (vedi config.h/.cpp).
+
+#include <M5Unified.h>
+#include <SD.h>
+#include <math.h>
+#include <string.h>
+#include "theme.h"
+#include "config.h"
+#include "wifi_mgr.h"
+#include "text_input.h"
+#include "dashboard.h"
+#include "status_bar.h"
+#include "panel_base.h"
+#include "radio_link.h"
+#include "radio_icom705.h"
+#include "radio_icom705_link.h"
+#include "qmx.h"
+#include "radio_qmx_link.h"
+#include "contest_core.h"
+#include "espnow_loop_rotor.h"
+#include "esp_sntp.h"   // v1.90: notifica di sincronizzazione NTP avvenuta (per salvare l'ora nell'RTC del Tab5)
+#include "freertos/FreeRTOS.h"   // v2.00-RTOS (esperimento)
+#include "freertos/task.h"
+#include "freertos/queue.h"
+
+// Dichiarata qui (definita piu' sotto, dopo radioLink/qmxRadioLink) cosi'
+// panel_settings.h, incluso subito dopo, puo' chiamarla quando l'utente
+// cambia config.radioType dai Settaggi (v0.90).
+void setActiveRadioType(uint8_t radioType);
+
+#include "panels/panel_settings.h"
+#include "panels/panel_log.h"
+#include "panels/panel_cluster.h"
+#include "panels/panel_cw.h"
+#include "panels/panel_loop.h"
+#include "panels/panel_rotor.h"
+#include "panels/panel_sat.h"
+#include "panels/panel_radar.h"
+#include "panels/panel_contest.h"
+#include "panels/panel_spectrum.h"
+#include "panels/panel_spectrum_qmx.h"
+#include "panels/panel_waterfall.h"
+
+static M5Canvas canvas(&M5.Display);
+static Dashboard dashboard;
+static OlrConfig config;
+
+// -1 = slot vuoto, altrimenti indice in panels[]. Due slot per la
+// modalita' "doppio pannello" (dashboard.splitMode()).
+static int activePanel[2] = {-1, -1};
+static int focusedSlot = 0; // quale slot riceve gli eventi tastiera
+static uint8_t lastRotation = 255; // forza applyRotation() al primo giro
+
+// Collegamento IC-705 (WiFi o USB, vedi radio_icom705.h/.h_link) e, da
+// v0.90, anche QRP Labs QMX/RedCorner (USB, CAT Kenwood - qmx.h/
+// radio_qmx_link.h). Un solo tipo alla volta e' "attivo" (config.radioType,
+// come sulla Cardputer): g_activeRadio punta all'oggetto giusto e viene
+// aggiornato da setActiveRadioType() (chiamata al boot e ogni volta che
+// l'utente cambia tipo in Settaggi). I moduli che parlano SOLO attraverso
+// l'interfaccia generica RadioLink (Cluster, in futuro Log) ricevono
+// &g_activeRadio - un puntatore al puntatore, non l'oggetto - cosi' vedono
+// sempre la radio corrente anche se cambia a runtime (vedi commento in
+// panel_cluster.h). Doppler (sat_doppler.h) e CW Assist via audio WiFi
+// restano legati concretamente a Icom705Link: funzionano solo con l'IC-705,
+// come sulla Cardputer (dove usano comandi CI-V nativi senza equivalente
+// Kenwood) - con QMX/RedCorner attivi, quei pannelli mostrano "radio non
+// collegata", corretto perche' icom705:: semplicemente non viene avviato.
+static Icom705Link radioLink;
+static QmxLink qmxRadioLink;
+static RadioLink *g_activeRadio = &radioLink;
+
+RadioLink *activeRadioLink() { return g_activeRadio; }
+
+void setActiveRadioType(uint8_t radioType) {
+  g_activeRadio = (radioType == 0) ? (RadioLink *) &radioLink : (RadioLink *) &qmxRadioLink;
+}
+
+constexpr int PANEL_LOG = 0;   // indice in panels[]/sidebarItems - usato dal "Log QSO rapido" di SatPanel (v1.4x)
+constexpr int PANEL_SAT = 5;   // indice in panels[]/sidebarItems - usato dal "tocca una barra" di RadarPanel (v1.5x)
+constexpr int PANEL_SPECTRUM705 = 8;    // v2.00: usato dal nuovo WaterfallPanel (voce unica "Waterfall")
+constexpr int PANEL_SPECTRUM_QMX = 9;   // v2.00: idem
+constexpr int PANEL_RADAR = 10;         // v2.00: usato dal bottone "Radar" dentro SatPanel (ex voce propria nel menu)
+
+SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
+LogPanel logPanel(config, &g_activeRadio);   // v1.90: + radio attiva, per precompilare frequenza/banda dal VFO
+ClusterPanel clusterPanel(config, &g_activeRadio);
+CwPanel cwPanel(config, &radioLink);   // v2.04: + config, per ritrovare le impostazioni del Trainer al riavvio
+LoopPanel loopPanel(config);           // v2.04: + config, per ritrovare il passo di movimento al riavvio
+RotorPanel rotorPanel;
+SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG, PANEL_RADAR);   // v1.4x: stesso radioLink condiviso di Cluster/CW Assist, + puntatore al Log per "Log QSO rapido"; v2.00: + indice di RadarPanel per il bottone "Radar"
+ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
+SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
+SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
+RadarPanel radarPanel(config, &satPanel, PANEL_SAT);   // novità v1.5x: vista d'insieme su tutti i satelliti/passaggi, "tocca una barra" rimanda a Satelliti; v2.04: + config, "solo preferiti" condiviso con Satelliti
+WaterfallPanel waterfallPanel(PANEL_SPECTRUM705, PANEL_SPECTRUM_QMX);   // v2.00: voce unica "Waterfall" nel menu, sceglie poi 705/QMX
+
+Panel *panels[] = {
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel, &waterfallPanel
+};
+constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
+constexpr int PANEL_WATERFALL = 11; // v2.00: indice del nuovo WaterfallPanel
+
+// v2.00: etichette accorciate ("Logbook", "CW", ...) e menu ridotto da 9 a 8
+// voci, su richiesta esplicita dell'utente (30/11/2026): "Spettro IC-705" e
+// "Spettro QMX" diventano un'unica voce "Waterfall" (sceglie la radio dopo),
+// "Radar Satelliti" non ha piu' una voce propria (si raggiunge da un bottone
+// dentro Satelliti, vedi panel_sat.h) - nella sidebar piu' corta c'e' spazio
+// per etichette piu' grandi (Theme::TXT_SIDEBAR in dashboard.h).
+const SidebarItem sidebarItems[] = {
+  {"Logbook",      PANEL_LOG},
+  {"Cluster/POTA", 1},
+  {"CW",           2},
+  {"Loop",         3},
+  {"Rotore",       4},
+  {"Satelliti",    PANEL_SAT},
+  // v1.98: "Settaggi" tolto da qui su richiesta dell'utente - si
+  // raggiungeva da due posti (menu laterale E scorciatoia nella barra di
+  // stato, vedi StatusBar::Action::OPEN_SETTINGS/PANEL_SETTINGS sopra),
+  // ridondante; resta raggiungibile solo dalla barra di stato.
+  {"Contest",      7},
+  {"Waterfall",    PANEL_WATERFALL},
+};
+const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
+
+void applyRotation(uint8_t rot) {
+  // v1.49/M5GFX 0.3.0: le rotazioni sono state rinumerate (rotazione 0 ora
+  // "dritta" su ogni board, dove prima lo era la 1). "rot" qui resta il
+  // nostro valore logico di sempre (vedi computeRotation()); lo shiftiamo
+  // di conseguenza solo nella chiamata vera alla libreria, cosi' il resto
+  // del progetto (stableRotation, dashboard, ecc.) non deve cambiare.
+  M5.Display.setRotation((rot + 3) % 4);
+  canvas.deleteSprite();
+  canvas.createSprite(M5.Display.width(), M5.Display.height());
+  Theme::applyFont(canvas);   // v1.90: font leggibile (vedi theme.h) - prima restava il Font0 6x8 di default
+  lastRotation = rot;
+}
+
+// Calcola la rotazione desiderata (0/1/2/3 = 0/90/180/270 gradi).
+// In modalita' bloccata (Orizzontale/Verticale) e' immediata. In
+// Automatica legge l'IMU (BMI270) del Tab5 e segue l'asse dominante
+// della gravita'.
+//
+// *** DA VERIFICARE SUL TAB5 REALE ***
+// Scritto senza hardware sotto mano: la corrispondenza segno/asse
+// accelerometro -> numero di rotazione M5.Display.setRotation() e'
+// la mia miglior ipotesi (basata sull'orientamento "naturale" dichiarato
+// da M5Stack), ma va confermata/aggiustata al primo test fisico - se la
+// Automatica ruota nel verso sbagliato o scambia orizzontale/verticale,
+// e' questa funzione il punto da correggere (basta invertire i segni o
+// scambiare ax/ay).
+uint8_t computeRotation(uint8_t current) {
+  // v1.92: "Orizzontale bloccata" dava lo schermo capovolto (180°) - il
+  // commento della stessa Automatica qui sotto chiarisce perche': tra le
+  // due varianti orizzontali possibili, 0 e' quella "capovolta" (ax<0) e 2
+  // e' quella "dritta" (ax>0) - il blocco usava per errore 0 invece di 2.
+  // Verticale bloccata (1) restava giusta, confermata dall'utente.
+  if (config.rotationMode == 1) return 2; // Orizzontale bloccata
+  if (config.rotationMode == 2) return 1; // Verticale bloccata
+
+  if (!M5.Imu.isEnabled()) return current; // nessun IMU: resta dov'e'
+
+  M5.Imu.update();
+  auto d = M5.Imu.getImuData();
+  float ax = d.accel.x, ay = d.accel.y;
+
+  const float kThreshold = 0.5f; // evita scatti quando il tablet e' quasi piatto
+  if (fabs(ax) < kThreshold && fabs(ay) < kThreshold) return current;
+
+  if (fabs(ax) > fabs(ay)) {
+    // v1.98: l'utente conferma che "Orizzontale bloccata" (v1.92, enum
+    // fisso 2="dritto"/0="capovolto") e' corretta, ma la modalita'
+    // Automatica restava capovolta di 180 - il bug non era piu' nell'enum
+    // ma nel segno ax->orientamento qui sotto, rimasto "la mia miglior
+    // ipotesi" mai verificata (vedi commento in testa alla funzione):
+    // scambiati i due casi.
+    return (ax > 0) ? 0 : 2; // orizzontale, capovolto o dritto
+  }
+  return (ay > 0) ? 1 : 3;   // verticale, un lato o l'altro - mai segnalata come sbagliata, non toccata
+}
+
+// Isteresi: in Automatica richiede che la nuova rotazione sia stabile
+// per qualche ciclo prima di applicarla, per non "sfarfallare" mentre il
+// tablet viene maneggiato o appoggiato quasi in piano.
+uint8_t stableRotation(uint8_t candidate, uint8_t current) {
+  static uint8_t pending = 255;
+  static int pendingCount = 0;
+  if (candidate == current) { pendingCount = 0; return current; }
+  if (candidate == pending) {
+    pendingCount++;
+  } else {
+    pending = candidate;
+    pendingCount = 1;
+  }
+  return (pendingCount >= 5) ? candidate : current; // ~100ms a 20ms/ciclo
+}
+
+// Dalla v0.83 la barra di stato vera e propria e' in status_bar.h (ora
+// locale+UTC, scambio dati, WiFi, Bluetooth, scorciatoia Settaggi) - qui
+// resta solo il punto di aggancio nel loop() principale.
+void drawTopBar() {
+  StatusBar::draw(canvas, config, *activeRadioLink());   // v0.90: IC-705 o QMX/RedCorner, qualunque sia attiva
+}
+
+// Gestisce il tap su una voce della sidebar, in modalita' singola o doppia.
+void selectPanel(int idx) {
+  if (!dashboard.splitMode()) {
+    if (activePanel[0] == idx) {
+      panels[idx]->onExit();
+      activePanel[0] = -1;
+    } else {
+      if (activePanel[0] >= 0) panels[activePanel[0]]->onExit();
+      activePanel[0] = idx;
+      panels[idx]->onEnter();
+      focusedSlot = 0;
+    }
+    activePanel[1] = -1;
+    return;
+  }
+
+  // Modalita' doppio pannello: tap su un pannello gia' attivo lo chiude.
+  if (activePanel[0] == idx) {
+    panels[idx]->onExit();
+    activePanel[0] = activePanel[1];
+    activePanel[1] = -1;
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[1] == idx) {
+    panels[idx]->onExit();
+    activePanel[1] = -1;
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[0] < 0) {
+    activePanel[0] = idx;
+    panels[idx]->onEnter();
+    focusedSlot = 0;
+    return;
+  }
+  if (activePanel[1] < 0) {
+    activePanel[1] = idx;
+    panels[idx]->onEnter();
+    focusedSlot = 1;
+    return;
+  }
+  // Entrambi gli slot occupati: il nuovo tap sostituisce il piu' recente (B)
+  panels[activePanel[1]]->onExit();
+  activePanel[1] = idx;
+  panels[idx]->onEnter();
+  focusedSlot = 1;
+}
+
+// ---------------------------------------------------------------------------
+// v2.00-RTOS (ESPERIMENTO, fork separato da v2.08 - non tocca
+// OLR_Suite_Tab5.ino "stabile"): primo passo verso lo schema a task separati
+// di OrcSDR/BeeSDR (vedi il confronto dell'utente, 01/12/2026). Si sposta
+// SOLO la lettura hardware del touch (M5.update() + M5.Touch.getDetail(),
+// la transazione I2C col GT911) su un secondo task FreeRTOS dedicato
+// (core 0, il loop() Arduino resta sul core 1 come sempre) - cosi' il
+// campionamento touch avviene a cadenza fissa (~4ms) SEMPRE, anche durante
+// un giro di loop() lungo (disegno pesante), invece di dipendere da quanto
+// spesso loop() arriva a ripassare di li'.
+//
+// Perche' SOLO il touch e non anche tastiera/pannelli: analizzando il
+// codice, le frecce/Invio della tastiera fisica NON erano il problema
+// segnalato in questa sessione (gia' risolto in v2.05, vedi
+// moveFieldFocus() in panel_log.h) - il touch e' l'unico punto per cui
+// l'utente ha segnalato tocchi persi ("spesso se clicco... non accade
+// nulla"). Spostare ANCHE Keyboard5/VKeyboard avrebbe richiesto che la
+// libreria M5Unit-KEYBOARD (Units.update()/hasEvent()/nextEvent(), vedi
+// keyboard.cpp) fosse sicura da usare da un thread diverso da
+// TextInput::setTextEntryMode() (chiamata dai pannelli sul loop()) - non
+// verificabile dal codice sorgente con certezza, quindi lasciata cosi'
+// com'era per non introdurre un rischio concreto (corruzione bus I2C/stato
+// interno) a fronte di un beneficio che l'utente non ha chiesto.
+//
+// Perche' e' una coda e non un mutex attorno a M5.Touch: wasPressed() di
+// M5Unified confronta lo stato "corrente" con quello dell'ULTIMA chiamata a
+// M5.update() - se il nuovo task la richiama ogni 4ms ma loop() (occupato a
+// disegnare) rilegge wasPressed() solo ogni 100ms, un tocco rapido
+// avvenuto in mezzo sparirebbe comunque (il confronto si farebbe tra due
+// letture sbagliate). Il task quindi rileva LUI STESSO il fronte di
+// pressione (wasPressed(), l'unico usato in questo firmware: nessun
+// pannello legge wasReleased()/isHolding(), verificato con una ricerca nel
+// codice) e lo mette in coda come evento gia' pronto (x,y) - una coda
+// FreeRTOS e' thread-safe di per se' (xQueueSend/Receive), quindi loop()
+// la svuota quando puo', senza perdere nessun tocco nel frattempo, invece
+// di dover rileggere l'hardware in tempo utile.
+//
+// Cosa NON cambia: onTouch()/onKey()/draw() dei pannelli restano TUTTI
+// sullo stesso thread di sempre (loop(), core 1) - nessuna String, nessun
+// editingField_/draft_ ecc. e' mai letto o scritto da due thread: zero
+// rischio nuovo li', a differenza di una riscrittura completa a due task
+// (quella vera, piu' grande, ancora rimandata - vedi nota in cima a
+// loop()). Se questo esperimento aiuta la fluidita' del touch, i pannelli
+// restano un possibile secondo passo futuro, da valutare solo dopo aver
+// verificato questo primo passo sull'hardware vero.
+struct TouchTapEvt { int16_t x, y; };
+static QueueHandle_t g_touchQueue = nullptr;
+static TaskHandle_t g_inputTaskHandle = nullptr;
+
+static void inputPollTask(void *) {
+  for (;;) {
+    M5.update();
+    auto t = M5.Touch.getDetail();
+    if (t.wasPressed()) {
+      TouchTapEvt e{ (int16_t) t.x, (int16_t) t.y };
+      xQueueSend(g_touchQueue, &e, 0);   // non bloccante: se la coda e' piena si scarta (non dovrebbe mai capitare, coda da 8 tocchi)
+    }
+    vTaskDelay(pdMS_TO_TICKS(4));
+  }
+}
+
+void handleTouch() {
+  TouchTapEvt t;
+  if (xQueueReceive(g_touchQueue, &t, 0) != pdTRUE) return;   // v2.00-RTOS: niente di nuovo in coda
+
+  int sw = Theme::screenW();
+  int sh = Theme::screenH();
+
+  // La tastiera virtuale (se visibile) ha priorita' su tutto il resto.
+  if (TextInput::onTouch(t.x, t.y, sw, sh)) return;
+
+  // Barra di stato in alto (v0.83): priorita' su sidebar/pannelli, sta
+  // sopra a tutto. Usa coordinate schermo RAW (non spostate), perche' la
+  // barra occupa y=[0, TOPBAR_H) prima di qualunque spostamento.
+  StatusBar::Action barAction = StatusBar::onTouch(t.x, t.y, config);
+  if (barAction == StatusBar::Action::OPEN_SETTINGS) { selectPanel(PANEL_SETTINGS); return; }
+
+  // v2.00: maniglia apri/chiudi della sidebar ("<< Chiudi menu" / ">>"), su
+  // richiesta dell'utente di poter nascondere/ridurre il menu laterale -
+  // va controllata PRIMA di footer/sidebar, altrimenti il tocco sulla
+  // maniglia verrebbe interpretato come la voce 0 del menu.
+  if (dashboard.hitTestToggle(t.x, t.y)) {
+    dashboard.toggleCollapsed();
+    config.sidebarCollapsed = dashboard.collapsed(); configSave(config);   // v2.04
+    return;
+  }
+
+  int footerHit = dashboard.hitTestFooter(t.x, t.y);
+  if (footerHit == 0) { // Rotazione: Auto -> Orizzontale -> Verticale -> Auto
+    config.rotationMode = (config.rotationMode + 1) % 3;
+    configSave(config);
+    return; // l'applicazione vera (IMU/resize canvas) avviene in loop()
+  }
+  if (footerHit == 1) { // Doppio pannello on/off
+    dashboard.setSplitMode(!dashboard.splitMode());
+    config.splitPanelOn = dashboard.splitMode(); configSave(config);   // v2.04
+    if (!dashboard.splitMode() && activePanel[1] >= 0) {
+      panels[activePanel[1]]->onExit();
+      activePanel[1] = -1;
+    }
+    return;
+  }
+
+  int hit = dashboard.hitTestSidebar(t.x, t.y, sidebarCount);
+  if (hit >= 0) {
+    selectPanel(sidebarItems[hit].panelIndex);
+    return;
+  }
+
+  if (activePanel[0] < 0 && activePanel[1] < 0) return; // home: niente da toccare
+  if (t.y < Theme::TOPBAR_H) return; // sotto la barra di stato, non sopra (v0.83, già gestita sopra)
+
+  int localX = t.x - dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
+  int localY = t.y - Theme::TOPBAR_H;   // v0.83: i pannelli iniziano sotto la barra di stato
+  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
+    int halfW = (sw - dashboard.width()) / 2;
+    if (localX < halfW) {
+      focusedSlot = 0;
+      panels[activePanel[0]]->onTouch(localX, localY);
+    } else {
+      focusedSlot = 1;
+      panels[activePanel[1]]->onTouch(localX - halfW, localY);
+    }
+  } else if (activePanel[0] >= 0) {
+    focusedSlot = 0;
+    panels[activePanel[0]]->onTouch(localX, localY);
+  } else if (activePanel[1] >= 0) {
+    focusedSlot = 1;
+    panels[activePanel[1]]->onTouch(localX, localY);
+  }
+
+  // v1.4x: un pannello puo' aver chiesto (PanelNav::requestSwitch(), vedi panel_base.h)
+  // di passare a un altro pannello - es. "Log QSO rapido" di Satelliti verso il Log.
+  if (PanelNav::pendingSwitch >= 0) {
+    int idx = PanelNav::pendingSwitch;
+    PanelNav::pendingSwitch = -1;
+    selectPanel(idx);
+  }
+}
+
+void handleKeyboard() {
+  TextInput::update();
+  while (TextInput::hasEvent()) {
+    KeyEvent ev = TextInput::nextEvent();
+    int target = activePanel[focusedSlot];
+    if (target >= 0) panels[target]->onKey(ev);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// v1.90: orologio. Fino alla v1.80 configTime() (NTP) veniva chiamato SOLO
+// in setup() e solo se il WiFi si collegava gia' all'avvio: se il Tab5
+// partiva senza rete e la trovava dopo (riconnessione in background di
+// WifiMgr), l'ora non veniva MAI sincronizzata - con effetto su Log
+// (QSO_DATE/TIME_ON vuoti), Satelliti/Radar (nessun passaggio) e barra di
+// stato. Ora NTP si avvia la prima volta che il WiFi risulta collegato,
+// in qualunque momento. Inoltre, ad ogni sincronizzazione NTP riuscita,
+// l'ora UTC viene scritta nell'RTC del Tab5 (RX8130, gestito da
+// M5Unified): M5.begin() la rilegge da solo all'avvio successivo
+// (setSystemTimeFromRtc), quindi in portatile/POTA senza rete l'orologio
+// e' gia' giusto da subito. *** DA VERIFICARE ***: che M5.Rtc risulti
+// abilitato sul Tab5 vero (se no, isEnabled() e' falso e si salta).
+static volatile bool g_ntpSynced = false;
+static void onNtpSync(struct timeval *) { g_ntpSynced = true; }
+
+static void clockTick() {
+  static bool ntpStarted = false;
+  if (!ntpStarted && WifiMgr::isConnected()) {
+    sntp_set_time_sync_notification_cb(onNtpSync);
+    configTime(0, 0, "pool.ntp.org", "time.google.com"); // UTC puro: il fuso locale lo applica solo la barra di stato
+    ntpStarted = true;
+  }
+  if (g_ntpSynced) {
+    g_ntpSynced = false;
+    time_t now = time(nullptr);
+    if (now > StatusBar::NTP_SANE_EPOCH && M5.Rtc.isEnabled()) {
+      struct tm t;
+      gmtime_r(&now, &t);
+      M5.Rtc.setDateTime(&t);
+    }
+  }
+}
+
+// v1.90: contenuto dei due widget della home (prima "(da portare)").
+// Aggiornato una volta al secondo, solo quando la home e' visibile.
+static void updateHomeInfo() {
+  String sat[Dashboard::HOME_LINES], spots[Dashboard::HOME_LINES];
+  int ns = 0, nsp = 0;
+  if (!satcore::clockSet()) {
+    sat[ns++] = "Orologio non sincronizzato";
+  } else if (satcore::predRunning()) {
+    sat[ns++] = String("Ricerca passaggi... ") + satcore::predProgress() + "%";
+  } else {
+    static int idx[satcore::MAX_PASSES];
+    int n = satcore::passBuildView(idx, false);
+    uint32_t now = satcore::nowEpoch();
+    for (int i = 0; i < n && ns < Dashboard::HOME_LINES; i++) {
+      const satcore::Pass &p = satcore::passes()[idx[i]];
+      const satcore::Sat &s = satcore::sats()[p.sat];
+      long toAos = (long) p.aos - (long) now;
+      String when;
+      if (toAos <= 0) when = "IN CORSO";
+      else if (toAos >= 3600) when = String("tra ") + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
+      else when = String("tra ") + (toAos / 60) + "m" + (toAos % 60) + "s";
+      sat[ns++] = String(s.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f));
+    }
+    if (ns == 0) sat[ns++] = satcore::qthOk() ? "Nessun passaggio (apri Satelliti)" : "Locatore non impostato (Settaggi)";
+  }
+  const auto &sp = clusterPanel.spots();
+  for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {
+    const ClusterSpot &c = sp[i];
+    String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
+    spots[nsp++] = c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag;
+  }
+  if (nsp == 0) spots[nsp++] = "Nessuno spot (Cluster non collegato?)";
+  dashboard.setHomeInfo(sat, ns, spots, nsp);
+}
+
+// v1.90: canvas dei pannelli tenuti in vita tra un frame e l'altro. Prima
+// venivano creati e distrutti ad OGNI giro di loop() (ogni 20 ms): fino a
+// ~1,5 MB di PSRAM allocati/liberati 50 volte al secondo, con rischio di
+// frammentazione e lavoro inutile. createSprite() di M5GFX non rialloca se
+// la dimensione non cambia (si limita ad azzerare), quindi basta non
+// chiamare deleteSprite() ogni volta.
+static M5Canvas g_panelCanvasA(&canvas);
+static M5Canvas g_panelCanvasB(&canvas);
+
+// v2.06: Satelliti e Radar ricalcolano posizione/orbita (satcore::lookAt(),
+// liste di passaggi) per OGNI satellite dentro il loro stesso draw(), non
+// solo nel tick() di sottofondo (quello resta a parte, mai toccato qui) -
+// farlo a schermo intero 1280x720 fino a 50 volte al secondo (un giro di
+// loop() senza throttling) e' il sospetto principale sia della lentezza
+// generale segnalata dall'utente sia dei tocchi persi (un giro di loop()
+// lungo lascia il touch GT911 non controllato per piu' tempo, vedi nota su
+// predTick() in sat_core.h). Qui si ridisegnano "solo" a ritmo ridotto
+// (kHeavyPanelIntervalMs), riusando il contenuto gia' disegnato del canvas
+// persistente per i giri intermedi - ancora fluidi da vedere (i dati
+// orbitali cambiano lentamente all'occhio umano), ma liberano moltissimi
+// giri di loop() per leggere subito il prossimo tocco. NON applicato (per
+// ora) ai due pannelli Spettro: non e' chiaro da qui se il loro draw()
+// guida anche il pompaggio dei campioni/FFT, oltre al disegno - throttlarlo
+// alla cieca rischierebbe di rallentare anche l'acquisizione, non solo la
+// grafica. Il cambio di pannello forza sempre un ridisegno immediato
+// (lastPanelIdx), cosi' non si vede mai il contenuto del pannello
+// precedente per un giro.
+static bool isHeavyPanel(int idx) {
+  return idx == PANEL_SAT || idx == PANEL_RADAR;
+}
+static constexpr unsigned long kHeavyPanelIntervalMs = 120;   // ~8 ridisegni/secondo
+
+static void drawPanelInto(M5Canvas &pc, int panelIdx, int w, int h, int x, int y,
+                           int &lastPanelIdx, unsigned long &lastDrawMs) {
+  bool needResize = (pc.width() != w || pc.height() != h || !pc.getBuffer());
+  if (needResize) {
+    pc.createSprite(w, h);
+    Theme::applyFont(pc);
+  }
+  bool panelChanged = (panelIdx != lastPanelIdx);
+  bool throttle = isHeavyPanel(panelIdx) && !needResize && !panelChanged &&
+                  (millis() - lastDrawMs < kHeavyPanelIntervalMs);
+  if (!throttle) {
+    panels[panelIdx]->draw(pc);
+    lastDrawMs = millis();
+    lastPanelIdx = panelIdx;
+  }
+  pc.pushSprite(x, y);
+}
+
+static int g_lastPanelIdxA = -1;
+static unsigned long g_lastDrawMsA = 0;
+static int g_lastPanelIdxB = -1;
+static unsigned long g_lastDrawMsB = 0;
+
+void setup() {
+  auto cfgM5 = M5.config();
+  M5.begin(cfgM5);
+
+  // v2.06: stampa di test FORZATA e ripetuta, per capire se il problema del
+  // monitor seriale vuoto (segnalato dall'utente, 01/12/2026) e' nel
+  // firmware (Serial non inizializzato da M5.begin() su questa combinazione
+  // M5Unified/ESP32-P4) o nell'ambiente (IDE/driver/monitor sbagliato) - fin
+  // qui ci si affidava solo a M5.begin() per avviare Serial, come sulle
+  // altre schede M5; qui lo facciamo esplicitamente e ripetiamo il
+  // messaggio piu' volte appena dopo il boot, cosi' c'e' qualcosa da
+  // vedere anche aprendo il monitor con qualche secondo di ritardo (non
+  // serve aspettare i 3s del normale "[perf]" in loop()).
+  Serial.begin(115200);
+  for (int i = 0; i < 5; i++) {
+    delay(300);
+    Serial.printf("OLR Suite Tab5: test monitor seriale, riga %d/5\n", i + 1);
+  }
+
+  if (!SD.begin()) {
+    // Niente SD: andiamo avanti comunque con config di default
+  }
+  configLoad(config);
+  M5.Display.setBrightness(config.brightness);
+  applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
+  radioLink.setCivAddr(config.radioCivAddr);
+  setActiveRadioType(config.radioType);   // v0.90: IC-705 o QMX/RedCorner, da SD
+
+  // Pairing Loop/Rotore salvato su SD (novità v0.81): solo lo stato in memoria,
+  // nessun accesso WiFi/ESP-NOW qui (lo fa espnow_loop_rotor_init(), chiamato
+  // quando si apre uno dei pannelli Loop/Rotore/Satelliti - vedi quei file).
+  if (config.loopPaired) { memcpy(loopnow::mac(), config.loopMac, 6); loopnow::paired() = true; }
+  if (config.rotorPaired) { memcpy(rotornow::mac(), config.rotorMac, 6); rotornow::paired() = true; }
+  rotornow::trimDeciDeg() = config.rotorTrimDeciDeg;
+  rotornow::elTrimDeciDeg() = config.rotorElTrimDeciDeg;
+
+  // v2.04: stato del menu laterale (ridotto a icona / doppio pannello)
+  // ritrovato da SD, su richiesta dell'utente di ritrovare ogni
+  // impostazione al riavvio - gli altri pannelli caricano le proprie dal
+  // loro primo onEnter() (vedi panel_cw.h/panel_cluster.h/panel_loop.h/
+  // panel_sat.h/panel_radar.h), la dashboard invece va impostata qui perche'
+  // e' sempre visibile, non "si apre" come un pannello.
+  dashboard.setCollapsed(config.sidebarCollapsed);
+  dashboard.setSplitMode(config.splitPanelOn);
+  rotornow::azReverse() = config.rotorAzReverse;
+
+  bool kbdOk = Keyboard5.begin();
+  (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
+
+  // radioLink e' appena costruito (radioMode di default, non ancora
+  // collegato): radioBusy e' comunque falso qui, non serve calcolarlo.
+  WifiMgr::connectBestKnown(config, false);
+  clockTick();   // v1.90: avvia NTP se il WiFi e' gia' su (altrimenti lo fara' loop() appena c'e')
+
+  // v2.00-RTOS (esperimento): avvia il task dedicato alla lettura touch -
+  // vedi il commento esteso sopra handleTouch()/inputPollTask() per il
+  // perche'. Coda da 8 posti: un margine ampio (un tocco reale dura
+  // decine di ms, 8 "tap" in coda vorrebbe dire 8 tocchi distinti non
+  // ancora smaltiti da loop(), gia' di per se' un sintomo di blocco ben
+  // oltre quello che questo esperimento puo' risolvere). Task sul core 0
+  // (loop() Arduino resta sul core 1, comportamento di default): stack
+  // piccolo (3072 word = 12KB), non disegna né alloca nulla di pesante,
+  // solo M5.update() + un confronto + un xQueueSend.
+  g_touchQueue = xQueueCreate(8, sizeof(TouchTapEvt));
+  xTaskCreatePinnedToCore(inputPollTask, "touchPoll", 3072, nullptr, 2, &g_inputTaskHandle, 0);
+}
+
+void loop() {
+  unsigned long loopStartMs = millis();   // v1.96: vedi delay() adattivo in fondo a loop()
+
+  // v2.00-RTOS (esperimento): M5.update() NON si chiama piu' qui - lo fa
+  // in continuazione il task inputPollTask() (vedi sopra handleTouch()),
+  // cosi' il touch (GT911) viene campionato a cadenza fissa anche durante
+  // un giro di loop() lungo. M5.update() aggiorna anche M5.Power (batteria,
+  // letta in status_bar.h) - resta aggiornata lo stesso, anzi piu' spesso
+  // di prima, solo da un thread diverso (lettura di un intero, rischio
+  // di "torn read" trascurabile). M5.Imu ha una sua chiamata update()
+  // separata ed esplicita piu' sotto (computeRotation()), non tocca.
+  //
+  // v1.98: touch e tastiera letti SUBITO, prima di tutto il lavoro di
+  // sottofondo qui sotto (CAT radio, WiFi, pairing/tick Loop-Rotore-
+  // Satelliti, salvataggio config, rotazione) - su segnalazione
+  // dell'utente che il touch e' lento/si blocca spesso, a confronto con
+  // un altro firmware (OrcSDR) molto piu' reattivo. Nessuno di questi
+  // compiti deve essere finito prima di leggere/rispondere al tocco (non
+  // dipendono l'uno dall'altro), quindi spostarli dopo accorcia la
+  // distanza tra "tocco" e "reazione" di quella quota di tempo, qualunque
+  // essa sia - non confermato quanto risolva senza la diagnostica v1.96
+  // su hardware vero (vedi anche nota su updateTleNow(), bloccante per
+  // qualche secondo quando si preme "Aggiorna TLE" in Satelliti: non
+  // ancora reso asincrono, possibile causa dei blocchi piu' vistosi).
+  handleTouch();
+  handleKeyboard();
+
+  // v2.08: come il resto di questa nota in cima a loop() gia' spiega, il
+  // vero limite non e' QUANTO costa disegnare un pannello, ma che il nostro
+  // loop() Arduino e' un unico flusso: finche' un giro sta disegnando (o
+  // facendo qualunque altro lavoro), il touch non viene riletto, punto - a
+  // differenza di altri firmware Tab5 (OrcSDR, BeeSDR) che restano fluidi
+  // al tocco pur avendo un panadapter altrettanto pesante da disegnare,
+  // perche' girano su ESP-IDF con touch e rendering su task FreeRTOS
+  // separati (confermato dall'utente, 01/12/2026, confrontando l'uso reale
+  // di quei firmware). Replicare quello schema qui richiederebbe proteggere
+  // con un mutex lo stato di OGNI pannello letto da draw() e scritto da
+  // onTouch()/onKey() (editingField_, buf_, draft_... su circa 12 file) -
+  // intervento piu' grande, rimandato in attesa di conferma esplicita
+  // dell'utente, visto il rischio di introdurre corruzioni sottili
+  // (soprattutto sulle String, non thread-safe) difficili da verificare
+  // senza l'hardware davanti. Come passo intermedio, A RISCHIO ZERO (nessun
+  // nuovo task, nessuna concorrenza: sono le STESSE funzioni di sopra,
+  // richiamate piu' volte nello stesso giro) si rilegge il touch/tastiera
+  // anche subito prima di ciascuna fase pesante del giro - vedi
+  // pollInputAgain() piu' sotto, prima del ridisegno di ogni pannello e
+  // prima di pushSprite(). Non risolve un singolo draw() internamente
+  // lento (non si puo' interromperlo a meta' senza un vero secondo task),
+  // ma recupera il tempo perso nelle fasi PRIMA di quel draw() (lavoro di
+  // sottofondo qui sotto, composizione, ecc.), cosi' un tocco arrivato nel
+  // frattempo non aspetta la fine dell'intero giro per essere visto.
+  auto pollInputAgain = []() { handleTouch(); handleKeyboard(); };   // v2.00-RTOS: M5.update() ora e' sul task dedicato
+
+  // Da v0.90 si aggiorna sempre radioLink (IC-705), anche quando QMX/
+  // RedCorner e' il tipo attivo: CW Assist/Doppler restano legati solo
+  // all'IC-705 (vedi commento sopra g_activeRadio) e potrebbero comunque
+  // essere stati collegati in precedenza - update() e' comunque un
+  // no-op/svuota-coda economico se icom705:: non e' stato avviato.
+  radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
+  activeRadioLink()->update(); // per QmxLink (v1.16): rileva la connessione e fotografa la frequenza
+
+  // WiFi di casa: riconnessione automatica in background (novità v0.82),
+  // non bloccante - vedi wifi_mgr.h per il perche' non e' la stessa
+  // macchina a stati della Cardputer. poll() avanza un tentativo in
+  // corso; ogni ~20s, se staccati, ne avvia uno nuovo (requestReconnect()
+  // non fa nulla se il WiFi e' occupato altrove o gia' connesso).
+  bool radioUsesOwnWifi = activeRadioLink()->usesOwnWifiNetwork();
+  WifiMgr::poll(config, radioUsesOwnWifi);
+  static unsigned long lastWifiRetryMs = 0;
+  if (!WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {
+    lastWifiRetryMs = millis();
+    WifiMgr::requestReconnect(config, radioUsesOwnWifi);
+  }
+
+  // Pairing/heartbeat di Loop e Rotore vanno avanti anche se il pannello non e'
+  // quello attivo in questo momento (stessa logica del Cardputer). ATTENZIONE
+  // (ereditata dal Cardputer, non e' un bug del porting): ESP-NOW qui condivide
+  // la radio WiFi con IC-705-WiFi/Cluster - agganciarsi a Loop o Rotore stacca
+  // da qualunque rete di casa, perche' il canale ESP-NOW deve restare fisso.
+  loopPanel.tick();
+  rotorPanel.tick();
+  satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+  logbackup::pump(config);   // v1.5x: avanza la coda di upload del backup log (non bloccante, max 1 tentativo/30s)
+
+  // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su
+  // pair/unpair (e sull'inversione azimut, vedi panel_sat.h) - controllato ogni
+  // tanto, non ad ogni giro di loop(), per non scrivere sulla SD di continuo.
+  static unsigned long lastCfgCheckMs = 0;
+  if (millis() - lastCfgCheckMs > 1000) {
+    lastCfgCheckMs = millis();
+    if (loopnow::cfgDirty() || rotornow::cfgDirty()) {
+      config.loopPaired = loopnow::paired();
+      memcpy(config.loopMac, loopnow::mac(), 6);
+      config.rotorPaired = rotornow::paired();
+      memcpy(config.rotorMac, rotornow::mac(), 6);
+      config.rotorTrimDeciDeg = rotornow::trimDeciDeg();
+      config.rotorElTrimDeciDeg = rotornow::elTrimDeciDeg();
+      config.rotorAzReverse = rotornow::azReverse();
+      configSave(config);
+      loopnow::cfgDirty() = false;
+      rotornow::cfgDirty() = false;
+    }
+  }
+
+  uint8_t desiredRotation = computeRotation(lastRotation);
+  uint8_t toApply = stableRotation(desiredRotation, lastRotation);
+  if (toApply != lastRotation) applyRotation(toApply);
+
+  clockTick();   // v1.90: NTP anche se il WiFi arriva dopo l'avvio + salvataggio ora nell'RTC
+
+  // v1.98: handleTouch()/handleKeyboard() spostati in cima a loop(), vedi li'.
+
+  if (activePanel[0] < 0 && activePanel[1] < 0) {   // v1.90: home visibile -> aggiorna i widget (1 volta/s)
+    static unsigned long lastHomeMs = 0;
+    if (millis() - lastHomeMs > 1000) { lastHomeMs = millis(); updateHomeInfo(); }
+  }
+
+  int sw = Theme::screenW();
+  int sh = Theme::screenH();
+
+  int selA = -1, selB = -1;
+  for (int i = 0; i < sidebarCount; i++) {
+    if (sidebarItems[i].panelIndex == activePanel[0]) selA = i;
+    if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
+  }
+  pollInputAgain();   // v2.08: appena prima della fase di disegno vera e propria
+  dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
+
+  int sbw = dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
+  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
+    int halfW = (sw - sbw) / 2;
+    int panelH = sh - Theme::TOPBAR_H;
+
+    // v1.90: canvas persistenti (vedi drawPanelInto()), non piu' creati/distrutti ad ogni frame
+    drawPanelInto(g_panelCanvasA, activePanel[0], halfW, panelH, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);
+    pollInputAgain();   // v2.08: tra i due pannelli in doppio pannello, il piu' lento non ritarda la lettura dell'altro tocco
+    drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB);
+
+    canvas.drawFastVLine(sbw + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
+  } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
+    int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
+    drawPanelInto(g_panelCanvasA, idx, sw - sbw, sh - Theme::TOPBAR_H, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);   // v1.90
+  }
+
+  pollInputAgain();   // v2.08: subito prima di comporre/mandare il fotogramma a schermo
+  drawTopBar();
+  TextInput::draw(canvas, sw, sh);
+  canvas.pushSprite(0, 0);
+
+  // v1.96: delay ADATTIVO invece di un fisso delay(20) ad ogni giro - segnalato
+  // dall'utente come lentezza generale nell'uso, non solo nell'immissione testo.
+  // Prima, un giro di loop() che aveva gia' impiegato piu' di 20ms (pannelli piu'
+  // pesanti da disegnare - Spettro/Radar/Satelliti, una scrittura SD, una
+  // scansione WiFi, ecc.) si vedeva comunque aggiungere 20ms fissi IN PIU' in
+  // coda, sommando ritardo a ritardo invece di limitarsi a non rallentare oltre.
+  // Ora si dorme solo per il tempo che resta fino al budget di 20ms per questo
+  // giro (zero se il giro ha gia' superato il budget da solo).
+  unsigned long loopElapsedMs = millis() - loopStartMs;
+
+  // v1.96: diagnostica opzionale via Serial Monitor (115200 baud, gia' avviato
+  // da M5.begin()) - a costo quasi zero se nessuno lo apre, aiuta a capire
+  // DOVE va il tempo se la lentezza generale segnalata dall'utente persiste
+  // anche dopo il delay adattivo qui sopra: ogni 3s stampa il giro di loop()
+  // piu' lento osservato in quella finestra e quale pannello era aperto.
+  static unsigned long diagWindowStartMs = 0, diagMaxMs = 0;
+  static int diagMaxPanel = -1;   // -1 = home (nessun pannello aperto)
+  if (loopElapsedMs > diagMaxMs) {
+    diagMaxMs = loopElapsedMs;
+    diagMaxPanel = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
+  }
+  if (millis() - diagWindowStartMs > 3000) {
+    const char *pname = (diagMaxPanel >= 0) ? panels[diagMaxPanel]->name() : "Home";
+    Serial.printf("[perf] giro piu' lento negli ultimi 3s: %lums (pannello: %s)\n", diagMaxMs, pname);
+    diagWindowStartMs = millis();
+    diagMaxMs = 0;
+    diagMaxPanel = -1;
+  }
+
+  if (loopElapsedMs < 20) delay(20 - loopElapsedMs);
+}

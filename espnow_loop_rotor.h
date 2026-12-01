@@ -79,8 +79,30 @@ inline void now_add_peer(const uint8_t *) {}
 inline void addPeer(const uint8_t *mac) { now_add_peer(mac); }
 
 // Porta esplicitamente il driver WiFi in modalita' STA, senza connettersi - IDENTICO a
-// loopWifiBringUp() del Cardputer.
+// loopWifiBringUp() del Cardputer la PRIMA volta che serve davvero (WiFi non ancora in STA).
+//
+// v2.09+v2.10 (01/12/2026, portati qui dal fork stabile OLR_Suite_Tab5, mai applicati prima su
+// questo fork RTOS - vedi claude/olr-suite-tab5-v2.09-fix-sdio-mempool.md e
+// claude/olr-suite-tab5-v2.10-fix-sdio-leak.md per la diagnosi completa): questa funzione faceva
+// SEMPRE l'intero ciclo disconnect->mode(STA)->esp_wifi_start() ad ogni chiamata, anche quando il
+// WiFi era gia' in STA - e veniva chiamata da espnow_loop_rotor_init() ad OGNI onEnter() dei tre
+// pannelli Loop/Rotore/Satelliti. Sul Tab5 (ESP32-P4) non c'e' radio WiFi nativa: ogni singola
+// chiamata esp_wifi_*/WiFi.* attraversa il link SDIO verso il coprocessore ESP32-C6 (ESP-Hosted),
+// e ripetere il ciclo pesante ad ogni visita ai tre pannelli accumulava qualcosa lato driver SDIO
+// finche' il pool di memoria non si esauriva ("HS_MP: mempool create failed"/
+// "assert failed: sdio_mempool_create") - confermato sul fork stabile con lo stesso bug. v2.09:
+// se il WiFi e' gia' in STA, si salta il ciclo pesante e si riafferma solo il canale. v2.10 (causa
+// PIU' a monte, vedi espnow_loop_rotor_init() sotto): su Tab5 l'ESP-NOW e' comunque un no-op
+// dichiarato, quindi la riaffermazione canale qui sotto non serve mai su questa scheda - il guard
+// vero e' in espnow_loop_rotor_init()/startPairing()/pairTick(), che ora non chiamano nemmeno
+// questa funzione quando l'ESP-NOW non e' supportato.
 inline bool wifiBringUp() {
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_wifi_get_mode(&mode);
+    if (mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA) {
+        esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+        return true;
+    }
     WiFi.persistent(false);
     WiFi.disconnect(true, true);
     delay(50);
@@ -88,10 +110,9 @@ inline bool wifiBringUp() {
     delay(50);
     esp_wifi_start();
     delay(50);
-    wifi_mode_t actual = WIFI_MODE_NULL;
-    esp_wifi_get_mode(&actual);
+    esp_wifi_get_mode(&mode);
     esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
-    return (actual == WIFI_MODE_STA || actual == WIFI_MODE_APSTA);
+    return (mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA);
 }
 
 } // namespace espnow_shared
@@ -195,7 +216,8 @@ inline void sendMemSet(uint8_t idx, const char *name, int32_t value) {
 inline void requestMemList() { sendCmd(LCMD_MEM_LIST, 0); }
 
 inline void startPairing() {
-    espnow_shared::wifiBringUp();
+    // v2.10: wifiBringUp() solo se l'ESP-NOW e' supportato (vedi nota in espnow_loop_rotor_init())
+    if (espnow_shared::supported()) espnow_shared::wifiBringUp();
     espnow_loop_rotor_init();   // idempotente: se non era ancora inizializzato, lo fa ora
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     addPeer(bcast);
@@ -214,7 +236,7 @@ inline void pairTick() {
     if (now - pairStart() > 10000) { pairing() = false; return; }
     if (now - pairLast() >= 500) {
         pairLast() = now;
-        esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);
+        if (espnow_shared::supported()) esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);   // v2.10: idem, a vuoto su Tab5
         uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
         addPeer(bcast);
         LoopCmd p = {};
@@ -312,7 +334,8 @@ inline void park()  { sendRaw(RCMD_PARK, 0, 0); }
 inline void stop()  { sendRaw(RCMD_STOP, 0, 0); }
 
 inline void startPairing() {
-    espnow_shared::wifiBringUp();
+    // v2.10: wifiBringUp() solo se l'ESP-NOW e' supportato (vedi nota in espnow_loop_rotor_init())
+    if (espnow_shared::supported()) espnow_shared::wifiBringUp();
     espnow_loop_rotor_init();   // idempotente: se non era ancora inizializzato, lo fa ora
     uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
     addPeer(bcast);
@@ -331,7 +354,7 @@ inline void pairTick() {
     if (now - pairStart() > 10000) { pairing() = false; return; }
     if (now - pairLast() >= 500) {
         pairLast() = now;
-        esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);
+        if (espnow_shared::supported()) esp_wifi_set_channel(espnow_shared::CHANNEL, WIFI_SECOND_CHAN_NONE);   // v2.10: idem, a vuoto su Tab5
         uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
         addPeer(bcast);
         RotorCmd p = {};
@@ -374,6 +397,18 @@ inline void dispatchRecv(const esp_now_recv_info *info, const uint8_t *data, int
 // wifi_mgr.h) e altrimenti il collegamento ESP-NOW resterebbe silenziosamente rotto.
 // Equivalente a loopEspNowInit() del Cardputer, con questa riaffermazione del canale in piu'.
 inline bool espnow_loop_rotor_init() {
+    // v2.10 (portato qui dal fork stabile - vedi claude/olr-suite-tab5-v2.10-fix-sdio-leak.md):
+    // su Tab5 (ESP32-P4, OLR_ESPNOW_SUPPORTED==0) now_init() ritorna sempre ESP_FAIL, quindi
+    // initedFlag() non diventa MAI true - il che significa che questa funzione, chiamata da
+    // onEnter() di Loop/Rotore/Satelliti, prendeva SEMPRE il ramo "non ancora inizializzato" e
+    // richiamava wifiBringUp() (una vera esp_wifi_set_channel() via SDIO verso il coprocessore
+    // C6) ad OGNI ingresso pannello, per sempre - a vuoto, dato che l'ESP-NOW su P4 non
+    // funzionera' comunque. Ripetuto abbastanza in fretta (questo fork e' piu' reattivo del fork
+    // stabile proprio per il touch su task separato), esauriva il pool di memoria SDIO
+    // ("HS_MP: mempool create failed"/"assert failed: sdio_mempool_create"). Ora: se l'ESP-NOW
+    // non e' supportato, questa funzione non tocca proprio WiFi/SDIO. Sulle altre schede nessun
+    // cambio di comportamento.
+    if (!espnow_shared::supported()) return false;
     if (espnow_shared::initedFlag()) { espnow_shared::wifiBringUp(); return true; }
     espnow_shared::wifiBringUp();
     esp_err_t r = espnow_shared::now_init();

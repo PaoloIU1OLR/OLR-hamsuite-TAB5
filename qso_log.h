@@ -34,6 +34,11 @@ struct QsoEntry {
   String freqTxMHz;  // frequenza di trasmissione corretta (Doppler), MHz - ADIF FREQ
   String freqRxMHz;  // frequenza di ricezione corretta (Doppler), MHz - ADIF FREQ_RX (solo se diversa da freqTxMHz)
   String satName;    // nome satellite - ADIF SAT_NAME (+ PROP_MODE:SAT)
+  // v2.1x: frequenza come digitata dall'operatore nel modulo Log, in kHz (es. "7150") -
+  // non scritta direttamente nell'ADIF: panel_log.h la usa per derivare band (bandFromHz())
+  // e freqTxMHz (ADIF FREQ, in MHz) ad ogni modifica del campo. Ricostruita da freqTxMHz al
+  // ricaricamento da SD (loadTodayFromSd()), per i QSO salvati prima che questo campo esistesse.
+  String freqKHz;
   String myCall;     // v1.90: nominativo di stazione (Settaggi) - ADIF STATION_CALLSIGN + OPERATOR
   String myGrid;     // v1.90: locatore di stazione (Settaggi) - ADIF MY_GRIDSQUARE
 };

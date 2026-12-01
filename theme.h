@@ -17,8 +17,12 @@ namespace Theme {
   inline int32_t screenW() { return M5.Display.width(); }
   inline int32_t screenH() { return M5.Display.height(); }
 
-  // Barra laterale moduli (sempre visibile, tap per cambiare pannello attivo)
+  // Barra laterale moduli (tap per cambiare pannello attivo)
   constexpr int SIDEBAR_W = 220;
+  // v1.99: larghezza "ridotta a icona", su richiesta dell'utente di poter
+  // nascondere/ridurre il menu laterale per recuperare spazio - Dashboard::width()
+  // sceglie fra le due in base a Dashboard::collapsed_.
+  constexpr int SIDEBAR_W_COLLAPSED = 64;
 
   // Barra di stato IN ALTO (vedi status_bar.h): ora locale + UTC, scambio
   // dati, WiFi, pallino "CAT" radio collegata (v1.17), scorciatoia
@@ -71,6 +75,19 @@ namespace Theme {
   constexpr float TXT_TITLE = 1.6f;
   constexpr float TXT_BODY  = 1.2f;
   constexpr float TXT_SMALL = 0.9f;
+  // v1.99: voci del menu laterale ingrandite su richiesta dell'utente, visto che le
+  // etichette sono state accorciate (es. "Logbook" invece di "Light QRP Log") e c'e'
+  // piu' spazio per voce - prima usavano TXT_BODY come il resto dell'interfaccia.
+  constexpr float TXT_SIDEBAR = 1.4f;
+  // v2.01: per il campo Nominativo "in grande" del Log (PORTATO dalla Cardputer,
+  // che lo disegna a textSize 4 su un display molto piu' piccolo) - stesso fattore
+  // gia' usato per i numeri in evidenza di Loop Magnetica (panel_loop.h).
+  constexpr float TXT_HUGE = 2.4f;
+  // v2.02: valore dei campi nel modulo Log a schermo intero (card invece della
+  // lista stretta) - piu' grande di TXT_BODY per sfruttare davvero lo spazio
+  // libero sul 5" 1280x720, ma sotto TXT_HUGE che resta riservato al solo
+  // Nominativo.
+  constexpr float TXT_FIELD = 1.6f;
 
   // v1.90 - FONT DI BASE (unico punto da cambiare se al primo avvio non
   // piace). Fino alla v1.80 nessun canvas impostava un font, quindi M5GFX

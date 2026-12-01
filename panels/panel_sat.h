@@ -40,6 +40,7 @@
 #include "../panel_base.h"
 #include "../theme.h"
 #include "../ui_widgets.h"
+#include "../wifi_mgr.h"   // v1.99: WifiMgr::isConnected() per l'auto-aggiornamento TLE
 #include "../sat_core.h"
 #include "../sat_doppler.h"
 #include "../config.h"
@@ -57,8 +58,13 @@ public:
   // funziona comunque, solo senza Doppler automatico sulla radio. logPanel/panelIdxLog
   // servono solo per "Log QSO rapido" (v1.4x) - se logPanel e' nullptr il tasto resta
   // disabilitato invece di bloccare il resto del pannello.
-  SatPanel(OlrConfig &cfg, Icom705Link *radio, LogPanel *logPanel = nullptr, int panelIdxLog = -1)
-      : cfg_(cfg), radio_(radio), logPanel_(logPanel), panelIdxLog_(panelIdxLog) {}
+  // v1.99: + panelIdxRadar, indice di RadarPanel in panels[] - su richiesta
+  // dell'utente "Radar satelliti" non ha piu' una voce propria nel menu
+  // laterale, si raggiunge da un bottone qui dentro (stesso schema PanelNav
+  // gia' usato per "Log QSO rapido"). -1 = bottone disabilitato.
+  SatPanel(OlrConfig &cfg, Icom705Link *radio, LogPanel *logPanel = nullptr, int panelIdxLog = -1,
+           int panelIdxRadar = -1)
+      : cfg_(cfg), radio_(radio), logPanel_(logPanel), panelIdxLog_(panelIdxLog), panelIdxRadar_(panelIdxRadar) {}
 
   const char *name() const override { return "Satelliti"; }
 
@@ -80,11 +86,47 @@ public:
     }
   }
 
+  // v1.99: aggiorna i TLE da soli se obsoleti, invece di doverlo chiedere
+  // ogni volta col bottone "Aggiorna TLE" - su richiesta esplicita
+  // dell'utente ("non deve scaricarli ad ogni accensione, solo se
+  // obsoleti"). Chiamata SOLO da onEnter() (non da prepare(), che tick()
+  // richiama ad ogni giro anche a pannello chiuso) - updateTleNow() resta
+  // sincrona/bloccante per qualche secondo (vedi nota in sat_core.h e nel
+  // .ino): deliberatamente NON fatta scattare in sottofondo mentre l'utente
+  // sta usando un altro pannello, dove un blocco improvviso senza causa
+  // visibile sarebbe anche piu' fastidioso del bottone manuale. Un SOLO
+  // tentativo per sessione (autoTleChecked_), non ad ogni apertura del
+  // pannello. *** Ancora bloccante quando scatta: non e' la soluzione al
+  // touch lento segnalato, solo evita i download inutili ad ogni
+  // accensione quando i TLE sono gia' freschi. ***
+  void maybeAutoUpdateTle() {
+    if (autoTleChecked_) return;
+    if (!satcore::clockSet() || !WifiMgr::isConnected()) return; // ritenta al prossimo prepare()
+    autoTleChecked_ = true; // un solo tentativo per sessione, riuscito o no
+    if (!tleIsStale()) return;
+    statusMsg_ = satcore::updateTleNow();
+    statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
+  }
+
+  // "Obsoleto" = manca del tutto (mai scaricato, SD vuota) o piu' vecchio
+  // della soglia, per almeno un satellite reale (demo escluso).
+  bool tleIsStale() const {
+    constexpr float kMaxAgeDays = 3.0f;
+    for (int i = 0; i < satcore::nSats(); i++) {
+      if (satcore::sats()[i].norad == DEMO_NORAD) continue;
+      if (!satcore::sats()[i].hasTle) return true;
+      if (satcore::tleAgeDays(i) > kMaxAgeDays) return true;
+    }
+    return false;
+  }
+
   void onEnter() override {
     lastLoc_ = "\x01";   // forza applyQth() all'ingresso, come prima
     prepare();
+    maybeAutoUpdateTle();   // v1.99: solo qui, mai in sottofondo da tick() - vedi commento sopra
     espnow_loop_rotor_init();   // idempotente: aggancia un pairing salvato (v0.81)
     rotornow::setScreenActive(true);
+    if (!favLoaded_) { favOnly_ = cfg_.satFavOnly; favLoaded_ = true; }   // v2.04
   }
   void onExit() override { rotornow::setScreenActive(false); }
 
@@ -150,7 +192,8 @@ public:
       statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
       return;
     }
-    if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; return; }
+    if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; cfg_.satFavOnly = favOnly_; configSave(cfg_); return; }   // v2.04
+    if (panelIdxRadar_ >= 0 && UI::hit(x, y, radarBtn_)) { PanelNav::requestSwitch(panelIdxRadar_); return; }
     if (UI::hit(x, y, selector_)) { dropdownOpen_ = passCount_ > 0; return; }
 
     if (!satSelected_ || !satcore::trkPassOk()) return;
@@ -203,13 +246,16 @@ private:
   Icom705Link *radio_;
   LogPanel *logPanel_;
   int panelIdxLog_;
+  int panelIdxRadar_ = -1;   // v1.99
   bool inited_ = false;
   String lastLoc_ = "\x01";   // v1.90: ultimo locatore/quota applicati (prepare())
   int lastAlt_ = -32768;
   uint32_t lastAutoPred_ = 0;    // v1.90: epoca dell'ultima ricerca automatica
   unsigned long lastClockCheckMs_ = 0;
+  bool autoTleChecked_ = false;  // v1.99: un solo tentativo di auto-aggiornamento TLE per sessione
 
   bool favOnly_ = false;
+  bool favLoaded_ = false;   // v2.04: favOnly_ caricato da OlrConfig una volta sola
   bool satSelected_ = false;
   bool dropdownOpen_ = false;
   String statusMsg_;
@@ -222,7 +268,7 @@ private:
 
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
-  Rect hdr_, searchBtn_, tleBtn_, favBtn_, selector_, ddList_;
+  Rect hdr_, searchBtn_, tleBtn_, favBtn_, radarBtn_, selector_, ddList_;
   Rect dataCard_, polarCard_, rotorCard_, dopplerCard_, logCard_;
   int statusX_ = 0, statusY_ = 0;
   // righe toccabili dentro le card (ricalcolate ad ogni layout(), come dentro Loop/Rotore)
@@ -236,10 +282,11 @@ private:
     const int M = 16;
 
     hdr_ = {M, M, w - 2 * M, 56};
-    int bw1 = 150, bw2 = 170, bw3 = 170, gap = 10;
+    int bw1 = 150, bw2 = 170, bw3 = 170, bw4 = 130, gap = 10;
     searchBtn_ = {hdr_.x + hdr_.w - bw1, hdr_.y + 8, bw1, 40};
     tleBtn_    = {searchBtn_.x - gap - bw2, hdr_.y + 8, bw2, 40};
     favBtn_    = {tleBtn_.x - gap - bw3, hdr_.y + 8, bw3, 40};
+    radarBtn_  = {favBtn_.x - gap - bw4, hdr_.y + 8, bw4, 40};   // v1.99: "Radar" (ex voce propria nel menu)
     statusX_ = hdr_.x + 16; statusY_ = hdr_.y + hdr_.h + 2;
 
     int selY = hdr_.y + hdr_.h + 22;
@@ -287,6 +334,7 @@ private:
     UI::button(canvas, favBtn_, favOnly_ ? "Solo preferiti: SI" : "Solo preferiti: NO",
                favOnly_ ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
     UI::button(canvas, tleBtn_, "Aggiorna TLE", UI::Btn::SECONDARY);
+    if (panelIdxRadar_ >= 0) UI::button(canvas, radarBtn_, "Radar", UI::Btn::SECONDARY);
     UI::button(canvas, searchBtn_,
                satcore::predRunning() ? (String("Ricerca ") + satcore::predProgress() + "%") : "Cerca passaggi",
                satcore::predRunning() ? UI::Btn::WARN : UI::Btn::PRIMARY);

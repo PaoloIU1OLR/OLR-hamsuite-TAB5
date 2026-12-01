@@ -1,8 +1,62 @@
-// panel_cw.h - CW Trainer (metodo Koch: ascolta caratteri CW generati dal
-// Tab5 e scrivi quello che hai sentito) e CW Assist (decodifica CW
-// dall'audio, PORTATA dalla OLR Suite Cardputer v2.8 - cw_decoder.h e'
-// lo stesso motore cwdecoder.h, identico; cw_assist_audio.h e' la
-// sorgente audio, WiFi dall'IC-705 o microfono del Tab5).
+// panel_cw.h - CW Trainer (ascolta caratteri CW generati dal Tab5 e scrivi
+// quello che hai sentito) e CW Assist (decodifica CW dall'audio, PORTATA
+// dalla OLR Suite Cardputer v2.8 - cw_decoder.h e' lo stesso motore
+// cwdecoder.h, identico; cw_assist_audio.h e' la sorgente audio, WiFi
+// dall'IC-705 o microfono del Tab5).
+//
+// v1.97: Trainer RIALLINEATO alle modalita'/impostazioni della Cardputer
+// v2.8 (richiesta esplicita dell'utente, 30/11/2026: "guarda le modalita
+// e impostazioni che abbiamo su cardputer e ribaltiamole qui"):
+// - 4 modalita' (prima solo Koch): Caratteri (Standard), Gruppi-5,
+//   Nominativi, Koch - stessa logica di generazione di OLR_Suite_v2.8.ino
+//   (selectNewTarget(), righe ~11020-11060), semplificata per il Tab5
+//   (nessuno spazio tra i gruppi, confrontato comunque senza spazi come
+//   fa normalizeAnswer() sulla Cardputer).
+// - Velocita' effettiva/spaziatura Farnsworth (effWpm_, prima assente -
+//   solo la velocita' dei caratteri era regolabile): stessa formula di
+//   playMorseCore() sulla Cardputer (righe ~10428-10436), col vincolo
+//   Koch (gap allargato, caratteri comunque veloci) replicato identico.
+// - Regolazione volume (volume_, 20..255): prima il Trainer non chiamava
+//   MAI M5.Speaker.setVolume() - suonava al volume di default
+//   (probabilmente basso), da cui la segnalazione "audio molto molto
+//   basso". Ora richiamato prima di ogni sequenza, come curVol() fa
+//   sulla Cardputer.
+// - Categorie di caratteri (Lettere/Numeri/Punteggiatura/Abbreviazioni)
+//   per le modalita' Caratteri e Gruppi-5, stesso elenco di
+//   trainingItems[] della Cardputer (righe ~412-431).
+// - Nominativi: prefisso + cifra + 2-3 lettere, come selectNewTarget()
+//   modalita' Callsign - lista prefissi SEMPLIFICATA (piatta, senza i
+//   pesi per continente di pickCallPrefix(), non essenziali per
+//   l'allenamento all'ascolto).
+// - NON portato (deliberatamente, fuori scopo "ascolto"): TX/paddle/
+//   keyer (keyMode/keySwap/keyDitPin/keyDahPin - serve hardware paddle
+//   non presente sul Tab5), tono/attesa iniziale/durata sessione/
+//   auto-velocita'/prefisso VVV (si puo' aggiungere in seguito se
+//   richiesto).
+//
+// v1.98 (CW, 30/11/2026): aggiunta "Caratteri custom" - mancava rispetto
+// alla Cardputer (richiesta esplicita dell'utente: "verifica ed integra").
+// PORTATO da customCharsString/useCustomChars/handleCustomInput() della
+// Cardputer (OLR_Suite_v2.8.ino, righe ~10286-10366 e ~11034-11036): una
+// lista libera di caratteri/cifre (max 20, tutto maiuscolo) che l'utente
+// digita, con un interruttore ON/OFF; quando attiva, selectNewTarget()
+// pesca SEMPRE un carattere a caso da quella lista invece che dalla
+// categoria/gruppo/nominativo della modalita' corrente - stessa priorita'
+// della Cardputer (vince su Caratteri/Gruppi-5/Nominativi, MAI su Koch,
+// che ha sempre il proprio set fisso). Qui non c'e' un menu a parte come
+// sulla Cardputer (K_UP/K_DN + INVIO): tocco diretto del campo testo nella
+// schermata Trainer, stesso editing a riquadro di "Cosa hai sentito?".
+// Non persistito su SD (come charWpm_/volume_/mode_, gia' cosi' prima):
+// si azzera a un nuovo avvio - DIVENTATO persistito in v2.04, vedi sotto.
+//
+// v2.04 (30/11/2026): su richiesta esplicita dell'utente ("ogni valore che
+// imposto in qualsiasi schermata deve memorizzarsi e devo ritrovarlo al
+// riavvio") - modo, livello Koch, velocita' carattere/effettiva, volume,
+// categorie attive e lo stato/lista "caratteri custom" ora si caricano da
+// OlrConfig al primo onEnter() di questo pannello (una volta sola: cfgLoaded_)
+// e si salvano su SD (configSave()) subito dopo ogni modifica, con le stesse
+// chiavi SD di config.h/config.cpp (CWMODE/CWKOCH/CWWPM/CWEFFWPM/CWVOL/
+// CWCATS/CWCUSTOMON/CWCUSTOM).
 //
 // *** Cosa NON e' stato portato da cwassist.h (volutamente, per restare
 // nello scopo "assistenza all'ascolto", non "operare la radio da qui") ***
@@ -16,6 +70,7 @@
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../config.h"
 #include "../text_input.h"
 #include "../cw_decoder.h"
 #include "../cw_assist_audio.h"
@@ -23,16 +78,28 @@
 #include <M5Unified.h>
 #include <string.h>
 
+enum class CwMode : uint8_t { Standard, Groups5, Callsigns, Koch };
+
 class CwPanel : public Panel {
 public:
-  explicit CwPanel(Icom705Link *radio = nullptr) : radio_(radio) {}
+  // v2.04: + OlrConfig&, per caricare/salvare le impostazioni del Trainer.
+  CwPanel(OlrConfig &cfg, Icom705Link *radio = nullptr) : cfg_(cfg), radio_(radio) {}
 
   const char *name() const override { return "CW Trainer / CW Assist"; }
 
-  void onEnter() override {}
+  // v2.04: le impostazioni si caricano una volta sola (cfgLoaded_), non ad
+  // ogni onEnter() - altrimenti una modifica appena fatta e subito salvata
+  // verrebbe comunque rispettata (si ricaricherebbe lo stesso valore), ma
+  // e' piu' chiaro cosi': "carica allo start del pannello, poi vive in RAM
+  // e si salva ad ogni tocco che cambia qualcosa".
+  void onEnter() override {
+    if (!cfgLoaded_) { loadFromCfg(); cfgLoaded_ = true; }
+  }
   void onExit() override {
-    if (editing_) TextInput::setTextEntryMode(false);
+    if (editing_ || customEditing_) TextInput::setTextEntryMode(false);
     editing_ = false;
+    customEditing_ = false;   // v1.98
+    autoNextPending_ = false;   // v2.1x: si esce dal pannello, niente auto-continua in sospeso al rientro
     if (cwassist::isRunning()) { cwassist::stop(); assistOn_ = false; }
   }
 
@@ -42,28 +109,52 @@ public:
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("CW Trainer / CW Assist", 20, 20);
 
-    drawTab(canvas, 0, "Trainer (Koch)", tabTrainerX_);
+    drawTab(canvas, 0, "Trainer", tabTrainerX_);
     drawTab(canvas, 1, "Assist", tabAssistX_);
+    drawTab(canvas, 2, "TX (paddle)", tabTxX_);
+    drawTab(canvas, 3, "Impostazioni", tabSettingsX_);
 
-    if (tab_ == 0) drawTrainer(canvas); else drawAssist(canvas);
+    // v2.1x: il tasto fisico del paddle va letto ad ogni frame mentre la
+    // scheda TX e' a schermo, non solo sul tocco - vedi keyerTick(). Se si
+    // cambia scheda mentre si sta tenendo premuto il paddle, keying_ resta
+    // "vero" fino al prossimo rilascio: innocuo (il tono si ferma comunque
+    // al rilascio), ma si esce dalla TX solo quando il paddle e' libero per
+    // evitare di lasciare un tono acceso a schermo cambiato.
+    if (tab_ == 0) drawTrainer(canvas);
+    else if (tab_ == 1) drawAssist(canvas);
+    else if (tab_ == 2) drawTx(canvas);
+    else drawSettings(canvas);
   }
 
   void onTouch(int x, int y) override {
     if (hit(x, y, tabTrainerX_, tabY_, tabW_, tabH_)) { tab_ = 0; return; }
     if (hit(x, y, tabAssistX_, tabY_, tabW_, tabH_)) { tab_ = 1; return; }
+    if (hit(x, y, tabTxX_, tabY_, tabW_, tabH_)) { tab_ = 2; return; }
+    if (hit(x, y, tabSettingsX_, tabY_, tabW_, tabH_)) { tab_ = 3; return; }
     if (tab_ == 0) { onTouchTrainer(x, y); return; }
-    onTouchAssist(x, y);
+    if (tab_ == 1) { onTouchAssist(x, y); return; }
+    if (tab_ == 2) { onTouchTx(x, y); return; }
+    onTouchSettings(x, y);
   }
 
+  // v2.1x: semplificata - le impostazioni (velocita'/volume/modo/categorie/
+  // custom/durata/auto-velocita'/keyer) sono ora tutte nella scheda
+  // "Impostazioni" (vedi onTouchSettings()), per lasciare qui solo il
+  // percorso di allenamento vero e proprio (Ascolta/risposta/Verifica) -
+  // richiesta dell'utente per evitare che questa schermata torni affollata.
   void onTouchTrainer(int x, int y) {
-    if (hit(x, y, listenX_, listenY_, btnW_, btnH_)) { playSequence(); return; }
+    if (hit(x, y, listenX_, listenY_, btnW_, btnH_)) {
+      startOrReplaySequence();
+      return;
+    }
     if (hit(x, y, answerX_, answerY_, 400, 44)) {
-      if (!editing_) { editing_ = true; buf_ = ""; TextInput::setTextEntryMode(true); }
+      if (!editing_) {
+        if (customEditing_) { customEditing_ = false; TextInput::setTextEntryMode(false); }   // v1.98: un editing alla volta
+        editing_ = true; buf_ = ""; TextInput::setTextEntryMode(true);
+      }
       return;
     }
     if (hit(x, y, checkX_, checkY_, btnW_, btnH_)) { checkAnswer(); return; }
-    if (hit(x, y, wpmMinusX_, wpmY_, 50, 40)) { wpm_ = max(5, wpm_ - 1); return; }
-    if (hit(x, y, wpmPlusX_, wpmY_, 50, 40)) { wpm_ = min(30, wpm_ + 1); return; }
   }
 
   void onTouchAssist(int x, int y) {
@@ -76,7 +167,58 @@ public:
     if (hit(x, y, aClearX_, y2, 140, 40)) { assistText_ = ""; return; }
   }
 
+  // v2.1x: scheda TX (paddle) - solo il tasto "Cancella" del testo
+  // decodificato; il keyer vero e proprio si legge dall'hardware ad ogni
+  // frame (keyerTick(), chiamato da drawTx()), non dal tocco.
+  void onTouchTx(int x, int y) {
+    if (hit(x, y, txClearX_, txClearY_, txClearW_, txClearH_)) { txBuf_ = ""; txCur_ = ""; return; }
+  }
+
+  // v2.1x: scheda Impostazioni - tutto cio' che prima stava nella Trainer
+  // (vedi commento su onTouchTrainer()), piu' durata/auto-velocita'/keyer.
+  void onTouchSettings(int x, int y) {
+    if (hit(x, y, modeX_, modeRowY_, 240, 40)) { cycleMode(); saveToCfg(); return; }
+    // categorie (solo Caratteri/Gruppi-5)
+    if (mode_ == CwMode::Standard || mode_ == CwMode::Groups5) {
+      int catX[4] = {catChip0X_, catChip1X_, catChip2X_, catChip3X_};
+      for (int c = 0; c < 4; c++) {
+        if (hit(x, y, catX[c], catRowY_, catChipW_, 40)) { catEnabled_[c] = !catEnabled_[c]; saveToCfg(); return; }
+      }
+    }
+    // riga velocita': carattere (sx) e spaziatura/Farnsworth (dx)
+    if (hit(x, y, wpmMinusX_, wpmY_, 50, 40)) { charWpm_ = constrain(charWpm_ - 1, 5, 40); if (effWpm_ > charWpm_) effWpm_ = charWpm_; saveToCfg(); return; }
+    if (hit(x, y, wpmPlusX_, wpmY_, 50, 40)) { charWpm_ = constrain(charWpm_ + 1, 5, 40); saveToCfg(); return; }
+    if (hit(x, y, effMinusX_, wpmY_, 50, 40)) { effWpm_ = constrain(effWpm_ - 1, 5, charWpm_); saveToCfg(); return; }
+    if (hit(x, y, effPlusX_, wpmY_, 50, 40)) { effWpm_ = constrain(effWpm_ + 1, 5, charWpm_); saveToCfg(); return; }
+    // riga volume (sx) e durata sessione (dx)
+    if (hit(x, y, volMinusX_, volRowY_, 50, 40)) { volume_ = constrain(volume_ - 15, 20, 255); saveToCfg(); return; }
+    if (hit(x, y, volPlusX_, volRowY_, 50, 40)) { volume_ = constrain(volume_ + 15, 20, 255); saveToCfg(); return; }
+    if (hit(x, y, durMinusX_, volRowY_, 50, 40)) { durationSec_ = constrain(durationSec_ - 10, 30, 600); saveToCfg(); return; }
+    if (hit(x, y, durPlusX_, volRowY_, 50, 40)) { durationSec_ = constrain(durationSec_ + 10, 30, 600); saveToCfg(); return; }
+    // riga 2: auto-velocita' (sx), modo keyer (centro), inverti paddle (dx)
+    if (hit(x, y, autoSpdX_, settRow2Y_, autoSpdW_, 40)) { autoSpeed_ = !autoSpeed_; saveToCfg(); return; }
+    if (hit(x, y, keyModeX_, settRow2Y_, keyModeW_, 40)) { keyMode_ = (keyMode_ + 1) % 3; saveToCfg(); return; }
+    if (hit(x, y, keySwapX_, settRow2Y_, keySwapW_, 40)) { keySwap_ = !keySwap_; saveToCfg(); return; }
+    // v1.98: "Caratteri custom" - PORTATO dalla Cardputer, vedi commento in
+    // testa al file. Mai per Koch (ha sempre il proprio set fisso).
+    if (mode_ != CwMode::Koch) {
+      if (hit(x, y, customToggleX_, customRowY_, customToggleW_, 40)) {
+        useCustomChars_ = !useCustomChars_ && customChars_.length() > 0;   // come Cardputer: ON solo se la lista non e' vuota
+        saveToCfg();
+        return;
+      }
+      if (hit(x, y, customFieldX_, customRowY_, customFieldW_, 40)) {
+        if (!customEditing_) {
+          if (editing_) { editing_ = false; TextInput::setTextEntryMode(false); }
+          customEditing_ = true; customBuf_ = customChars_; TextInput::setTextEntryMode(true);
+        }
+        return;
+      }
+    }
+  }
+
   void onKey(const KeyEvent &ev) override {
+    if (customEditing_) { onKeyCustom(ev); return; }   // v1.98
     if (!editing_) return;
     switch (ev.action) {
       case KeyAction::Enter: checkAnswer(); break;
@@ -89,16 +231,104 @@ public:
     }
   }
 
+  // v1.98: editing del campo "Caratteri custom" - stesso schema di
+  // handleCustomInput() sulla Cardputer (solo alfanumerici, max 20,
+  // sempre maiuscolo, INVIO salva e attiva se non vuoto).
+  void onKeyCustom(const KeyEvent &ev) {
+    switch (ev.action) {
+      case KeyAction::Enter:
+        customChars_ = customBuf_;
+        customEditing_ = false;
+        TextInput::setTextEntryMode(false);
+        useCustomChars_ = customChars_.length() > 0;
+        saveToCfg();   // v2.04
+        break;
+      case KeyAction::Esc:
+        customEditing_ = false;
+        TextInput::setTextEntryMode(false);
+        break;
+      case KeyAction::Backspace:
+        if (customBuf_.length() > 0) customBuf_.remove(customBuf_.length() - 1);
+        break;
+      case KeyAction::Char: {
+        char c = (char) toupper(ev.ch);
+        if (isalnum((unsigned char) c) && customBuf_.length() < 20) customBuf_ += c;
+        break;
+      }
+      default: break;
+    }
+  }
+
 private:
+  OlrConfig &cfg_;          // v2.04
+  bool cfgLoaded_ = false;  // v2.04: carica le impostazioni dal primo onEnter(), una volta sola
   int tab_ = 0;
+
+  // ---- Trainer
+  CwMode mode_ = CwMode::Koch;
   int kochLevel_ = 2; // numero di caratteri attivi nel set Koch
-  int wpm_ = 15;
+  int charWpm_ = 20;  // v1.97: velocita' dei caratteri (prima "wpm_")
+  int effWpm_ = 10;   // v1.97: velocita' effettiva/Farnsworth (NUOVO)
+  int volume_ = 200;  // v1.97: volume altoparlante, 20..255 (NUOVO)
+  bool catEnabled_[4] = {true, true, false, false}; // Lettere, Numeri, Punteggiatura, Abbreviazioni
+  // v1.98: "Caratteri custom" - PORTATO da customCharsString/useCustomChars
+  // della Cardputer. Quando attivo (e non vuoto) sostituisce la selezione
+  // casuale di Caratteri/Gruppi-5/Nominativi; mai per Koch.
+  bool useCustomChars_ = false;
+  String customChars_;        // max 20 caratteri alfanumerici, maiuscolo
+  bool customEditing_ = false;
+  String customBuf_;
   String sequence_;
   bool editing_ = false;
   String buf_;
   bool resultShown_ = false;
   bool lastCorrect_ = false;
   int streak_ = 0;
+  // v2.1x: "esercizio continuo" (replica del loop PH_LISTEN/PH_INPUT della
+  // Cardputer, vedi checkAnswer()) - invece del delay() bloccante della
+  // Cardputer (che qui fermerebbe anche la lettura touch di tutto il resto
+  // dell'interfaccia, cosa che questo fork RTOS cerca apposta di evitare),
+  // si programma il prossimo giro con un timestamp controllato ad ogni
+  // draw(): il feedback resta visibile per la stessa durata, ma senza
+  // bloccare il loop().
+  bool autoNextPending_ = false;
+  unsigned long autoNextAtMs_ = 0;
+
+  // v2.1x: sessione a tempo + auto-velocita' - PORTATO da durationSec/
+  // sessionStartTime/autoSpeed/streakCorrect/wrongStreak/sessChar/sessEff
+  // della Cardputer (startTraining()/submitAnswer(), vedi checkAnswer()):
+  // sessChar_/sessEff_ sono la velocita' EFFETTIVA della sessione in corso
+  // (parte uguale a charWpm_/effWpm_, sale/scende con l'auto-velocita' se
+  // attiva), sessBaseChar_/sessBaseEff_ restano fissi alla velocita' di
+  // partenza per calcolare lo scarto. streakCorrect_/wrongStreak_ sono
+  // indipendenti da streak_ (quello serve solo al livello Koch, invariato).
+  bool autoSpeed_ = false;
+  int durationSec_ = 60;
+  bool sessionActive_ = false;
+  unsigned long sessionStartMs_ = 0;
+  int sessCorrect_ = 0, sessWrong_ = 0;
+  int sessBaseChar_ = 0, sessBaseEff_ = 0, sessChar_ = 0, sessEff_ = 0, sessPeak_ = 0;
+  int streakCorrect_ = 0, wrongStreak_ = 0;
+
+  // v2.1x: keyer CW per paddle esterno collegato alla Grove (G53=punto,
+  // G54=linea) - PORTATO da readPad()/sendEl()/il ciclo iambic di
+  // runTxSession() della Cardputer (OLR_Suite_v2.8.ino righe ~10682-10900),
+  // vedi keyerTick()/sendTxElement(). Usato dalla scheda TX (tab_==2): un
+  // oscillatore di pratica (sidetone) per allenarsi ad inviare CW col
+  // proprio paddle - non invia nulla via CAT/radio (vedi nota in testa al
+  // file sul perche' il TX "vero" non e' stato portato).
+  static constexpr int keyDitPin_ = 53;   // Grove G53 - punto
+  static constexpr int keyDahPin_ = 54;   // Grove G54 - linea
+  bool keyPinsReady_ = false;
+  uint8_t keyMode_ = 0;      // 0 iambic B, 1 iambic A, 2 tasto verticale
+  bool keySwap_ = false;     // inverte punto/linea (mancini)
+  bool memDit_ = false, memDah_ = false;
+  bool vertKeyDown_ = false;
+  unsigned long vertKeyT0_ = 0;
+  bool keying_ = false;              // v2.1x: per l'indicatore "ON AIR" (letto dal frame successivo)
+  String txCur_;                     // punti/linee della lettera in corso di invio
+  String txBuf_;                     // testo decodificato di questa sessione TX
+  unsigned long txLastElEndMs_ = 0;  // per segmentare lettere/parole dal silenzio
 
   // ---- CW Assist
   Icom705Link *radio_;
@@ -120,13 +350,71 @@ private:
   // Ordine classico del metodo Koch (si aggiunge un carattere alla volta)
   static constexpr const char *kKochOrder = "KMRSUAPTLOWI.NJEF0YV,G5/Q9ZH38B?427C1D6X";
 
+  // v1.97: elenco caratteri/gruppi per le modalita' Caratteri/Gruppi-5,
+  // stesso elenco di trainingItems[] della Cardputer v2.8 (senza i campi
+  // non usati qui). isWord=true per le abbreviazioni (escluse dai Gruppi-5,
+  // come !trainingItems[i].isWord sulla Cardputer).
+  struct CwItem { const char *text; bool isWord; uint8_t cat; };
+  static constexpr CwItem kItems[] = {
+    {"A", false, 0}, {"B", false, 0}, {"C", false, 0}, {"D", false, 0}, {"E", false, 0},
+    {"F", false, 0}, {"G", false, 0}, {"H", false, 0}, {"I", false, 0}, {"J", false, 0},
+    {"K", false, 0}, {"L", false, 0}, {"M", false, 0}, {"N", false, 0}, {"O", false, 0},
+    {"P", false, 0}, {"Q", false, 0}, {"R", false, 0}, {"S", false, 0}, {"T", false, 0},
+    {"U", false, 0}, {"V", false, 0}, {"W", false, 0}, {"X", false, 0}, {"Y", false, 0}, {"Z", false, 0},
+    {"0", false, 1}, {"1", false, 1}, {"2", false, 1}, {"3", false, 1}, {"4", false, 1},
+    {"5", false, 1}, {"6", false, 1}, {"7", false, 1}, {"8", false, 1}, {"9", false, 1},
+    {".", false, 2}, {"?", false, 2},
+    {"GM", true, 3}, {"GA", true, 3}, {"TU", true, 3}, {"DE", true, 3}, {"QSO", true, 3}, {"QRP", true, 3},
+  };
+  static constexpr int kItemCount = sizeof(kItems) / sizeof(kItems[0]);
+
+  // v1.97: prefissi nominativi (lista piatta, senza i pesi per continente
+  // di pickCallPrefix() sulla Cardputer - non essenziali per l'ascolto)
+  static constexpr const char *kCallPrefixes[] = {
+    "IU", "IK", "IZ", "DL", "F", "EA", "G", "ON", "OH", "K", "W", "VK", "JA", "PY", "ZS"
+  };
+  static constexpr int kCallPrefixCount = sizeof(kCallPrefixes) / sizeof(kCallPrefixes[0]);
+
   static constexpr int tabY_ = 60, tabH_ = 40, tabW_ = 220;
   static constexpr int tabTrainerX_ = 20;
   static constexpr int tabAssistX_ = 250;
+  static constexpr int tabTxX_ = 480;          // v2.1x: nuova scheda TX (paddle)
+  static constexpr int tabSettingsX_ = 710;    // v2.1x: nuova scheda Impostazioni
+
+  // ---- Trainer: solo il percorso di allenamento (v2.1x) ----
   static constexpr int listenX_ = 20, listenY_ = 140, btnW_ = 160, btnH_ = 48;
-  static constexpr int answerX_ = 20, answerY_ = 220;
-  static constexpr int checkX_ = 440, checkY_ = 220;
-  static constexpr int wpmMinusX_ = 20, wpmPlusX_ = 180, wpmY_ = 300;
+  static constexpr int answerX_ = 20, answerY_ = 240;
+  static constexpr int checkX_ = 440, checkY_ = 240;
+  static constexpr int resultY_ = 320;         // v2.1x: molto piu' su - niente piu' righe sotto in questa scheda
+
+  // ---- Impostazioni (v2.1x: tutto cio' che prima stava nella Trainer, piu'
+  // durata/auto-velocita'/keyer - spostato qui apposta per lasciare la
+  // Trainer snella, richiesta esplicita dell'utente). Ogni etichetta usa un
+  // offset "-28" e ogni riga ha almeno 12px di margine libero da quella
+  // sopra, stessa disciplina della correzione overlap precedente.
+  static constexpr int modeRowY_ = 110;
+  static constexpr int modeX_ = 20;
+  static constexpr int catRowY_ = 180, catChipW_ = 190;
+  static constexpr int catChip0X_ = 20, catChip1X_ = 230, catChip2X_ = 440, catChip3X_ = 650;
+  static constexpr int wpmY_ = 260;
+  static constexpr int wpmMinusX_ = 20, wpmPlusX_ = 180;          // vel. carattere
+  static constexpr int effMinusX_ = 400, effPlusX_ = 560;          // v1.97: spaziatura
+  static constexpr int volRowY_ = 340;
+  static constexpr int volMinusX_ = 20, volPlusX_ = 180;           // volume
+  static constexpr int durMinusX_ = 400, durPlusX_ = 560;          // v2.1x: durata sessione (s)
+  static constexpr int settRow2Y_ = 420;
+  static constexpr int autoSpdX_ = 20, autoSpdW_ = 260;            // v2.1x: auto-velocita' ON/OFF
+  static constexpr int keyModeX_ = 320, keyModeW_ = 260;           // v2.1x: modo keyer paddle (ciclico)
+  static constexpr int keySwapX_ = 620, keySwapW_ = 220;           // v2.1x: inverti paddle
+  // v1.98: riga "Caratteri custom" - mai per Koch.
+  static constexpr int customRowY_ = 500;
+  static constexpr int customToggleX_ = 20, customToggleW_ = 220;
+  static constexpr int customFieldX_ = 260, customFieldW_ = 420;
+
+  // ---- TX (paddle) - v2.1x: nuova scheda
+  static constexpr int txOnAirX_ = 20, txOnAirY_ = 110, txOnAirW_ = 200, txOnAirH_ = 60;
+  static constexpr int txClearX_ = 20, txClearY_ = 190, txClearW_ = 200, txClearH_ = 44;
+  static constexpr int txTextY_ = 270;
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -140,12 +428,70 @@ private:
     canvas.drawString(label, x + 14, tabY_ + 10);
   }
 
+  const char *modeLabel() const {
+    switch (mode_) {
+      case CwMode::Standard:  return "Modo: Caratteri";
+      case CwMode::Groups5:   return "Modo: Gruppi-5";
+      case CwMode::Callsigns: return "Modo: Nominativi";
+      case CwMode::Koch:
+      default:                return "Modo: Koch";
+    }
+  }
+
+  void cycleMode() {
+    switch (mode_) {
+      case CwMode::Standard:  mode_ = CwMode::Groups5;   break;
+      case CwMode::Groups5:   mode_ = CwMode::Callsigns; break;
+      case CwMode::Callsigns: mode_ = CwMode::Koch;      break;
+      case CwMode::Koch:
+      default:                mode_ = CwMode::Standard;  break;
+    }
+    resultShown_ = false;
+  }
+
+  // v2.1x: semplificata al solo percorso di allenamento (Ascolta/risposta/
+  // Verifica/risultato) - velocita'/volume/modo/categorie/custom/durata/
+  // auto-velocita'/keyer sono ora nella scheda "Impostazioni"
+  // (drawSettings()), su richiesta esplicita dell'utente per non far
+  // tornare affollata questa schermata.
   void drawTrainer(M5Canvas &canvas) {
+    // v2.1x: controllato ad ogni frame mentre la scheda Trainer e' a schermo -
+    // vedi checkAnswer()/autoNextPending_. Appena scade la pausa di feedback,
+    // parte da sola la prossima sequenza (esercizio continuo).
+    if (autoNextPending_ && (long) (millis() - autoNextAtMs_) >= 0) {
+      playSequence();
+    }
+    // v2.1x: fine sessione a tempo (durationSec_, PORTATO da runTraining()
+    // della Cardputer: "if (millis()-sessionStartTime >= durationSec*1000)").
+    if (sessionActive_ && millis() - sessionStartMs_ >= (unsigned long) durationSec_ * 1000UL) {
+      sessionActive_ = false;
+      autoNextPending_ = false;
+      if (editing_) { editing_ = false; TextInput::setTextEntryMode(false); }
+      resultShown_ = false;
+    }
+
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String info = "Livello Koch: " + String(kochLevel_) + " caratteri (" +
-                  String(kKochOrder).substring(0, kochLevel_) + ")  -  serie corrette di fila: " + String(streak_);
+    String info = String(modeLabel());
+    if (mode_ == CwMode::Koch)
+      info += "  -  livello: " + String(kochLevel_) + " caratteri (" + String(kKochOrder).substring(0, kochLevel_) + ")";
+    else if (useCustomChars_ && customChars_.length() > 0)
+      info += "  -  custom attivo: " + customChars_;   // v1.98
     canvas.drawString(info, 20, 100);
+
+    // v2.1x: seconda riga - stato sessione (durata/OK/ER/velocita'), PORTATO
+    // da drawTrainHeader() della Cardputer ("%d/%dWPM ... T:%lds OK:%d ER:%d").
+    String info2;
+    if (sessionActive_) {
+      long remain = (long) durationSec_ - (long) ((millis() - sessionStartMs_) / 1000);
+      if (remain < 0) remain = 0;
+      info2 = String(remain) + "s rimanenti  -  OK:" + String(sessCorrect_) + "  ER:" + String(sessWrong_) +
+              "  -  " + String(curChar()) + "/" + String(curEff()) + " WPM";
+      if (autoSpeed_) info2 += "  (auto)";
+    } else {
+      info2 = "Tocca Ascolta per iniziare una sessione di " + String(durationSec_) + "s  -  serie corrette di fila: " + String(streak_);
+    }
+    canvas.drawString(info2, 20, 122);
 
     canvas.fillRoundRect(listenX_, listenY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
@@ -154,7 +500,7 @@ private:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Cosa hai sentito?", answerX_, answerY_ - 24);
+    canvas.drawString("Cosa hai sentito?", answerX_, answerY_ - 28);
     canvas.setTextColor(editing_ ? Theme::COL_ACCENT : Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
     String shown = editing_ ? (buf_ + "_") : (buf_.length() ? buf_ : "(tocca per scrivere)");
@@ -164,23 +510,20 @@ private:
     canvas.setTextColor(Theme::COL_BG);
     canvas.drawString("Verifica", checkX_ + 24, checkY_ + 14);
 
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Velocita'", wpmMinusX_, wpmY_ - 24);
-    canvas.fillRoundRect(wpmMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
-    canvas.drawString("-", wpmMinusX_ + 20, wpmY_ + 10);
-    canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString(String(wpm_) + " WPM", wpmMinusX_ + 60, wpmY_ + 10);
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.fillRoundRect(wpmPlusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
-    canvas.drawString("+", wpmPlusX_ + 20, wpmY_ + 10);
-
     if (resultShown_) {
       canvas.setTextColor(lastCorrect_ ? Theme::COL_OK : Theme::COL_ERR);
       canvas.setTextSize(Theme::TXT_BODY);
       String msg = lastCorrect_ ? ("Corretto! Era: " + sequence_)
                                  : ("Non proprio: era " + sequence_ + ", hai scritto " + buf_);
-      canvas.drawString(msg, 20, 380);
+      canvas.drawString(msg, 20, resultY_);
+    } else if (!sessionActive_ && (sessCorrect_ > 0 || sessWrong_ > 0)) {
+      // v2.1x: riepilogo lasciato a schermo dopo la fine della sessione a
+      // tempo, finche' non se ne avvia una nuova (Ascolta) - PORTATO dalla
+      // schermata di report della Cardputer, semplificato a una riga.
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString("Sessione terminata: " + String(sessCorrect_) + " corrette, " + String(sessWrong_) +
+                         " errori, velocita' finale " + String(curChar()) + " WPM", 20, resultY_);
     }
   }
 
@@ -263,9 +606,321 @@ private:
     }
   }
 
+  static const char *keyModeLabel(uint8_t m) {
+    switch (m) {
+      case 0: return "Keyer: Iambic B";
+      case 1: return "Keyer: Iambic A";
+      default: return "Keyer: tasto verticale";
+    }
+  }
+
+  // v2.1x: scheda "Impostazioni" - raccoglie TUTTE le impostazioni CW
+  // (tono/velocita'/pausa/volume/categorie/custom/durata/auto-velocita'/
+  // keyer), prima sparse nella Trainer. Scelta fatta su richiesta esplicita
+  // dell'utente ("valuta se mettere queste impostazioni in una scheda
+  // dedicata..."): qui c'e' spazio per tutte senza rischiare le sovrapposizioni
+  // gia' corrette una volta sulla Trainer.
+  void drawSettings(M5Canvas &canvas) {
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Modo esercizio", modeX_, modeRowY_ - 28);
+    canvas.fillRoundRect(modeX_, modeRowY_, 240, 40, 8, Theme::COL_ACCENT_DIM);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(modeLabel(), modeX_ + 14, modeRowY_ + 10);
+
+    // categorie (solo Caratteri/Gruppi-5 - Koch e Nominativi hanno un set fisso)
+    if (mode_ == CwMode::Standard || mode_ == CwMode::Groups5) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString("Categorie (tocca per attivare/disattivare)", catChip0X_, catRowY_ - 28);
+      const char *catLabels[4] = {"Lettere", "Numeri", "Punteggiat.", "Abbreviaz."};
+      int catX[4] = {catChip0X_, catChip1X_, catChip2X_, catChip3X_};
+      for (int c = 0; c < 4; c++) {
+        canvas.fillRoundRect(catX[c], catRowY_, catChipW_, 40, 8, catEnabled_[c] ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+        canvas.setTextColor(catEnabled_[c] ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+        canvas.setTextSize(Theme::TXT_BODY);
+        canvas.drawString(catLabels[c], catX[c] + 10, catRowY_ + 10);
+      }
+    }
+
+    // riga velocita': carattere + spaziatura (Farnsworth)
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Vel. carattere", wpmMinusX_, wpmY_ - 28);
+    canvas.fillRoundRect(wpmMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("-", wpmMinusX_ + 20, wpmY_ + 10);
+    canvas.drawString(String(charWpm_) + " WPM", wpmMinusX_ + 60, wpmY_ + 10);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.fillRoundRect(wpmPlusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("+", wpmPlusX_ + 20, wpmY_ + 10);
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Spaziatura (eff.)", effMinusX_, wpmY_ - 28);
+    canvas.fillRoundRect(effMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("-", effMinusX_ + 20, wpmY_ + 10);
+    canvas.drawString(String(effWpm_) + " WPM", effMinusX_ + 60, wpmY_ + 10);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.fillRoundRect(effPlusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("+", effPlusX_ + 20, wpmY_ + 10);
+
+    // riga volume (sx) + durata sessione (dx)
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Volume", volMinusX_, volRowY_ - 28);
+    canvas.fillRoundRect(volMinusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("-", volMinusX_ + 20, volRowY_ + 10);
+    canvas.drawString(String(volume_), volMinusX_ + 60, volRowY_ + 10);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.fillRoundRect(volPlusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("+", volPlusX_ + 20, volRowY_ + 10);
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Durata esercizio (s)", durMinusX_, volRowY_ - 28);
+    canvas.fillRoundRect(durMinusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString("-", durMinusX_ + 20, volRowY_ + 10);
+    canvas.drawString(String(durationSec_) + "s", durMinusX_ + 60, volRowY_ + 10);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.fillRoundRect(durPlusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("+", durPlusX_ + 20, volRowY_ + 10);
+
+    // riga 2: auto-velocita' (sx), modo keyer (centro), inverti paddle (dx)
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Auto-velocita' (+2 WPM ogni 10 corrette, -1 ogni 2 errate)", autoSpdX_, settRow2Y_ - 28);
+    canvas.fillRoundRect(autoSpdX_, settRow2Y_, autoSpdW_, 40, 8, autoSpeed_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(autoSpeed_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(autoSpeed_ ? "Auto-vel.: ON" : "Auto-vel.: OFF", autoSpdX_ + 14, settRow2Y_ + 10);
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Paddle (scheda TX, Grove G53/G54)", keyModeX_, settRow2Y_ - 28);
+    canvas.fillRoundRect(keyModeX_, settRow2Y_, keyModeW_, 40, 8, Theme::COL_ACCENT_DIM);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(keyModeLabel(keyMode_), keyModeX_ + 14, settRow2Y_ + 10);
+
+    canvas.fillRoundRect(keySwapX_, settRow2Y_, keySwapW_, 40, 8, keySwap_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(keySwap_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.drawString(keySwap_ ? "Paddle: invertito" : "Paddle: normale", keySwapX_ + 10, settRow2Y_ + 10);
+
+    // v1.98: riga "Caratteri custom" - mai per Koch (set fisso proprio).
+    if (mode_ != CwMode::Koch) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString("Caratteri custom (se ON, sostituisce le scelte sopra)", customToggleX_, customRowY_ - 28);
+
+      bool can = customChars_.length() > 0;
+      canvas.fillRoundRect(customToggleX_, customRowY_, customToggleW_, 40, 8,
+                            useCustomChars_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(useCustomChars_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.drawString(useCustomChars_ ? "Custom: ON" : "Custom: OFF", customToggleX_ + 14, customRowY_ + 10);
+
+      canvas.fillRoundRect(customFieldX_, customRowY_, customFieldW_, 40, 8, Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(customEditing_ ? Theme::COL_ACCENT : (can ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
+      String shownC = customEditing_ ? (customBuf_ + "_") : (can ? customChars_ : "(tocca per digitare, es. KM59)");
+      canvas.drawString(shownC, customFieldX_ + 12, customRowY_ + 10);
+    }
+  }
+
+  // ====================================================================
+  // v2.1x: keyer CW per paddle esterno (Grove G53=punto/G54=linea) - nuova
+  // scheda "TX". PORTATO da readPad()/sendEl()/il ciclo iambic di
+  // runTxSession() della Cardputer (OLR_Suite_v2.8.ino righe ~10682-10900),
+  // ma riscritto come macchina a stati non bloccante controllata ad ogni
+  // frame (keyerTick(), chiamato da drawTx()) invece che con waitUntil()/
+  // delay() bloccanti - stesso principio di autoNextPending_ sopra, qui
+  // ancora piu' necessario: un delay() mentre si tiene premuto il paddle
+  // fermerebbe l'intera interfaccia touch per tutta la durata della
+  // pressione, non per i pochi ms di una pausa di feedback.
+  //
+  // *** Approssimazione dichiarata ***: la Cardputer campiona il paddle
+  // "opposto" con una granularita' di pochi ms dentro un ciclo bloccante
+  // dedicato; qui la lettura avviene una volta per frame (al ritmo di
+  // redraw del pannello, tipicamente ogni 30-50 ms). Il comportamento
+  // percepito (iambic A/B, tasto verticale, memoria dell'elemento opposto)
+  // e' lo stesso, ma la precisione del "a che preciso istante" la pressione
+  // opposta viene percepita e' quella della UI, non quella della Cardputer.
+  // ====================================================================
+
+  enum class KeyerState : uint8_t { Idle, Element, Gap };
+  KeyerState keyerState_ = KeyerState::Idle;
+  unsigned long keyerNextMs_ = 0;
+  bool keyerCurIsDah_ = false;
+
+  void keyerSetupPins() {
+    if (keyPinsReady_) return;
+    pinMode(keyDitPin_, INPUT_PULLUP);
+    pinMode(keyDahPin_, INPUT_PULLUP);
+    keyPinsReady_ = true;
+  }
+
+  // contatto chiuso = LOW (INPUT_PULLUP, come sulla Cardputer) - keySwap_
+  // inverte punto/linea per i mancini, PORTATO da readPad()/keySwap.
+  void readPaddle(bool &dit, bool &dah) {
+    bool rawDit = digitalRead(keyDitPin_) == LOW;
+    bool rawDah = digitalRead(keyDahPin_) == LOW;
+    dit = keySwap_ ? rawDah : rawDit;
+    dah = keySwap_ ? rawDit : rawDah;
+  }
+
+  static char decodeMorseChar(const String &pat) {
+    if (pat.length() == 0) return 0;
+    static const char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?/";
+    for (size_t i = 0; i < sizeof(kChars) - 1; i++) {
+      const char *p = morsePattern(kChars[i]);
+      if (p && pat == p) return kChars[i];
+    }
+    return '?';
+  }
+
+  // v2.1x: a esercizio concluso (silenzio sopra una soglia) la lettera/
+  // parola in corso viene chiusa e passata al testo decodificato - stesso
+  // ruolo di flushLetter() sulla Cardputer, qui molto semplificato (nessuna
+  // gestione prefissi/parole speciali, solo lettera-per-lettera).
+  void keyerFlushIfSilent(int unit) {
+    if (txCur_.length() == 0) return;
+    unsigned long silence = millis() - txLastElEndMs_;
+    if (silence < (unsigned long) (2 * unit)) return;
+    char c = decodeMorseChar(txCur_);
+    if (c) txBuf_ += c;
+    txCur_ = "";
+    if (silence > (unsigned long) (5 * unit) && txBuf_.length() && !txBuf_.endsWith(" "))
+      txBuf_ += " ";
+    if (txBuf_.length() > ASSIST_TEXT_MAX) txBuf_ = txBuf_.substring(txBuf_.length() - ASSIST_TEXT_MAX);
+  }
+
+  void keyerTick() {
+    keyerSetupPins();
+    int unit = 1200 / max(5, charWpm_);
+    unsigned long now = millis();
+    bool dit, dah;
+    readPaddle(dit, dah);
+
+    if (keyMode_ == 2) {
+      // ---- tasto verticale (straight key): PORTATO identico dal ramo
+      // keyMode==2 di runTxSession() - durata della pressione < 2 unita' =
+      // punto, altrimenti linea.
+      if (dit && !vertKeyDown_) {
+        vertKeyDown_ = true;
+        vertKeyT0_ = now;
+        keying_ = true;
+        M5.Speaker.tone(600, 150); // ri-innescato ad ogni tick finche' tenuto (vedi sotto)
+      } else if (dit && vertKeyDown_) {
+        M5.Speaker.tone(600, 150); // mantiene il tono acceso senza bloccare (niente delay())
+      } else if (!dit && vertKeyDown_) {
+        vertKeyDown_ = false;
+        keying_ = false;
+        M5.Speaker.stop();
+        unsigned long dur = now - vertKeyT0_;
+        txCur_ += (dur < (unsigned long) (2 * unit)) ? "." : "-";
+        txLastElEndMs_ = now;
+      }
+      keyerFlushIfSilent(unit);
+      return;
+    }
+
+    // ---- iambic (A=1, B=0): PORTATO da sendEl()/dal ciclo while(next) di
+    // runTxSession() - qui come macchina a stati avanzata un passo per
+    // frame invece che con waitUntil() bloccante.
+    switch (keyerState_) {
+      case KeyerState::Idle: {
+        keying_ = false;
+        if (dit) memDit_ = true;
+        if (dah) memDah_ = true;
+        bool wantDah;
+        if (memDit_ && memDah_) wantDah = !keyerCurIsDah_;        // squeeze: alterna
+        else if (memDah_) wantDah = true;
+        else if (memDit_) wantDah = false;
+        else { keyerFlushIfSilent(unit); return; }                // niente premuto: silenzio
+        keyerCurIsDah_ = wantDah;
+        memDit_ = false; memDah_ = false;
+        int dur = wantDah ? unit * 3 : unit;
+        M5.Speaker.tone(600, (uint32_t) (dur + 20)); // +20ms di margine, ri-innescato comunque sotto se serve
+        keying_ = true;
+        txCur_ += wantDah ? "-" : ".";
+        keyerState_ = KeyerState::Element;
+        keyerNextMs_ = now + dur;
+        break;
+      }
+      case KeyerState::Element: {
+        // v2.1x: Iambic B campiona anche DURANTE l'elemento (come
+        // waitUntil(..., keyMode==0) sulla Cardputer) - qui, per
+        // approssimazione dichiarata sopra, la lettura e' comunque solo
+        // una volta per frame, ma gia' copre il caso "tocco rapido durante
+        // il tono" richiesto dalla differenza Iambic A/B.
+        if (keyMode_ == 0) {
+          if (!keyerCurIsDah_ && dah) memDah_ = true;
+          if (keyerCurIsDah_ && dit) memDit_ = true;
+        }
+        if ((long) (now - keyerNextMs_) >= 0) {
+          M5.Speaker.stop();
+          keying_ = false;
+          txLastElEndMs_ = now;
+          keyerState_ = KeyerState::Gap;
+          keyerNextMs_ = now + unit; // pausa tra elementi, sempre 1 unita'
+        }
+        break;
+      }
+      case KeyerState::Gap: {
+        // campionata SEMPRE durante la pausa (Iambic A e B) - PORTATO dal
+        // secondo waitUntil(..., true) sempre presente dopo ogni elemento.
+        if (dit) memDit_ = true;
+        if (dah) memDah_ = true;
+        if ((long) (now - keyerNextMs_) >= 0) keyerState_ = KeyerState::Idle;
+        break;
+      }
+    }
+    keyerFlushIfSilent(unit);
+  }
+
+  // v2.1x: scheda TX - oscillatore di pratica per paddle esterno. Mostra
+  // l'indicatore "IN TRASMISSIONE", il testo via via decodificato dal
+  // proprio invio e un tasto per pulirlo. NON invia nulla via CAT/radio
+  // (vedi nota in testa al file).
+  void drawTx(M5Canvas &canvas) {
+    keyerTick();
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Paddle su Grove: G53=punto (dit), G54=linea (dah) - " +
+                       String(keyModeLabel(keyMode_)) + (keySwap_ ? ", invertito" : ""),
+                       20, txOnAirY_ - 28);
+
+    canvas.fillRoundRect(txOnAirX_, txOnAirY_, txOnAirW_, txOnAirH_, 10, keying_ ? Theme::COL_ERR : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(keying_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(keying_ ? "IN TRASMISSIONE" : "fermo", txOnAirX_ + 16, txOnAirY_ + 20);
+
+    canvas.fillRoundRect(txClearX_, txClearY_, txClearW_, txClearH_, 8, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("Cancella", txClearX_ + 30, txClearY_ + 12);
+
+    canvas.setTextColor(Theme::COL_RX);
+    canvas.setTextSize(Theme::TXT_BODY);
+    String shown = txBuf_ + (txCur_.length() ? (" [" + txCur_ + "]") : "");
+    drawWrapped(canvas, shown, 20, txTextY_, canvas.width() - 40, 10);
+  }
+
   void pumpAssist() {
     if (!assistOn_) return;
-    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, wpm_); decoderInit_ = true; }
+    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
     int16_t buf[256];
     int n;
     while ((n = cwassist::pull(buf, sizeof(buf) / sizeof(buf[0]))) > 0) {
@@ -283,7 +938,7 @@ private:
 
   void toggleAssist() {
     if (assistOn_) { cwassist::stop(); assistOn_ = false; return; }
-    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, wpm_); decoderInit_ = true; }
+    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
     assistOn_ = cwassist::start(cwassist::source());
   }
 
@@ -302,23 +957,129 @@ private:
     decoder_.setSens(decoder_.sens() + d);
   }
 
-  void playSequence() {
-    sequence_ = generateSequence(5);
-    resultShown_ = false;
-    for (size_t i = 0; i < sequence_.length(); i++) {
-      playMorseChar(sequence_[i]);
-      delay(unitMs() * 3); // pausa tra lettere
-    }
+  // ---- Generazione sequenza per modalita' (v1.97) ----
+
+  void ensureCategory() {
+    bool any = false;
+    for (int i = 0; i < 4; i++) if (catEnabled_[i]) any = true;
+    if (!any) catEnabled_[0] = true; // come ensureSomethingEnabled() sulla Cardputer: fallback Lettere
   }
 
-  String generateSequence(int len) {
-    String set = String(kKochOrder).substring(0, kochLevel_);
+  String generateKoch() {
     String out;
-    for (int i = 0; i < len; i++) out += set[(size_t) random(0, set.length())];
+    for (int i = 0; i < 5; i++) {
+      int idx = (random(0, 3) == 0) ? kochLevel_ - 1 : random(0, kochLevel_); // il carattere nuovo esce piu' spesso
+      out += kKochOrder[idx];
+    }
     return out;
   }
 
-  int unitMs() { return 1200 / wpm_; } // durata del punto, standard PARIS
+  String generateStandard() {
+    ensureCategory();
+    int valid[kItemCount], n = 0;
+    for (int i = 0; i < kItemCount; i++) if (catEnabled_[kItems[i].cat]) valid[n++] = i;
+    if (n == 0) return "K";
+    return String(kItems[valid[random(0, n)]].text);
+  }
+
+  String generateGroups5() {
+    ensureCategory();
+    int valid[kItemCount], n = 0;
+    for (int i = 0; i < kItemCount; i++) if (catEnabled_[kItems[i].cat] && !kItems[i].isWord) valid[n++] = i;
+    if (n == 0) for (int i = 0; i < 26; i++) valid[n++] = i; // fallback: lettere A-Z
+    String out;
+    for (int g = 0; g < 5; g++) out += String(kItems[valid[random(0, n)]].text);
+    return out;
+  }
+
+  String generateCallsign() {
+    String out = kCallPrefixes[random(0, kCallPrefixCount)];
+    out += String((int) random(0, 10));
+    int n = random(2, 4); // 2 o 3 lettere di suffisso
+    for (int i = 0; i < n; i++) out += (char) ('A' + random(0, 26));
+    return out;
+  }
+
+  String generateSequence() {
+    // v1.98: "Caratteri custom" - PORTATO da selectNewTarget() della
+    // Cardputer (OLR_Suite_v2.8.ino, riga ~11034): se attivo vince su
+    // Caratteri/Gruppi-5/Nominativi, MAI su Koch (stessa priorita').
+    if (mode_ != CwMode::Koch && useCustomChars_ && customChars_.length() > 0)
+      return String(customChars_[random(0, customChars_.length())]);
+    switch (mode_) {
+      case CwMode::Standard:  return generateStandard();
+      case CwMode::Groups5:   return generateGroups5();
+      case CwMode::Callsigns: return generateCallsign();
+      case CwMode::Koch:
+      default:                return generateKoch();
+    }
+  }
+
+  // v2.1x: velocita' EFFETTIVAMENTE in uso in questo momento - durante una
+  // sessione a tempo (sessionActive_) e' sessChar_/sessEff_ (che l'auto-
+  // velocita' di checkAnswer() puo' aver spostato da charWpm_/effWpm_),
+  // altrimenti sono le impostazioni base della scheda Impostazioni. Stesso
+  // ruolo di curChar()/curEff() sulla Cardputer.
+  int curChar() const { return sessionActive_ ? sessChar_ : charWpm_; }
+  int curEff()  const { return sessionActive_ ? sessEff_  : effWpm_; }
+
+  // v1.97: velocita' effettiva (Farnsworth) - stessa formula di
+  // playMorseCore() sulla Cardputer: gli elementi dentro una lettera
+  // restano alla velocita' "carattere", solo le pause tra lettere si
+  // allungano fino a raggiungere la velocita' "effettiva" impostata.
+  int unitMs() { return 1200 / curChar(); } // durata del punto, standard PARIS
+
+  // v2.1x: tasto "Ascolta" - avvia una NUOVA sessione a tempo se non ce n'e'
+  // gia' una in corso (azzera OK/ER/velocita' di sessione, PORTATO da
+  // startTraining() della Cardputer), altrimenti si limita a far ripartire
+  // l'ascolto (tocco manuale durante una sessione gia' avviata) senza
+  // toccare le statistiche accumulate.
+  void startOrReplaySequence() {
+    if (!sessionActive_) {
+      sessionActive_ = true;
+      sessionStartMs_ = millis();
+      sessCorrect_ = 0; sessWrong_ = 0;
+      streakCorrect_ = 0; wrongStreak_ = 0;
+      sessBaseChar_ = charWpm_; sessBaseEff_ = effWpm_;
+      sessChar_ = charWpm_; sessEff_ = effWpm_; sessPeak_ = charWpm_;
+    }
+    playSequence();
+  }
+
+  void playSequence() {
+    autoNextPending_ = false;   // v2.1x: un nuovo "Ascolta" manuale annulla un auto-continua in sospeso
+    sequence_ = generateSequence();
+    resultShown_ = false;
+
+    int chUsed = curChar();
+    int effUsed = curEff();
+    if (mode_ == CwMode::Koch) { // Koch: caratteri veloci, pause ampie (come sulla Cardputer)
+      int kw = max(5, chUsed / 2);
+      if (effUsed > kw) effUsed = kw;
+    }
+    float dit = 1200.0f / chUsed;
+    float ta = dit;
+    if (effUsed < chUsed) ta = (60000.0f / effUsed - 31.0f * dit) / 19.0f;
+    if (ta < dit) ta = dit;
+    uint32_t letterGap = (uint32_t) (3.0f * ta + 0.5f);
+
+    M5.Speaker.setVolume(volume_); // v1.97: prima non veniva mai chiamato -> audio al volume di default
+    for (size_t i = 0; i < sequence_.length(); i++) {
+      playMorseChar(sequence_[i]);
+      delay(letterGap);
+    }
+
+    // v2.1x: il "cursore" va DIRETTAMENTE nell'inserimento della lettera
+    // ascoltata appena finisce l'audio - richiesta esplicita dell'utente
+    // ("se ogni volta devo cliccare perdo tempo"): niente piu' tocco
+    // manuale sul campo risposta, ne' dopo "Ascolta" ne' dopo ogni ripresa
+    // automatica dell'esercizio (checkAnswer() richiama questa stessa
+    // funzione tramite autoNextPending_/drawTrainer()).
+    if (customEditing_) { customEditing_ = false; TextInput::setTextEntryMode(false); }
+    editing_ = true;
+    buf_ = "";
+    TextInput::setTextEntryMode(true);
+  }
 
   void playMorseChar(char c) {
     const char *pattern = morsePattern((char) toupper(c));
@@ -327,7 +1088,7 @@ private:
     for (int i = 0; pattern[i] != '\0'; i++) {
       int dur = (pattern[i] == '.') ? unit : unit * 3;
       M5.Speaker.tone(600, (uint32_t) dur);
-      delay(dur + unit); // tono + pausa tra elementi
+      delay(dur + unit); // tono + pausa tra elementi (sempre 1 unita', mai allargata dal Farnsworth)
     }
   }
 
@@ -357,19 +1118,113 @@ private:
     }
   }
 
+  // v2.1x: dopo aver valutato la risposta, l'esercizio ora CONTINUA da solo -
+  // replica del meccanismo della Cardputer (submitAnswer(), OLR_Suite_v2.8.ino
+  // righe ~11187-11236): la', dopo aver mostrato il feedback per una breve
+  // pausa, si richiama subito selectNewTarget()+trainPhase=PH_LISTEN, che fa
+  // ripartire l'ascolto del prossimo carattere senza un nuovo tocco su
+  // "Ascolta". Segnalato dall'utente: "Quando un esercizio parte non
+  // continua, premo Verifica e l'esercizio si ferma". Qui replicato SENZA il
+  // delay() bloccante della Cardputer (vedi commento su autoNextPending_):
+  // si programma solo il momento in cui il prossimo playSequence() scattera',
+  // cosi' il feedback resta visibile a schermo per la stessa durata invece di
+  // sparire subito dentro una chiamata bloccante.
   void checkAnswer() {
+    // v2.1x: INVIO a vuoto = "ripeti" - PORTATO identico da submitAnswer()
+    // della Cardputer ("if (u.length()==0) { trainPhase=PH_LISTEN; return; }"):
+    // non conta come tentativo (ne' giusto ne' sbagliato), fa solo ripartire
+    // subito l'ascolto, senza la pausa di feedback dell'esercizio continuo.
+    if (buf_.length() == 0) {
+      editing_ = false;
+      TextInput::setTextEntryMode(false);
+      playSequence();
+      return;
+    }
     editing_ = false;
     TextInput::setTextEntryMode(false);
     lastCorrect_ = buf_.equalsIgnoreCase(sequence_);
     resultShown_ = true;
     if (lastCorrect_) {
       streak_++;
-      if (streak_ >= 3 && kochLevel_ < (int) strlen(kKochOrder)) {
+      if (mode_ == CwMode::Koch && streak_ >= 3 && kochLevel_ < (int) strlen(kKochOrder)) {
         kochLevel_++;
         streak_ = 0;
+        saveToCfg();   // v2.04: il progresso Koch e' un'impostazione come le altre, si ritrova al riavvio
       }
     } else {
       streak_ = 0;
+      M5.Speaker.tone(200, 200);   // v2.1x: stesso avviso sonoro sull'errore della Cardputer (showFeedback())
     }
+
+    // v2.1x: auto-velocita' + statistiche di sessione - PORTATO identico da
+    // submitAnswer() della Cardputer (OLR_Suite_v2.8.ino righe ~11192-11217):
+    // 10 risposte corrette di fila (streakCorrect_, indipendente da streak_
+    // che serve solo al livello Koch) -> +2 WPM (tetto 50); 2 errate di fila
+    // -> -1 WPM (pavimento sessBaseChar_, la velocita' di partenza). sessEff_
+    // segue lo stesso scarto applicato a sessBaseEff_, come sulla Cardputer.
+    if (sessionActive_) {
+      if (lastCorrect_) {
+        sessCorrect_++;
+        streakCorrect_++;
+        wrongStreak_ = 0;
+        if (autoSpeed_ && streakCorrect_ >= 10 && sessChar_ < 50) {
+          sessChar_ = min(50, sessChar_ + 2);
+          streakCorrect_ = 0;
+          if (sessChar_ > sessPeak_) sessPeak_ = sessChar_;
+        }
+      } else {
+        sessWrong_++;
+        streakCorrect_ = 0;
+        wrongStreak_++;
+        if (autoSpeed_ && wrongStreak_ >= 2) {
+          wrongStreak_ = 0;
+          if (sessChar_ > sessBaseChar_) sessChar_--;
+        }
+      }
+      sessEff_ = constrain(sessBaseEff_ + (sessChar_ - sessBaseChar_), 3, sessChar_);
+    }
+
+    autoNextPending_ = true;
+    autoNextAtMs_ = millis() + (lastCorrect_ ? 650 : 900);   // v2.1x: stessa durata di pausa della Cardputer
+  }
+
+  // v2.04: carica le impostazioni del Trainer da OlrConfig - chiamato una
+  // sola volta, al primo onEnter() di questo pannello (cfg_ e' gia' stata
+  // letta da SD dal setup() del .ino a quel punto).
+  void loadFromCfg() {
+    mode_ = (CwMode) constrain((int) cfg_.cwMode, 0, 3);
+    kochLevel_ = constrain(cfg_.cwKochLevel, 2, (int) strlen(kKochOrder));
+    charWpm_ = constrain(cfg_.cwCharWpm, 5, 40);
+    effWpm_ = constrain(cfg_.cwEffWpm, 5, charWpm_);
+    volume_ = constrain(cfg_.cwVolume, 20, 255);
+    for (int c = 0; c < 4; c++) catEnabled_[c] = (cfg_.cwCatMask & (1 << c)) != 0;
+    useCustomChars_ = cfg_.cwCustomOn;
+    customChars_ = cfg_.cwCustomChars;
+    // v2.1x: durata sessione/auto-velocita'/keyer paddle - vedi Impostazioni.
+    durationSec_ = constrain(cfg_.cwDurationSec, 30, 600);
+    autoSpeed_ = cfg_.cwAutoSpeed;
+    keyMode_ = (uint8_t) constrain((int) cfg_.cwKeyMode, 0, 2);
+    keySwap_ = cfg_.cwKeySwap;
+  }
+
+  // v2.04: riporta lo stato corrente in OlrConfig e salva su SD - chiamato
+  // dopo ogni tocco che cambia un'impostazione del Trainer (vedi onTouchTrainer()/
+  // onKeyCustom()/checkAnswer()).
+  void saveToCfg() {
+    cfg_.cwMode = (uint8_t) mode_;
+    cfg_.cwKochLevel = kochLevel_;
+    cfg_.cwCharWpm = charWpm_;
+    cfg_.cwEffWpm = effWpm_;
+    cfg_.cwVolume = volume_;
+    uint8_t mask = 0;
+    for (int c = 0; c < 4; c++) if (catEnabled_[c]) mask |= (1 << c);
+    cfg_.cwCatMask = mask;
+    cfg_.cwCustomOn = useCustomChars_;
+    cfg_.cwCustomChars = customChars_;
+    cfg_.cwDurationSec = durationSec_;    // v2.1x
+    cfg_.cwAutoSpeed = autoSpeed_;        // v2.1x
+    cfg_.cwKeyMode = keyMode_;            // v2.1x
+    cfg_.cwKeySwap = keySwap_;            // v2.1x
+    configSave(cfg_);
   }
 };

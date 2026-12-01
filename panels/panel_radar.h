@@ -29,9 +29,12 @@
 // preferiti tipici dell'utente senza dover scorrere (nessuno scrolling implementato,
 // come per gli altri pannelli a card); leggibilita' della percentuale di elevazione
 // dentro barre strette (nascosta sotto i 60px, vedi drawGanttCard()).
+// v2.04: "solo preferiti" (favOnly_) e' lo stesso filtro condiviso con
+// panel_sat.h (SATFAVONLY su OlrConfig) - toccarlo qui o la' li tiene allineati.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../config.h"
 #include "../ui_widgets.h"
 #include "../sat_core.h"
 #include <M5Unified.h>
@@ -44,8 +47,9 @@ public:
   // satPanel/panelIdxSat: stesso schema di LogPanel/panelIdxLog dentro SatPanel - se
   // nullptr/-1 il tocco su una barra non fa nulla (nessun pannello Satelliti da cui
   // dipendere ancora costruito quando questo pannello viene istanziato nel .ino).
-  RadarPanel(SatPanel *satPanel = nullptr, int panelIdxSat = -1)
-      : satPanel_(satPanel), panelIdxSat_(panelIdxSat) {}
+  // v2.04: + OlrConfig&, per il filtro "solo preferiti" condiviso con Satelliti.
+  RadarPanel(OlrConfig &cfg, SatPanel *satPanel = nullptr, int panelIdxSat = -1)
+      : cfg_(cfg), satPanel_(satPanel), panelIdxSat_(panelIdxSat) {}
 
   const char *name() const override { return "Radar Satelliti"; }
 
@@ -54,6 +58,7 @@ public:
     // locatore/quota da Settaggi) - prima solo i file, senza la posizione.
     if (satPanel_) satPanel_->prepare();
     else if (satcore::nSats() == 0) { satcore::loadSats(); satcore::loadTle(); }
+    if (!favLoaded_) { favOnly_ = cfg_.satFavOnly; favLoaded_ = true; }   // v2.04
   }
 
   void draw(M5Canvas &canvas) override {
@@ -84,11 +89,13 @@ public:
       statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
       return;
     }
-    if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; return; }
+    if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; cfg_.satFavOnly = favOnly_; configSave(cfg_); return; }   // v2.04
     onTouchGantt(x, y);
   }
 
 private:
+  OlrConfig &cfg_;            // v2.04
+  bool favLoaded_ = false;    // v2.04
   SatPanel *satPanel_;
   int panelIdxSat_;
   bool favOnly_ = false;

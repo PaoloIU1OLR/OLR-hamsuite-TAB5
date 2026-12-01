@@ -61,6 +61,24 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "ROTORTRIM") cfg.rotorTrimDeciDeg = (int16_t) val.toInt();
   else if (key == "ROTORELTRIM") cfg.rotorElTrimDeciDeg = (int16_t) val.toInt();
   else if (key == "ROTORAZREV") cfg.rotorAzReverse = val.toInt() != 0;
+  else if (key == "CWMODE") cfg.cwMode = (uint8_t) constrain(val.toInt(), 0, 3);
+  else if (key == "CWKOCH") cfg.cwKochLevel = (int) constrain(val.toInt(), 2, 41);
+  else if (key == "CWWPM") cfg.cwCharWpm = (int) constrain(val.toInt(), 5, 40);
+  else if (key == "CWEFFWPM") cfg.cwEffWpm = (int) constrain(val.toInt(), 5, 40);
+  else if (key == "CWVOL") cfg.cwVolume = (int) constrain(val.toInt(), 20, 255);
+  else if (key == "CWCATS") cfg.cwCatMask = (uint8_t) constrain(val.toInt(), 0, 15);
+  else if (key == "CWCUSTOMON") cfg.cwCustomOn = val.toInt() != 0;
+  else if (key == "CWCUSTOM") cfg.cwCustomChars = val;
+  else if (key == "CWDUR") cfg.cwDurationSec = (int) constrain(val.toInt(), 30, 600);
+  else if (key == "CWAUTOSPD") cfg.cwAutoSpeed = val.toInt() != 0;
+  else if (key == "CWKEYMODE") cfg.cwKeyMode = (uint8_t) constrain(val.toInt(), 0, 2);
+  else if (key == "CWKEYSWAP") cfg.cwKeySwap = val.toInt() != 0;
+  else if (key == "CLBANDF") cfg.clusterBandFilter = (int) max(0L, val.toInt());
+  else if (key == "CLMODEF") cfg.clusterModeFilter = (int) max(0L, val.toInt());
+  else if (key == "SATFAVONLY") cfg.satFavOnly = val.toInt() != 0;
+  else if (key == "LOOPSTEP") cfg.loopStepIdx = (int) constrain(val.toInt(), 0, 4);
+  else if (key == "SIDEBARCOLL") cfg.sidebarCollapsed = val.toInt() != 0;
+  else if (key == "SPLITPANEL") cfg.splitPanelOn = val.toInt() != 0;
   else {
     // chiave non riconosciuta da questo firmware (es. specifica della
     // Cardputer/705-Sat, o di un modulo Tab5 non ancora arrivato qui):
@@ -141,6 +159,26 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("ROTORTRIM=%d\n", cfg.rotorTrimDeciDeg);
   f.printf("ROTORELTRIM=%d\n", cfg.rotorElTrimDeciDeg);
   f.printf("ROTORAZREV=%d\n", cfg.rotorAzReverse ? 1 : 0);
+
+  // v2.04: impostazioni dei pannelli (vedi commento in config.h)
+  f.printf("CWMODE=%u\n", cfg.cwMode);
+  f.printf("CWKOCH=%d\n", cfg.cwKochLevel);
+  f.printf("CWWPM=%d\n", cfg.cwCharWpm);
+  f.printf("CWEFFWPM=%d\n", cfg.cwEffWpm);
+  f.printf("CWVOL=%d\n", cfg.cwVolume);
+  f.printf("CWCATS=%u\n", cfg.cwCatMask);
+  f.printf("CWCUSTOMON=%d\n", cfg.cwCustomOn ? 1 : 0);
+  f.printf("CWCUSTOM=%s\n", cfg.cwCustomChars.c_str());
+  f.printf("CWDUR=%d\n", cfg.cwDurationSec);
+  f.printf("CWAUTOSPD=%d\n", cfg.cwAutoSpeed ? 1 : 0);
+  f.printf("CWKEYMODE=%u\n", cfg.cwKeyMode);
+  f.printf("CWKEYSWAP=%d\n", cfg.cwKeySwap ? 1 : 0);
+  f.printf("CLBANDF=%d\n", cfg.clusterBandFilter);
+  f.printf("CLMODEF=%d\n", cfg.clusterModeFilter);
+  f.printf("SATFAVONLY=%d\n", cfg.satFavOnly ? 1 : 0);
+  f.printf("LOOPSTEP=%d\n", cfg.loopStepIdx);
+  f.printf("SIDEBARCOLL=%d\n", cfg.sidebarCollapsed ? 1 : 0);
+  f.printf("SPLITPANEL=%d\n", cfg.splitPanelOn ? 1 : 0);
 
   // Righe non riconosciute (chiavi di altri firmware/moduli): riscritte
   // intatte, cosi' la SD resta compatibile anche con l'altro dispositivo.

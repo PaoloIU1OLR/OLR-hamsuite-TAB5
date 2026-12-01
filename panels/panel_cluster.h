@@ -9,6 +9,9 @@
 // per il formato piu' comune (DXSpider/AR-Cluster), ma ogni cluster ha
 // piccole varianti: se qualche spot non si legge bene o il login non
 // passa, e' questo il file da aggiustare (parseLine() e pump()).
+//
+// v2.04: filtro banda/modo persistito su OlrConfig (CLBANDF/CLMODEF), su
+// richiesta dell'utente di ritrovare ogni impostazione al riavvio.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
@@ -48,7 +51,17 @@ public:
 
   // Il Cluster parla via telnet: se il WiFi si e' staccato, ritenta in
   // background aprendo questo pannello (non blocca: vedi wifi_mgr.h, v0.82).
-  void onEnter() override { WifiMgr::requestReconnect(cfg_, radio() && radio()->usesOwnWifiNetwork()); }
+  // v2.04: i filtri banda/modo si caricano da OlrConfig una volta sola (il
+  // primo onEnter()), su richiesta dell'utente di ritrovare ogni
+  // impostazione al riavvio.
+  void onEnter() override {
+    WifiMgr::requestReconnect(cfg_, radio() && radio()->usesOwnWifiNetwork());
+    if (!cfgLoaded_) {
+      bandFilter_ = constrain(cfg_.clusterBandFilter, 0, (int) bandOptions_.size() - 1);
+      modeFilter_ = constrain(cfg_.clusterModeFilter, 0, (int) modeOptions_.size() - 1);
+      cfgLoaded_ = true;
+    }
+  }
   void onExit() override {
     if (editingField_ >= 0) cancelFieldEdit();
   }
@@ -79,12 +92,20 @@ public:
     // Filtro banda: tasti a scorrimento orizzontale
     for (size_t i = 0; i < bandOptions_.size(); i++) {
       int bx = filterX_ + (int) i * bandBtnW_;
-      if (hit(x, y, bx, filterY_, bandBtnW_ - 4, 40)) { bandFilter_ = (int) i; return; }
+      if (hit(x, y, bx, filterY_, bandBtnW_ - 4, 40)) {
+        bandFilter_ = (int) i;
+        cfg_.clusterBandFilter = bandFilter_; configSave(cfg_);   // v2.04
+        return;
+      }
     }
     // Filtro modo
     for (size_t i = 0; i < modeOptions_.size(); i++) {
       int bx = filterX_ + (int) i * modeBtnW_;
-      if (hit(x, y, bx, filterY_ + 48, modeBtnW_ - 4, 40)) { modeFilter_ = (int) i; return; }
+      if (hit(x, y, bx, filterY_ + 48, modeBtnW_ - 4, 40)) {
+        modeFilter_ = (int) i;
+        cfg_.clusterModeFilter = modeFilter_; configSave(cfg_);   // v2.04
+        return;
+      }
     }
 
     // Riga spot
@@ -134,6 +155,7 @@ private:
 
   int bandFilter_ = 0; // indice in bandOptions_, 0 = "Tutte"
   int modeFilter_ = 0; // indice in modeOptions_, 0 = "Tutti"
+  bool cfgLoaded_ = false; // v2.04: i filtri si caricano da OlrConfig una volta sola
   String selCall_;          // v1.90: spot selezionato, per identita' (vedi onTouch)
   double selFreqKHz_ = 0;
   bool loginSent_ = false;  // v1.90: il nominativo si manda una volta sola per connessione

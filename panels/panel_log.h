@@ -19,6 +19,32 @@
 // col pannello Satelliti, vedi quel file), con l'aggiunta di freqTxMHz/
 // freqRxMHz/satName per i QSO loggati dal nuovo tasto "Log QSO rapido" di
 // quel pannello - quickLogSatQso() qui sotto e' il punto d'ingresso.
+// v2.01: schermata ridisegnata su richiesta esplicita dell'utente ("importa
+// il funzionamento dal fw per Cardputer mantenendo la logica e le
+// funzionalita'"), confrontata col vero drawLogExt()/checkDupe() della
+// Cardputer (OLR_Suite_v2.8.ino): il campo Nominativo ha ora un blocco suo,
+// grande (Theme::TXT_HUGE, come "NOMINATIVO in grande" sulla Cardputer),
+// SEMPRE visibile in cima al modulo (non scorre via con gli altri campi) e
+// con l'avviso DUPE/gia'-lavorato accanto invece che in una riga separata
+// in alto - stesso schema, stesso posto. Il controllo DUPE e' ora a due
+// livelli come checkDupe() della Cardputer (1 = stesso nominativo/banda/
+// modo di oggi, 2 = stesso nominativo ma banda/modo diversi, solo
+// informativo) invece del semplice booleano di prima, e usa baseCallOf()
+// (porta /P, /QRP, /M... come la Cardputer) invece del confronto esatto.
+// Il resto - set di campi (Banda, Locatore, Parco POTA, Note...), modalita'
+// Contest, editing sequenziale campo-per-campo, salvataggio ADIF - e'
+// INVARIATO: sono funzionalita' proprie del Tab5 (il Nominativo "in grande"
+// che la Cardputer mostra non ne cambia nessuna, solo lo stile).
+// v2.02: su richiesta dell'utente ("organizza la schermata in modo che le
+// voci compaiano piu' grandi, sfruttando meglio la dimensione del
+// display"), gli altri campi (sotto al Nominativo) non sono piu' una lista
+// stretta a una colonna con testo piccolo - erano pensati per un display
+// molto piu' stretto del 5" 1280x720 del Tab5. Ora sono una griglia di card
+// (2-4 colonne secondo lo spazio disponibile, calcolate da layoutGrid()),
+// stesso stile della card Nominativo ma piu' piccole, con etichetta a
+// Theme::TXT_BODY e valore a Theme::TXT_FIELD (nuovo, piu' grande del
+// vecchio TXT_BODY usato prima per i valori). Editing/dupe-check/salvataggio
+// ADIF INVARIATI: cambia solo la disposizione a schermo.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
@@ -78,13 +104,8 @@ public:
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
 
-    if (dupeWarning_) {
-      canvas.setTextColor(Theme::COL_WARN);
-      canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Possibile DUPE: stesso nominativo/banda/modo gia' loggato oggi.",
-                         btnContestX_ + btnContestW_ + 20, btnNewY_ + 14);
-    }
-
+    // v2.01: l'avviso DUPE non e' piu' qui in una riga separata - e' nel
+    // blocco Nominativo del modulo (drawCallBlock()), come sulla Cardputer.
     if (formOpen_) drawForm(canvas); else drawList(canvas);
   }
 
@@ -93,7 +114,6 @@ public:
       if (editingField_ >= 0) commitFieldEdit();
       formOpen_ = !formOpen_;
       if (formOpen_) prefillFromLast();
-      if (!formOpen_) dupeWarning_ = false;
       return;
     }
     if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
@@ -104,8 +124,31 @@ public:
     if (!formOpen_) return;
     if (editingField_ >= 0) { commitFieldEdit(); return; }
 
-    int row = (y - formY_) / rowH_ + formScroll_;
-    if (y >= formY_ && row >= 0 && row < fieldCount()) startFieldEdit(row);
+    // v2.01: il blocco Nominativo (campo 0) e' grande e fisso in cima, non
+    // nella griglia - ha la sua zona di tocco a parte.
+    if (y >= formY_ && y < formY_ + callBlockH_) { startFieldEdit(0); return; }
+
+    // v2.02: gli altri campi sono una griglia di card (gridCols_ colonne,
+    // geometria calcolata l'ultima volta da drawForm()/layoutGrid() - stessa
+    // convenzione "layout salvato nei membri, riusato in onTouch" di
+    // panel_sat.h). Fuori dall'area card: nessun campo. v2.1x: lo slot RST
+    // TX/RX e' una card doppia - meta' sinistra/destra del tocco sceglie il
+    // campo (vedi buildSlots()/drawFieldCardPair()).
+    if (gridCols_ < 1) return;
+    if (y < gridTop_ || x < formX_) return;
+    int col = (x - formX_) / (gridColW_ + gridGap_);
+    if (col >= gridCols_) return;
+    int xInCol = (x - formX_) - col * (gridColW_ + gridGap_);
+    if (xInCol > gridColW_) return;   // tocco nel corridoio fra colonne
+    int visRow = (y - gridTop_) / (cardH_ + gridGap_);
+    if ((y - gridTop_) - visRow * (cardH_ + gridGap_) > cardH_ - 10) return; // tocco nel corridoio fra righe
+    int g = (visRow + formScroll_) * gridCols_ + col;   // indice di slot (0 = primo slot dopo il Nominativo)
+    FieldSlot slots[8];
+    int n = buildSlots(slots);
+    if (g < 0 || g >= n) return;
+    int field = slots[g].a;
+    if (slots[g].b >= 0 && xInCol > gridColW_ / 2) field = slots[g].b;   // meta' destra della card -> RST RX
+    startFieldEdit(field);
   }
 
   void onKey(const KeyEvent &ev) override {
@@ -119,6 +162,26 @@ public:
       case KeyAction::Char:
         buf_ += ev.ch;
         break;
+      // v2.05: le frecce della tastiera fisica A164 spostano il focus su un
+      // altro campo, su segnalazione dell'utente che non riusciva a farlo -
+      // prima l'UNICO modo di cambiare campo da tastiera era Invio, che va
+      // sempre e solo avanti in sequenza e sull'ultimo campo salva subito il
+      // QSO. Qui invece ci si puo' muovere liberamente avanti/indietro (per
+      // correggere un campo precedente) senza rischiare un salvataggio
+      // involontario: moveFieldFocus() si ferma al primo/ultimo campo invece
+      // di andare oltre. Sinistra/Destra = campo precedente/successivo
+      // nell'ordine dei campi; Su/Giu' = una riga sopra/sotto nella griglia.
+      // v2.1x: Su/Giu' ora si spostano per RIGA DI SLOT (non piu' di campo
+      // grezzo) - da quando RST TX/RX condividono una card, "campo+gridCols_"
+      // non corrisponde piu' alla posizione visiva sullo schermo. Sinistra/
+      // Destra restano semplice +-1 sull'indice di campo: per lo slot RST
+      // questo significa passare naturalmente dalla meta' sinistra (TX) a
+      // quella destra (RX) della stessa card, che e' esattamente il
+      // comportamento atteso.
+      case KeyAction::Right: moveFieldFocus(1); break;
+      case KeyAction::Left:  moveFieldFocus(-1); break;
+      case KeyAction::Down:  moveFieldFocusRow(1); break;
+      case KeyAction::Up:    moveFieldFocusRow(-1); break;
       default: break;
     }
   }
@@ -145,7 +208,6 @@ private:
   String loadedDay_;   // v1.90: giorno UTC del file caricato
   int formScroll_ = 0; // v1.90: righe del modulo nascoste in alto per lasciare visibile il campo sopra la tastiera touch
   bool formOpen_ = false;
-  bool dupeWarning_ = false;
 
   static constexpr int kFieldCountBase = 8;
   static constexpr int kFieldCountContest = 10;   // +Scambio ricevuto, +Progressivo (v0.95)
@@ -153,11 +215,28 @@ private:
   String buf_;
   QsoEntry draft_;
 
-  static constexpr int rowH_ = 44;
   static constexpr int formX_ = 20;
   static constexpr int formY_ = 140;
-  static constexpr int btnNewX_ = 20, btnNewY_ = 80, btnW_ = 160, btnH_ = 44;
+  static constexpr int callBlockH_ = 96;   // v2.01: altezza del blocco Nominativo "in grande"
+  // v2.02: griglia dei campi sotto al Nominativo. cardH_ = altezza di ogni
+  // card (stessa misura del blocco Nominativo, per lo stesso ritmo visivo);
+  // cardTargetW_ = larghezza "comoda" di una card, usata per decidere quante
+  // colonne entrano nello spazio disponibile (vedi layoutGrid()).
+  static constexpr int cardH_ = 96;
+  static constexpr int cardTargetW_ = 300;
+  static constexpr int gridGap_ = 16;
+  // v2.1x: bottoni leggermente piu' alti ("ingrandiamo tutto" sulla prima
+  // schermata) - formY_/formY_+callBlockH_ (modulo di inserimento, gia'
+  // ritenuto di misura giusta dall'utente) non toccati.
+  static constexpr int btnNewX_ = 20, btnNewY_ = 80, btnW_ = 160, btnH_ = 48;
   static constexpr int btnContestX_ = 200, btnContestY_ = 80, btnContestW_ = 150;
+
+  // v2.02: geometria della griglia, calcolata da layoutGrid() (chiamato da
+  // drawForm()) e riusata da onTouch() - stessa convenzione di
+  // panel_sat.h::layout()/favBtn_ ecc.
+  int gridCols_ = 0;
+  int gridColW_ = 0;
+  int gridTop_ = 0;
 
   int fieldCount() const { return cfg_.logContest ? kFieldCountContest : kFieldCountBase; }
 
@@ -168,7 +247,7 @@ private:
   String *fieldRef(int row) {
     switch (row) {
       case 0: return &draft_.call;
-      case 1: return &draft_.band;
+      case 1: return &draft_.freqKHz;   // v2.1x: era &draft_.band - vedi applyFreqDerived()
       case 2: return &draft_.mode;
       case 3: return &draft_.rstTx;
       case 4: return &draft_.rstRx;
@@ -183,10 +262,38 @@ private:
 
   const char *fieldLabel(int row) {
     static const char *labels[kFieldCountContest] = {
-      "Nominativo", "Banda", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note",
+      "Nominativo", "Frequenza (kHz)", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note",
       "Scambio ricevuto", "Progressivo (S/N)"
     };
     return labels[row];
+  }
+
+  // v2.1x: RST TX e RST RX ora condividono una sola card della griglia
+  // (stessa riga, richiesta esplicita dell'utente), invece di due celle
+  // separate che potevano finire su righe diverse secondo gridCols_. La
+  // griglia non itera piu' direttamente sui campi 1..fieldCount()-1, ma su
+  // "slot": quasi tutti un campo solo, lo slot RST ne contiene due (a=RST TX,
+  // b=RST RX, disegnati fianco a fianco nella stessa card da
+  // drawFieldCardPair()). b = -1 per uno slot a campo singolo.
+  struct FieldSlot { int a; int b; };
+  int buildSlots(FieldSlot *out) const {
+    int n = 0;
+    out[n++] = {1, -1};   // Frequenza
+    out[n++] = {2, -1};   // Modo
+    out[n++] = {3, 4};    // RST TX + RST RX, stessa card
+    out[n++] = {5, -1};   // Locatore
+    out[n++] = {6, -1};   // Parco POTA
+    out[n++] = {7, -1};   // Note
+    if (cfg_.logContest) {
+      out[n++] = {8, -1}; // Scambio ricevuto
+      out[n++] = {9, -1}; // Progressivo
+    }
+    return n;
+  }
+  static int slotOf(const FieldSlot *slots, int n, int field) {
+    if (field <= 0) return -1;
+    for (int i = 0; i < n; i++) if (slots[i].a == field || slots[i].b == field) return i;
+    return -1;
   }
 
   void startFieldEdit(int row) {
@@ -194,7 +301,6 @@ private:
     if (!ref) return;
     editingField_ = row;
     buf_ = *ref;
-    if (row == 0) dupeWarning_ = false;   // v1.90: l'avviso DUPE resta visibile mentre si compilano gli altri campi
     TextInput::setTextEntryMode(true);
   }
 
@@ -205,14 +311,8 @@ private:
     int finished = editingField_;
     editingField_ = -1;
     TextInput::setTextEntryMode(false);
-    // v1.90: controllo DUPE subito dopo il nominativo (prima veniva fatto
-    // solo al salvataggio e poi azzerato all'istante da startFieldEdit(0),
-    // quindi l'avviso non compariva mai).
-    if (finished == 0) {
-      draft_.call.trim();
-      draft_.call.toUpperCase();
-      dupeWarning_ = draft_.call.length() > 0 && isDupe(draft_);
-    }
+    if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
+    if (finished == 1) applyFreqDerived();  // v2.1x: frequenza appena scritta -> banda/FREQ ADIF derivati
     if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
     if (finished == fieldCount() - 1) {
       saveDraft();
@@ -226,56 +326,276 @@ private:
     TextInput::setTextEntryMode(false);
   }
 
+  // v2.05: come commitFieldEdit() ma verso un campo qualsiasi (non
+  // necessariamente il successivo) e SENZA salvare il QSO anche se si
+  // raggiunge l'ultimo campo - e' solo spostamento del focus da tastiera,
+  // vedi onKey(). Stessi effetti collaterali di commitFieldEdit() quando si
+  // lascia un campo che li richiede (Nominativo: trim+maiuscolo; Modo: RST
+  // proposto), applicati al campo che si lascia.
+  void moveFieldFocus(int delta) {
+    if (editingField_ < 0) return;
+    int leaving = editingField_;
+    String *ref = fieldRef(leaving);
+    if (ref) *ref = buf_;
+    if (leaving == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
+    if (leaving == 1) applyFreqDerived();   // v2.1x
+    if (leaving == 2) applyDefaultRst();
+    int next = leaving + delta;
+    if (next < 0) next = 0;
+    if (next > fieldCount() - 1) next = fieldCount() - 1;
+    if (next == leaving) return;   // gia' al bordo della griglia: non fare nulla
+    startFieldEdit(next);
+  }
+
+  // v2.1x: come moveFieldFocus() ma spostandosi di "rowDelta" RIGHE nella
+  // griglia a slot (vedi buildSlots()) invece che di campi grezzi - necessario
+  // perche' lo slot RST TX/RX occupa una sola riga di griglia pur coprendo
+  // due campi. Dal campo 0 (Nominativo, fuori griglia) si scende/sale
+  // comunque di una riga piena di griglia (comportamento precedente).
+  void moveFieldFocusRow(int rowDelta) {
+    if (editingField_ < 0) return;
+    FieldSlot slots[8];
+    int n = buildSlots(slots);
+    int curSlot = slotOf(slots, n, editingField_);
+    int cols = gridCols_ > 0 ? gridCols_ : 1;
+    if (curSlot < 0) { moveFieldFocus(rowDelta * cols); return; }   // campo 0: nessuno slot sopra
+    bool wasB = (slots[curSlot].b == editingField_);
+    int leaving = editingField_;
+    String *ref = fieldRef(leaving);
+    if (ref) *ref = buf_;
+    if (leaving == 1) applyFreqDerived();
+    if (leaving == 2) applyDefaultRst();
+    int target = curSlot + rowDelta * cols;
+    if (target < 0) target = 0;
+    if (target > n - 1) target = n - 1;
+    int newField = (wasB && slots[target].b >= 0) ? slots[target].b : slots[target].a;
+    if (newField == leaving) return;   // gia' al bordo: non fare nulla
+    startFieldEdit(newField);
+  }
+
   void drawForm(M5Canvas &canvas) {
-    // v1.90: se la tastiera touch e' aperta copre il fondo dello schermo
-    // (300 px): si scorre il modulo quanto basta per tenere il campo in
-    // modifica sopra di essa. Con la tastiera fisica A164 non succede nulla.
+    // v2.01: il blocco Nominativo (campo 0) e' grande e FISSO in cima al
+    // modulo - non scorre via con gli altri campi (vedi commento in testa
+    // al file).
+    drawCallBlock(canvas);
+
+    // v2.02: gli altri campi sono una griglia di card, non piu' una lista
+    // stretta - sfrutta la larghezza vera dello schermo invece di usare solo
+    // la colonna di sinistra. v2.1x: itera su "slot" (buildSlots()), non piu'
+    // su campi grezzi - lo slot RST TX/RX occupa una sola card doppia.
+    FieldSlot slots[8];
+    int gridN = buildSlots(slots);
+    layoutGrid(canvas.width());
+    gridTop_ = formY_ + callBlockH_ + gridGap_;
+
+    // v1.90: se la tastiera touch e' aperta copre il fondo dello schermo:
+    // si scorre la griglia quanto basta per tenere la card in modifica
+    // sopra di essa. Con la tastiera fisica A164 non succede nulla.
     int panelBottomOnScreen = Theme::TOPBAR_H + canvas.height();
     int kbTop = Theme::screenH() - VKeyboard.height();
     int visibleBottom = canvas.height() - (kbTop < panelBottomOnScreen ? panelBottomOnScreen - kbTop : 0);
-    int maxRows = (visibleBottom - formY_) / rowH_;
+    int maxRows = (visibleBottom - gridTop_ + gridGap_) / (cardH_ + gridGap_);
     if (maxRows < 1) maxRows = 1;
-    if (editingField_ >= 0) {
-      if (editingField_ < formScroll_) formScroll_ = editingField_;
-      if (editingField_ >= formScroll_ + maxRows) formScroll_ = editingField_ - maxRows + 1;
+    int rowsTotal = (gridN + gridCols_ - 1) / gridCols_;
+
+    // formScroll_ conta righe di griglia, a partire dal primo slot (il campo 0
+    // non scorre mai via, resta nel blocco Nominativo in alto).
+    int editingSlot = slotOf(slots, gridN, editingField_);
+    int editingRow = (editingSlot >= 0) ? editingSlot / gridCols_ : -1;
+    if (editingRow >= 0) {
+      if (editingRow < formScroll_) formScroll_ = editingRow;
+      if (editingRow >= formScroll_ + maxRows) formScroll_ = editingRow - maxRows + 1;
     } else if (!VKeyboard.isVisible()) {
       formScroll_ = 0;
     }
-    int y = formY_;
-    for (int i = formScroll_; i < fieldCount(); i++) {
-      bool editing = (editingField_ == i);
-      canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(fieldLabel(i), formX_, y);
+    if (formScroll_ > rowsTotal - 1) formScroll_ = rowsTotal > 0 ? rowsTotal - 1 : 0;
+    if (formScroll_ < 0) formScroll_ = 0;
 
-      String *ref = fieldRef(i);
-      String shown = editing ? (buf_ + "_") : (ref ? *ref : "");
-      if (shown.length() == 0) shown = "-";
-      canvas.setTextColor(editing ? Theme::COL_ACCENT : Theme::COL_TEXT);
-      canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString(shown, formX_ + 220, y - 4);
-      y += rowH_;
-      if (y + rowH_ > canvas.height()) break;
+    for (int g = 0; g < gridN; g++) {
+      int row = g / gridCols_;
+      if (row < formScroll_) continue;
+      int visRow = row - formScroll_;
+      if (visRow >= maxRows) break;
+      int col = g % gridCols_;
+      int cx = formX_ + col * (gridColW_ + gridGap_);
+      int cy = gridTop_ + visRow * (cardH_ + gridGap_);
+      if (slots[g].b < 0) drawFieldCard(canvas, slots[g].a, cx, cy);
+      else drawFieldCardPair(canvas, slots[g].a, slots[g].b, cx, cy);
     }
   }
 
-  void drawList(M5Canvas &canvas) {
-    int y = 140;
+  // v2.02: quante colonne entrano nella larghezza disponibile (stesso
+  // calcolo sia per disegnare sia, via gridCols_/gridColW_, per il
+  // hit-test di onTouch() - vedi commento li'). availW e' la stessa
+  // larghezza usata dal blocco Nominativo (canvas.width() - formX_ - 20).
+  void layoutGrid(int canvasW) {
+    int availW = canvasW - formX_ - 20;
+    int cols = (availW + gridGap_) / (cardTargetW_ + gridGap_);
+    if (cols < 1) cols = 1;
+    if (cols > 4) cols = 4;
+    gridCols_ = cols;
+    gridColW_ = (availW - (cols - 1) * gridGap_) / cols;
+  }
+
+  // v2.02: una card campo della griglia (etichetta piccola sopra, valore
+  // grande sotto) - stesso stile a card del blocco Nominativo ma piu'
+  // piccola, e con Theme::TXT_FIELD al posto di Theme::TXT_HUGE per il
+  // valore.
+  void drawFieldCard(M5Canvas &canvas, int i, int cx, int cy) {
+    bool editing = (editingField_ == i);
+    int ch = cardH_ - 10;
+    canvas.fillRoundRect(cx, cy, gridColW_, ch, 8, Theme::COL_PANEL_BG);
+    canvas.drawRoundRect(cx, cy, gridColW_, ch, 8, editing ? Theme::COL_ACCENT : Theme::COL_BORDER);
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    Theme::drawFit(canvas, fieldLabel(i), cx + 14, cy + 8, gridColW_ - 28);
+
+    String *ref = fieldRef(i);
+    String shown = editing ? (buf_ + "_") : (ref ? *ref : "");
+    if (shown.length() == 0) shown = "-";
+    canvas.setTextColor(editing ? Theme::COL_ACCENT : Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_FIELD);
+    Theme::drawFit(canvas, shown, cx + 14, cy + 34, gridColW_ - 28);
+  }
+
+  // v2.1x: card doppia per lo slot RST TX/RX - stesso stile/dimensioni di
+  // drawFieldCard() ma con due valori affiancati nella stessa card (sinistra
+  // = fieldA/RST TX, destra = fieldB/RST RX), separati da una linea sottile;
+  // ciascuna meta' si tocca ed edita separatamente (vedi onTouch()).
+  void drawFieldCardPair(M5Canvas &canvas, int fieldA, int fieldB, int cx, int cy) {
+    bool editingA = (editingField_ == fieldA);
+    bool editingB = (editingField_ == fieldB);
+    int ch = cardH_ - 10;
+    canvas.fillRoundRect(cx, cy, gridColW_, ch, 8, Theme::COL_PANEL_BG);
+    canvas.drawRoundRect(cx, cy, gridColW_, ch, 8, (editingA || editingB) ? Theme::COL_ACCENT : Theme::COL_BORDER);
+    canvas.drawFastVLine(cx + gridColW_ / 2, cy + 8, ch - 16, Theme::COL_BORDER);
+
+    int halfW = gridColW_ / 2;
+    drawHalfField(canvas, fieldA, cx + 14, cy, halfW - 20, editingA);
+    drawHalfField(canvas, fieldB, cx + halfW + 14, cy, halfW - 20, editingB);
+  }
+
+  void drawHalfField(M5Canvas &canvas, int field, int cx, int cy, int w, bool editing) {
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    Theme::drawFit(canvas, fieldLabel(field), cx, cy + 8, w);
+
+    String *ref = fieldRef(field);
+    String shown = editing ? (buf_ + "_") : (ref ? *ref : "");
+    if (shown.length() == 0) shown = "-";
+    canvas.setTextColor(editing ? Theme::COL_ACCENT : Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_FIELD);
+    Theme::drawFit(canvas, shown, cx, cy + 34, w);
+  }
+
+  // v2.01: blocco Nominativo "in grande" - PORTATO dalla Cardputer
+  // (drawLogExt(): "NOMINATIVO" piccolo sopra, testo a textSize 4 sotto,
+  // avviso DUPE/gia'-lavorato accanto all'etichetta). Qui niente display
+  // esterno separato: e' semplicemente la parte alta del modulo, sempre
+  // visibile, con una card leggera per distinguerlo dagli altri campi.
+  void drawCallBlock(M5Canvas &canvas) {
+    bool editing = (editingField_ == 0);
+    int bw = canvas.width() - formX_ - 20;
+    int bh = callBlockH_ - 10;
+    canvas.fillRoundRect(formX_, formY_, bw, bh, 8, Theme::COL_PANEL_BG);
+    canvas.drawRoundRect(formX_, formY_, bw, bh, 8, editing ? Theme::COL_ACCENT : Theme::COL_BORDER);
+
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String header = "Ora    Nominativo  Banda Modo  RST       POTA";
+    canvas.drawString("NOMINATIVO", formX_ + 16, formY_ + 8);
+
+    int dk = dupeKind();
+    if (dk == 1) {
+      canvas.setTextColor(Theme::COL_ERR);
+      canvas.drawString("DUPE!", formX_ + bw - 140, formY_ + 8);
+    } else if (dk == 2) {
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.drawString("gia' lavorato oggi (altra banda/modo)", formX_ + 180, formY_ + 8);
+    }
+
+    String call = editing ? buf_ : draft_.call;
+    canvas.setTextSize(Theme::TXT_HUGE);
+    if (call.length() == 0 && !editing) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Nominativo", formX_ + 16, formY_ + 32);
+    } else {
+      canvas.setTextColor(dk == 1 ? Theme::COL_ERR : (editing ? Theme::COL_ACCENT : Theme::COL_TEXT));
+      canvas.drawString(call + (editing ? "_" : ""), formX_ + 16, formY_ + 32);
+    }
+  }
+
+  // v2.01: DUPE live (PORTATO da checkDupe() della Cardputer), ricalcolato
+  // ad ogni frame sul nominativo attualmente a schermo - in digitazione
+  // (buf_) o gia' scritto (draft_.call) - non piu' solo al termine della
+  // digitazione del campo. 0 = nessuno, 1 = DUPE (stesso nominativo base,
+  // banda e modo gia' loggati oggi), 2 = nominativo gia' lavorato oggi ma
+  // su banda/modo diversi (solo informativo, come sulla Cardputer).
+  int dupeKind() const {
+    String call = (editingField_ == 0) ? buf_ : draft_.call;
+    call.trim();
+    if (call.length() < 3) return 0;
+    String me = baseCallOf(call);
+    bool otherBandMode = false;
+    for (auto &x : entries_) {
+      if (baseCallOf(x.call) != me) continue;
+      if (x.band == draft_.band && x.mode == draft_.mode) return 1;
+      otherBandMode = true;
+    }
+    return otherBandMode ? 2 : 0;
+  }
+
+  // v2.01: nominativo "base" senza prefissi/suffissi portatili (/P, /QRP,
+  // /M, /MM, F/...) - stesso algoritmo di baseCallOf() della Cardputer: il
+  // pezzo piu' lungo tra gli "/" e' il nominativo vero.
+  static String baseCallOf(String in) {
+    in.trim();
+    in.toUpperCase();
+    String best, cur;
+    for (int i = 0; i <= (int) in.length(); i++) {
+      char c = (i < (int) in.length()) ? in[i] : '/';
+      if (c == '/') {
+        if (cur.length() > best.length()) best = cur;
+        cur = "";
+      } else {
+        cur += c;
+      }
+    }
+    return best;
+  }
+
+  // v2.1x: ingrandita su richiesta esplicita dell'utente ("la prima
+  // schermata occupa una porzione minima del display") - prima usava
+  // TXT_SMALL (0.9) con un massimo fisso di 10 righe a 28px di passo,
+  // lasciando vuota buona parte dei 664px disponibili sotto la barra dei
+  // bottoni. Ora: intestazione e righe a TXT_FIELD (1.6, stessa misura usata
+  // dai valori del modulo di inserimento), passo di riga listRowH_ e numero
+  // di righe calcolato per riempire davvero lo spazio verticale disponibile
+  // invece di un limite fisso a 10.
+  static constexpr int listTop_ = 190;
+  static constexpr int listRowH_ = 48;
+
+  void drawList(M5Canvas &canvas) {
+    int y = listTop_;
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_BODY);
+    String header = "Ora    Nominativo  Freq(kHz) Modo  RST       POTA";
     if (cfg_.logContest) header += "   S/N   Scambio";
     canvas.drawString(header, formX_, y);
-    y += 30;
+    y += listRowH_;
+    int maxRows = (canvas.height() - y - 20) / listRowH_;
+    if (maxRows < 1) maxRows = 1;
     int shown = 0;
-    for (int i = (int) entries_.size() - 1; i >= 0 && shown < 10; i--, shown++) {
+    canvas.setTextSize(Theme::TXT_FIELD);
+    for (int i = (int) entries_.size() - 1; i >= 0 && shown < maxRows; i--, shown++) {
       const QsoEntry &e = entries_[i];
-      String line = e.timeUtc + "  " + pad(e.call, 10) + pad(e.band, 6) + pad(e.mode, 5) +
+      String freqCol = e.freqKHz.length() ? e.freqKHz : e.band;   // v2.1x: fallback banda per i QSO vecchi/satellite
+      String line = e.timeUtc + "  " + pad(e.call, 10) + pad(freqCol, 9) + pad(e.mode, 5) +
                     pad(e.rstTx + "/" + e.rstRx, 10) + (cfg_.logContest ? pad(e.pota, 6) : e.pota);
       if (cfg_.logContest) line += pad(e.serial, 5) + e.exchR;
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(line, formX_, y);
-      y += 28;
+      y += listRowH_;
     }
     if (entries_.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -292,13 +612,6 @@ private:
     int c = 0;
     for (auto &e : entries_) if (e.pota.length() > 0) c++;
     return c;
-  }
-
-  bool isDupe(const QsoEntry &e) {
-    for (auto &x : entries_) {
-      if (x.call.equalsIgnoreCase(e.call) && x.band == e.band && x.mode == e.mode) return true;
-    }
-    return false;
   }
 
   void nowUtc(String &dateOut, String &timeOut) {
@@ -329,32 +642,48 @@ private:
     draft_.myGrid = cfg_.locator;      // v1.90: MY_GRIDSQUARE
     if (draft_.freqTxMHz.length() == 0 && radio() && radio()->isConnected() && radio()->frequencyHz() > 0)
       draft_.freqTxMHz = String(radio()->frequencyHz() / 1e6, 6);   // v1.90: FREQ dal VFO, se la radio e' collegata
-    bool dupeNow = isDupe(draft_);
 
     entries_.push_back(draft_);
     appendToFile(draft_);
     if (cfg_.logContest) { cfg_.contestSerial++; configSave(cfg_); }   // progressivo: avanti di uno ad ogni QSO contest (v0.95)
     draft_ = QsoEntry();
     prefillFromLast(); // banda/modo dell'ultimo QSO: in POTA si resta quasi sempre sullo stesso
-    startFieldEdit(0); // pronto per il prossimo QSO (logging rapido in POTA)
-    dupeWarning_ = dupeNow;   // v1.90: dopo startFieldEdit(0), che lo azzera
+    startFieldEdit(0); // pronto per il prossimo QSO (logging rapido in POTA) - dupeKind() si azzera da solo (draft_.call vuoto)
   }
 
-  // Precompila banda e modo del prossimo QSO con quelli dell'ultimo loggato
+  // Precompila frequenza e modo del prossimo QSO con quelli dell'ultimo loggato
   // (da SD o in questa sessione), solo se il modulo e' ancora vuoto.
   void prefillFromLast() {
     if (cfg_.logContest && draft_.serial.length() == 0) draft_.serial = String(cfg_.contestSerial);   // v0.95
-    // v1.90: con una radio collegata la banda viene dal VFO (piu' affidabile
-    // dell'ultimo QSO, se nel frattempo si e' cambiata banda).
-    if (draft_.band.length() == 0 && radio() && radio()->isConnected()) {
-      String b = bandFromHz(radio()->frequencyHz());
-      if (b.length()) draft_.band = b;
+    // v1.90: con una radio collegata la frequenza viene dal VFO (piu' affidabile
+    // dell'ultimo QSO, se nel frattempo si e' cambiata banda). v2.1x: precompila
+    // il campo Frequenza (kHz) invece della sola banda - banda/FREQ ADIF seguono
+    // da applyFreqDerived().
+    if (draft_.freqKHz.length() == 0 && radio() && radio()->isConnected() && radio()->frequencyHz() > 0) {
+      draft_.freqKHz = String((long) (radio()->frequencyHz() / 1000.0));
+      applyFreqDerived();
     }
     if (!entries_.empty()) {
-      if (draft_.band.length() == 0) draft_.band = entries_.back().band;
+      if (draft_.freqKHz.length() == 0) { draft_.freqKHz = entries_.back().freqKHz; applyFreqDerived(); }
       if (draft_.mode.length() == 0) draft_.mode = entries_.back().mode;
     }
     applyDefaultRst();
+  }
+
+  // v2.1x: sostituisce il vecchio campo "Banda" - l'operatore digita la
+  // frequenza in kHz (es. "7150", come si scrive comunemente in POTA/SOTA) e
+  // da qui si derivano sia la banda ADIF (BAND, nomenclatura standard, usata
+  // anche dal dupe-check) sia il tag FREQ (MHz, stesso formato "6 decimali"
+  // gia' usato dall'autocompilazione da radio in saveDraft()). Richiamata
+  // ogni volta che si lascia il campo Frequenza (commitFieldEdit()/
+  // moveFieldFocus()) e durante prefillFromLast().
+  void applyFreqDerived() {
+    double kHz = draft_.freqKHz.toDouble();
+    if (kHz <= 0) { draft_.band = ""; return; }
+    double hz = kHz * 1000.0;
+    String b = bandFromHz(hz);
+    if (b.length()) draft_.band = b;
+    draft_.freqTxMHz = String(hz / 1e6, 6);
   }
 
   // v1.90: RST di default secondo il modo (si corregge al volo se serve):
@@ -414,6 +743,14 @@ private:
       String tag = colon >= 0 ? spec.substring(0, colon) : spec;
       tag.toUpperCase();
       if (tag == "EOR") {
+        // v2.1x: ricostruisce freqKHz (solo per la colonna Frequenza del
+        // modulo Log) da FREQ se presente - QSO salvati prima di questo campo
+        // (o loggati dal pannello Satelliti) mostreranno comunque la banda,
+        // vedi drawList()/drawFieldCard().
+        if (any && cur.freqKHz.length() == 0 && cur.freqTxMHz.length() > 0) {
+          double mhz = cur.freqTxMHz.toDouble();
+          if (mhz > 0) cur.freqKHz = String((long) (mhz * 1000.0 + 0.5));
+        }
         if (any) entries_.push_back(cur);
         cur = QsoEntry();
         any = false;

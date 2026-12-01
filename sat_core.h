@@ -444,10 +444,22 @@ inline void predStart() {
     predRunning() = true;
 }
 // Da richiamare dal loop() - avanza la ricerca per qualche millisecondo e ritorna.
+// v2.05: budget ridotto da 15 a 4 ms, su segnalazione dell'utente (hardware
+// vero, 01/12/2026) che la ricerca automatica all'avvio (v1.90, qui sopra in
+// predStart()/tick() del pannello Satelliti) rende l'interfaccia molto lenta
+// per tutta la sua durata. Questa ricerca gira ad OGNI giro di loop() finche'
+// non finisce, qualunque pannello sia aperto (anche la home) - 15 ms fissi in
+// piu' per giro, sommati al ridisegno completo dello schermo 1280x720 ad ogni
+// giro (gia' di per se' il costo maggiore), bastavano a far quasi raddoppiare
+// il tempo di un fotogramma durante tutta la ricerca (qualche secondo ad ogni
+// avvio e poi ogni 6 ore). Il lavoro totale e lo stesso, solo spalmato su piu'
+// giri (la ricerca finisce in piu' tempo, ma senza rallentare cosi' tanto
+// l'interfaccia nel frattempo - compreso il rischio di perdere tocchi brevi,
+// vedi nota su handleTouch()/M5.Touch piu' sotto nel .ino).
 inline void predTick() {
     if (!predRunning()) return;
     unsigned long t0 = millis();
-    while (millis() - t0 < 15) {
+    while (millis() - t0 < 4) {
         if (predSat_() >= nSats()) {
             refreshDemoPassEntry();
             qsort(passes(), nPasses(), sizeof(Pass), passCmp);

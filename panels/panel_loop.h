@@ -15,21 +15,32 @@
 // ESP-NOW toccata. Tutto in un'unica schermata, nessuno scrolling - gia' cosi' nella versione
 // precedente (il contenuto non arrivava a riempire i ~664px disponibili sotto la barra di
 // stato), qui il margine e' stato usato per card piu' leggibili invece che per stringere.
+// v2.04: passo di movimento manuale (stepIdx_) persistito su OlrConfig
+// (LOOPSTEP), su richiesta dell'utente di ritrovare ogni impostazione al
+// riavvio.
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../config.h"
 #include "../ui_widgets.h"
 #include "../espnow_loop_rotor.h"
 #include <M5Unified.h>
 
 class LoopPanel : public Panel {
 public:
+  // v2.04: + OlrConfig&, per ritrovare il passo di movimento al riavvio.
+  explicit LoopPanel(OlrConfig &cfg) : cfg_(cfg) {}
+
   const char *name() const override { return "Loop Magnetica"; }
 
   // espnow_loop_rotor_init() e' idempotente: la prima volta (qui o nel pannello
   // Rotore/Satelliti) porta su WiFi STA+ESP-NOW e aggancia subito un pairing
   // gia' salvato su SD (novità v0.81) - senza aspettare "Cerca ricevitore".
-  void onEnter() override { espnow_loop_rotor_init(); loopnow::setScreenActive(true); }
+  void onEnter() override {
+    espnow_loop_rotor_init();
+    loopnow::setScreenActive(true);
+    if (!cfgLoaded_) { stepIdx_ = constrain(cfg_.loopStepIdx, 0, 4); cfgLoaded_ = true; }   // v2.04
+  }
   void onExit() override { loopnow::setScreenActive(false); }
 
   void draw(M5Canvas &canvas) override {
@@ -106,7 +117,7 @@ public:
       if (loopnow::isPaired()) loopnow::unpair(); else loopnow::startPairing();
       return;
     }
-    if (UI::hit(x, y, stepBtn_)) { stepIdx_ = (stepIdx_ + 1) % 5; return; }
+    if (UI::hit(x, y, stepBtn_)) { stepIdx_ = (stepIdx_ + 1) % 5; cfg_.loopStepIdx = stepIdx_; configSave(cfg_); return; }   // v2.04
     const int steps[5] = {1, 10, 50, 200, 1000};
     int step = steps[stepIdx_];
     if (UI::hit(x, y, mvMinus_)) { loopnow::sendCmd(LCMD_MOVE, -step); return; }
@@ -134,6 +145,8 @@ public:
   }
 
 private:
+  OlrConfig &cfg_;             // v2.04
+  bool cfgLoaded_ = false;     // v2.04
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   Rect hdr_, pairBtn_, posCard_, mvCard_, memCard_;

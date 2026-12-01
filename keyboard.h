@@ -43,7 +43,12 @@ public:
   // senza nessun nuovo tentativo. Rate-limitata internamente (non piu' di
   // un tentativo ogni 2s): sicura da richiamare ad ogni giro di loop() -
   // vedi TextInput::update() in text_input.h. Non fa nulla se gia' presente.
-  void recheck();
+  // v1.94: force=true salta il rate-limit e ritenta SUBITO - usato da
+  // TextInput::setTextEntryMode() quando l'utente tocca un campo di testo,
+  // cosi' se l'A164 e' stata collegata nel frattempo viene trovata ed usata
+  // immediatamente invece di aprire prima la tastiera touch e aspettare
+  // fino a 2s il prossimo giro automatico.
+  void recheck(bool force = false);
 
   // Da chiamare nel loop(): aggiorna la coda eventi della libreria.
   void update();

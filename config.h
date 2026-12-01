@@ -109,6 +109,52 @@ struct OlrConfig {
   int16_t rotorElTrimDeciDeg = 0;
   bool rotorAzReverse = true; // confermato invertito sul rotore dell'utente (Cardputer)
 
+  // v2.04: impostazioni dei pannelli persistite su richiesta esplicita
+  // dell'utente ("ogni valore che imposto in qualsiasi schermata deve
+  // memorizzarsi e devo ritrovarlo al riavvio") - prima vivevano solo come
+  // variabili membro dei pannelli, azzerate ad ogni riavvio del Tab5.
+
+  // CW Trainer (panel_cw.h): modo (0=Caratteri,1=Gruppi-5,2=Nominativi,
+  // 3=Koch, stessi valori dell'enum CwMode), livello Koch, velocita'
+  // carattere/effettiva (Farnsworth), volume, categorie attive (bit 0..3 =
+  // Lettere/Numeri/Punteggiatura/Abbreviazioni), stato e lista dei
+  // "caratteri custom" (v2.03).
+  uint8_t cwMode = 3;       // default Koch, come prima di questa modifica
+  int cwKochLevel = 2;
+  int cwCharWpm = 20;
+  int cwEffWpm = 10;
+  int cwVolume = 200;
+  uint8_t cwCatMask = 0x03; // Lettere+Numeri on, come il default precedente
+  bool cwCustomOn = false;
+  String cwCustomChars;
+  // v2.1x: durata sessione a tempo (s), auto-velocita' (streak-based, come
+  // la Cardputer), modo keyer paddle (0 iambic B,1 iambic A,2 tasto
+  // verticale) e inversione paddle per la nuova scheda TX (Grove G53/G54).
+  int cwDurationSec = 60;
+  bool cwAutoSpeed = false;
+  uint8_t cwKeyMode = 0;
+  bool cwKeySwap = false;
+
+  // Cluster/POTA-SOTA (panel_cluster.h): filtro banda/modo correntemente
+  // selezionato (indice nell'elenco fisso del pannello).
+  int clusterBandFilter = 0;
+  int clusterModeFilter = 0;
+
+  // Satelliti + Radar Satelliti (panel_sat.h/panel_radar.h): "solo
+  // preferiti" e' lo stesso filtro logico (stessa lista satelliti/
+  // preferiti) mostrato in entrambi i pannelli - un solo valore condiviso,
+  // cosi' restano sempre allineati anche se toccato dall'uno o dall'altro.
+  bool satFavOnly = false;
+
+  // Loop Magnetica (panel_loop.h): indice del passo di movimento manuale
+  // (0..4 -> 1/10/50/200/1000, vedi steps[] nel pannello).
+  int loopStepIdx = 2; // default 50, come prima di questa modifica
+
+  // Menu laterale (dashboard.h): se ridotto a icona e se la modalita'
+  // doppio pannello e' attiva.
+  bool sidebarCollapsed = false;
+  bool splitPanelOn = false;
+
   // Righe non riconosciute: conservate per riscrittura fedele
   std::vector<String> unknownLines;
 
