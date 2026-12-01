@@ -84,11 +84,36 @@ bool Tab5Keyboard::begin() {
   // tornare a Wire.setClock(100000) o rimuovere la riga.
   Wire.setClock(400000);
 
-  auto cfg = unit.config();
-  cfg.mode = m5::unit::tab5_keyboard::Mode::HID;
-  unit.config(cfg);
+  // v2.1x: FIX bug del mancato riaggancio se l'A164 e' assente all'accensione
+  // (segnalato dall'utente 01/12/2026) - Units.add() va chiamato una volta
+  // sola nella vita del programma: gia' alla primissima chiamata marca
+  // l'unit come "registrato" (M5UnitUnified.cpp::add(): "u._manager = this"
+  // avviene PRIMA e A PRESCINDERE dall'esito, perche' assign(TwoWire&)
+  // costruisce solo l'adattatore I2C in RAM, nessuna transazione reale)
+  // - ogni chiamata successiva a Units.add() sullo STESSO oggetto "unit"
+  // fallisce SEMPRE con "Already added" (isRegistered() ormai vero per
+  // sempre), senza nemmeno provare l'I2C. Prima di questo fix, ogni
+  // recheck() richiamava begin() che rifaceva Units.add() -> falliva
+  // all'istante -> non arrivava MAI a Units.begin() (la vera verifica I2C,
+  // quella si' ripetibile a piacere: legge la versione firmware dell'A164
+  // come controllo di presenza, vedi UnitTab5Keyboard::begin() nella
+  // libreria M5Unit-KEYBOARD) - present_ restava false a vita dal primo
+  // tentativo fallito in poi, qualunque cosa si facesse dopo (collegare la
+  // tastiera, aprire un campo di testo...). Ora: add() solo al primo giro
+  // (added_), poi solo begin() ad ogni tentativo.
+  if (!added_) {
+    auto cfg = unit.config();
+    cfg.mode = m5::unit::tab5_keyboard::Mode::HID;
+    unit.config(cfg);
 
-  if (!Units.add(unit, Wire) || !Units.begin()) {
+    if (!Units.add(unit, Wire)) {
+      present_ = false;
+      return false;
+    }
+    added_ = true;
+  }
+
+  if (!Units.begin()) {
     present_ = false;
     return false;
   }

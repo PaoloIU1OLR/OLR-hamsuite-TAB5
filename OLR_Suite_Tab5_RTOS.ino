@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp8 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp9 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -934,6 +934,33 @@
 //    delle schermate usa gia' un passo di riga di 20-48px (per via del font FreeMonoBold9pt7b,
 //    vedi nota in theme.h) senza sovrapposizioni reali, quindi lasciato invariato per non
 //    disordinare layout gia' testati.
+//
+// Novita' v2.08-RTOSexp9 (01/12/2026): segnalato dall'utente che la tastiera fisica A164 non
+// veniva mai riconosciuta se collegata DOPO l'accensione del Tab5 (avviando con tastiera
+// staccata, poi collegandola, restava invisibile per sempre) - il meccanismo di ritentativo
+// introdotto in v1.93/v1.94 (keyboard.h/.cpp, recheck() ogni 2s o forzato al tocco di un campo
+// di testo) sembrava corretto a leggere il codice applicativo, ma non funzionava mai nella
+// pratica. Causa individuata leggendo il sorgente della libreria M5UnitUnified (non il nostro
+// codice): in M5UnitUnified.cpp, UnitUnified::add(Component&, TwoWire&) marca l'unit come
+// "registrato" (campo interno isRegistered()/_manager) SUBITO alla primissima chiamata, A
+// PRESCINDERE dal fatto che il dispositivo risponda o meno sull'I2C - la funzione assign()
+// chiamata da add() costruisce solo l'oggetto adattatore I2C in RAM, nessuna transazione reale
+// verso l'A164; la vera verifica hardware avviene solo nella successiva UnitUnified::begin()
+// (che legge la versione firmware dell'A164 come controllo di presenza). Una SECONDA chiamata
+// ad add() sullo stesso oggetto unit pero' fallisce SEMPRE con "Already added" e ritorna subito
+// false, senza nemmeno provare begin(). Il nostro Tab5Keyboard::begin() (keyboard.cpp) pero'
+// richiamava sia add() che begin() in blocco ad ogni tentativo (sia quello di setup() iniziale
+// sia ogni retry di recheck()): appena il primo tentativo falliva (tastiera assente
+// all'accensione), tutti i successivi fallivano all'istante su add() "Already added", senza mai
+// arrivare a begin() - cioe' senza mai controllare di nuovo l'I2C vero, qualunque cosa si
+// facesse dopo (collegare la tastiera, toccare un campo di testo...). FIX: aggiunto un flag
+// added_ a Tab5Keyboard (keyboard.h) - Units.add() viene ora chiamato una volta sola nella vita
+// del programma (al primo begin() riuscito), mentre ogni tentativo successivo (setup() o
+// recheck()) richiama solo Units.begin(), che e' pienamente ripetibile e fa la vera verifica
+// I2C ad ogni chiamata. Risultato atteso: collegando la A164 dopo l'accensione, il prossimo
+// recheck() automatico (entro 2s) o il prossimo tocco di un campo di testo la rileva
+// correttamente. *** DA VERIFICARE sull'hardware vero ***, come richiesto dall'utente
+// ("la tastiera la provo tra pochi minuti").
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
