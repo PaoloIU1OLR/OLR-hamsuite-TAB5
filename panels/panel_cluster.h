@@ -173,7 +173,12 @@ private:
   static constexpr int hostFieldX_ = 180, hostFieldY_ = 60;
   static constexpr int filterX_ = 20, filterY_ = 110;
   static constexpr int bandBtnW_ = 100, modeBtnW_ = 110;
-  static constexpr int listY_ = 210, rowH_ = 34;
+  // v2.1x: a 240 (prima 210) - col filtro Modo che occupa 158..194px,
+  // l'intestazione della lista (listY_-26) cadeva DENTRO il filtro
+  // Modo (184, sovrapposizione) - bug di spaziatura segnalato dall'utente
+  // (01/12/2026, "distanziamo tra loro le scritte in modo che non si
+  // sovrappongano"), corretto qui.
+  static constexpr int listY_ = 240, rowH_ = 34;
   static constexpr int qrgBtnY_ = 60, qrgBtnW_ = 160, qrgBtnH_ = 36;
   // v1.90: prima fisso a x=900 - in doppio pannello (~530 px) il bottone
   // "Vai in QRG" finiva fuori dal pannello. Ora ancorato al bordo destro.

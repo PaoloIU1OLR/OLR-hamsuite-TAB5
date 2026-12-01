@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp7 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp8 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -895,6 +895,45 @@
 //    singola transazione e lasciare piu' budget al resto del giro di loop(). *** DA VERIFICARE
 //    sull'hardware vero ***: se risultasse instabile (caratteri persi/ripetuti), si puo' tornare
 //    a 100 kHz in keyboard.cpp::begin().
+//
+// Novita' v2.08-RTOSexp8 (01/12/2026): dopo la prima prova pratica di v2.08-RTOSexp7,
+// l'utente ha precisato meglio cosa si aspettava dalla scheda CW TX/paddle (le 4 modalita'
+// della Cardputer, QSO simulato incluso - "la piu' divertente") e ha chiesto una revisione
+// generale della spaziatura su tutte le schermate.
+// CW TX / PADDLE (panel_cw.h):
+//  - richiesta: le modalita' erano "Libera (paddle, decodifica a schermo) / il Tab5 manda una
+//    nota o una serie da rifare / il Tab5 propone una frase da inviare col paddle / QSO
+//    simulato" - v2.08-RTOSexp7 aveva portato solo Libero + un unico "Esercizio" (equivalente
+//    alle modalita' eco lettere/gruppi/nominativi della Cardputer, gia' unificate su
+//    generateSequence()), omettendo deliberatamente Frase e QSO simulato. Qui si completa il
+//    porting di runTxSession() della Cardputer (OLR_Suite_v2.8.ino, righe ~10682-10930):
+//    selettore a 4 bottoni (Libero/Esercizio/Frase/QSO sim.) al posto del vecchio interruttore
+//    a due stati.
+//  - "Frase" (TxMode::Phrase, PORTATO da txMode==4): una frase (lista kTxPhrases[], placeholder
+//    MYCALL sostituito dal nominativo di Impostazioni) viene MOSTRATA a schermo (NON suonata,
+//    si copia a vista) e va inviata col paddle, poi Valuta - stesso confronto normalizzato
+//    dell'Esercizio.
+//  - "QSO sim." (TxMode::Qso, PORTATO da txMode==5 - "la piu' divertente"): simulazione di un
+//    QSO completo in 3 passi (chiamata CQ, scambio rapporti 5NN, saluti finali "73"): la
+//    controparte simulata (nominativo generato a caso) "trasmette" in CW (da copiare ad
+//    orecchio, suonata come l'Esercizio) e si invia la risposta col paddle - un testo d'aiuto
+//    mostra la risposta attesa (come la Cardputer fa per entrambe Frase/QSO), confronto
+//    "contiene" invece che esatto (nominativi/5NN/73 possono comparire in ordine leggermente
+//    diverso). Punteggio OK/ER, auto-velocita' e sessione a tempo condivisi con le altre
+//    modalita' a bersaglio.
+//  - "Riascolta" nascosto in modo Frase (niente da riascoltare, e' testo non suonato); il
+//    bottone "Nuovo bersaglio" cambia etichetta per modalita' ("Nuova frase"/"Salta passo").
+// SPAZIATURA (tutte le schermate):
+//  - richiesta: "controlla dove puoi tutte le schermate e distanziamo tra loro le scritte in
+//    modo che non si sovrappongano" - rivista la scheda TX (righe riorganizzate su 4 livelli
+//    ben separati, vedi sopra) e ripassate tutte le altre schermate del progetto (Log,
+//    Impostazioni, Satelliti, Cluster, Contest, Loop, Radar, Rotore, Spettro IC-705/QMX,
+//    Waterfall, dashboard/barra di stato). Trovata e corretta UNA sovrapposizione reale: nel
+//    pannello Cluster (panel_cluster.h) l'intestazione della lista spot (listY_-26) cadeva
+//    DENTRO il rettangolo del filtro Modo (158..194px) - listY_ spostato da 210 a 240. Il resto
+//    delle schermate usa gia' un passo di riga di 20-48px (per via del font FreeMonoBold9pt7b,
+//    vedi nota in theme.h) senza sovrapposizioni reali, quindi lasciato invariato per non
+//    disordinare layout gia' testati.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
