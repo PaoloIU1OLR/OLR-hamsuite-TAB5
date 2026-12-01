@@ -304,6 +304,18 @@ private:
     TextInput::setTextEntryMode(true);
   }
 
+  // v2.1x: sequenza INVIO rapida per il pile-up - richiesta esplicita
+  // dell'utente ("in un pile up non perdo tempo"): Nominativo -> Invio ->
+  // RST TX -> Invio -> RST RX -> Invio -> salva il QSO e torna pronto per il
+  // Nominativo successivo. Prima Invio avanzava in sequenza su TUTTI i campi
+  // (Frequenza, Modo, Locatore, Parco POTA, Note, ...) - ora quegli altri
+  // campi si raggiungono SOLO col touch (gia' cosi' in onTouch()): se li si
+  // lascia con Invio dalla tastiera e' un'edit mirata di un campo singolo,
+  // il modulo resta aperto sullo stesso campo senza avanzare da solo altrove
+  // (ne' si salva il QSO). Frequenza/Modo restano normalmente quelli
+  // dell'ultimo QSO (prefillFromLast()) o del VFO della radio collegata -
+  // in POTA si resta quasi sempre sulla stessa banda/modo per tutto il
+  // pile-up, si tocca il campo solo quando cambia davvero.
   void commitFieldEdit() {
     if (editingField_ < 0) return;
     String *ref = fieldRef(editingField_);
@@ -314,11 +326,12 @@ private:
     if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
     if (finished == 1) applyFreqDerived();  // v2.1x: frequenza appena scritta -> banda/FREQ ADIF derivati
     if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
-    if (finished == fieldCount() - 1) {
-      saveDraft();
-    } else {
-      startFieldEdit(finished + 1);
-    }
+
+    if (finished == 0) startFieldEdit(3);        // Nominativo -> RST TX
+    else if (finished == 3) startFieldEdit(4);   // RST TX -> RST RX
+    else if (finished == 4) saveDraft();         // RST RX -> salva, pronto per il prossimo nominativo
+    // qualunque altro campo (raggiunto solo col touch): nessun avanzamento
+    // automatico, il modulo resta aperto cosi' com'e'.
   }
 
   void cancelFieldEdit() {

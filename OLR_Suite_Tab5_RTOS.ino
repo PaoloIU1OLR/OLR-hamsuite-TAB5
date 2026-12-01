@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp4 (FORK SPERIMENTALE, vedi nota sotto)
+// OLR Suite Tab5 - v2.08-RTOSexp5 (fork RTOS, ora il ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -788,6 +788,38 @@
 //    in v2.08-RTOSexp3.
 //  - config.h/.cpp: 4 nuovi campi persistiti su SD (cwDurationSec/cwAutoSpeed/cwKeyMode/
 //    cwKeySwap), stesso schema delle impostazioni CW gia' esistenti.
+//
+// Decisione (01/12/2026): "questa fork e' nettamente migliore della stabile quindi da ora
+// questa e' la principale" - da qui in avanti questo fork RTOS e' il progetto Tab5 principale,
+// non piu' un esperimento a parte (il fork stabile OLR_Suite_Tab5.ino resta disponibile, ma non
+// e' piu' quello su cui si lavora di default). Su GitHub, il branch "main" del repository
+// contiene ora questo fork; il vecchio fork stabile e' stato preservato nel branch
+// "stable-legacy".
+//
+// Novita' v2.08-RTOSexp5 (01/12/2026): richiesta esplicita dell'utente sulla sequenza da
+// tastiera del Logbook durante un pile-up ("in un pile up non perdo tempo").
+// LOGBOOK (panel_log.h):
+//  - commitFieldEdit() (il campo che segue quando si preme Invio dalla tastiera) non avanza piu'
+//    in sequenza su TUTTI i campi del modulo (Nominativo->Frequenza->Modo->RST TX->RST RX->
+//    Locatore->...). Ora la sequenza INVIO e' solo: Nominativo -> Invio -> RST TX -> Invio ->
+//    RST RX -> Invio -> salva il QSO e torna pronto per il Nominativo successivo. Gli altri campi
+//    (Frequenza, Modo, Locatore, Parco POTA, Note, ed i due campi Contest) restano raggiungibili
+//    SOLO col tocco (gia' cosi' in onTouch(), invariato) - se si lascia uno di questi con Invio
+//    dalla tastiera fisica, il modulo resta semplicemente aperto sullo stesso campo, senza
+//    avanzare da solo altrove ne' salvare. Frequenza/Modo restano quelli dell'ultimo QSO
+//    (prefillFromLast(), gia' presente) o del VFO della radio collegata - in un pile-up si resta
+//    quasi sempre sulla stessa banda/modo, si tocca il campo solo quando cambia davvero. Le
+//    frecce della tastiera fisica (moveFieldFocus()/moveFieldFocusRow(), v2.05/v2.1x) restano
+//    libere su tutti i campi, invariate - servono a correggere un campo precedente, non fanno
+//    parte di questa sequenza rapida.
+//  - verificato (nessun codice cambiato, gia' corretto): i QSO vengono salvati in formato ADIF
+//    standard (qso_log.h: appendToFile()/buildAdifLine(), tag CALL/QSO_DATE/TIME_ON/BAND/MODE/
+//    RST_SENT/RST_RCVD + campi opzionali) in /OLR_TAB5/LOG/log_YYYYMMDD.adi; il controllo
+//    duplicati (dupeKind(), v2.01) confronta nominativo base (baseCallOf(), ignora /P /QRP /M...)
+//    + banda + modo fra tutti i QSO del giorno corrente ricaricati da quel file (loadTodayFromSd())
+//    - stesso nominativo/banda/modo = DUPE vero, stesso nominativo ma banda/modo diversi = solo
+//    avviso informativo (coerente con la prassi radioamatoriale: banda uguale ma modo diverso non
+//    e' un doppione).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
