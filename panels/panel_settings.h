@@ -152,11 +152,11 @@ private:
   int scanCount_ = 0;
 
   static constexpr int TAB_Y = 70, TAB_H = 44;
-  // v2.1x: 48 -> 42 px per riga - fa posto alle due nuove righe QRZ.com
-  // (utente/password) nella pagina Generale (12 righe adesso, invece di 10),
-  // restando dentro ai 664 px del pannello (720 - barra di stato): 140 +
-  // 12*42 = 644, + la riga d'aiuto sotto = 650, ancora dentro.
-  static constexpr int ROWS_Y = 140, ROW_H = 42;
+  // v2.1x: 42 -> 39 px per riga - fa posto alla nuova riga "Spegni display
+  // dopo" nella pagina Generale (13 righe adesso, invece di 12), restando
+  // dentro ai 664 px del pannello (720 - barra di stato): 140 + 13*39 = 647,
+  // + la riga d'aiuto sotto = 653, ancora dentro.
+  static constexpr int ROWS_Y = 140, ROW_H = 39;
 
   int tabW() const { int w = (lastW_ - 48 - 2 * 12) / 3; return w > 220 ? 220 : w; }
   int tabX(int i) const { return 24 + i * (tabW() + 12); }
@@ -172,7 +172,7 @@ private:
     uint32_t color = Theme::COL_TEXT;
     bool secret = false;
   };
-  static constexpr int MAX_ROWS = 12;
+  static constexpr int MAX_ROWS = 13;
   Row rows_[MAX_ROWS];
   int rowCount_ = 0;
 
@@ -185,7 +185,7 @@ private:
     F_RSSID = 31, F_RWPASS = 32, F_RIP = 33, F_RUSER = 34, F_RPASS = 35,
     F_QRZUSER = 26, F_QRZPASS = 27,   // v2.1x
   };
-  enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_RTYPE, A_RMODE, A_RCONNECT,
+  enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_DSLEEP, A_RTYPE, A_RMODE, A_RCONNECT,
                   A_WIFI_SCAN = 200, A_WIFI_SCAN_CANCEL = 201, A_WIFI_PICK_BASE = 210 /* .. +MAX_SCAN-1 */ };
 
   void addEdit(int id, const String &label, const String &value, bool secret = false) {
@@ -213,6 +213,13 @@ private:
       snprintf(b, sizeof(b), "UTC%s%d:%02d", off >= 0 ? "+" : "-", abs(off) / 60, abs(off) % 60);
       addAction(A_UTCOFF, "Fuso orario locale", b);
       addAction(A_BRIGHT, "Luminosita'", String((int) cfg_.brightness * 100 / 255) + "%");
+      // v2.1x: risparmio batteria - richiesta esplicita dell'utente ("possiamo
+      // spegnere il display dopo un tot di inattivita' e riaccenderlo toccando
+      // lo schermo o un tasto della tastiera?"). Riusa cfg_.standbySeconds, un
+      // campo gia' presente (chiave SD SLEEP, portato dalla Cardputer) ma mai
+      // collegato a nulla su questo progetto Tab5 - vedi dsleepLabel()/.ino
+      // per l'uso vero (spegnimento/riaccensione display).
+      addAction(A_DSLEEP, "Spegni display dopo", dsleepLabel(cfg_.standbySeconds));
       addEdit(F_ALT, "Quota stazione (m)", String(cfg_.stationAltM));
       addEdit(F_CLHOST, "Cluster host", cfg_.clusterHost);
       addEdit(F_CLPORT, "Cluster porta", String(cfg_.clusterPort));
@@ -345,6 +352,15 @@ private:
         configSave(cfg_);
         break;
       }
+      case A_DSLEEP: {
+        // v2.1x: Mai -> 30s -> 1min -> 2min -> 5min -> 10min -> Mai...
+        static const uint16_t steps[6] = {0, 30, 60, 120, 300, 600};
+        int next = 0;
+        for (int i = 0; i < 6; i++) { if (steps[i] > cfg_.standbySeconds) { next = i; break; } }
+        cfg_.standbySeconds = steps[next];
+        configSave(cfg_);
+        break;
+      }
       case A_RTYPE:
         cfg_.radioType = (cfg_.radioType + 1) % 3;
         configSave(cfg_);
@@ -420,6 +436,15 @@ private:
     }
     WiFi.scanDelete();
     wifiScanning_ = true;
+  }
+
+  // v2.1x: etichetta della riga "Spegni display dopo" (0 = mai, altrimenti
+  // secondi - mostrati come minuti quando sono un multiplo esatto, altrimenti
+  // in secondi, cosi' "30" non diventa "0 min").
+  static String dsleepLabel(uint16_t sec) {
+    if (sec == 0) return "Mai";
+    if (sec % 60 == 0) return String(sec / 60) + " min";
+    return String(sec) + " s";
   }
 
   // Testo/colore della riga "Radio" (stessa logica della v1.16/v1.80).

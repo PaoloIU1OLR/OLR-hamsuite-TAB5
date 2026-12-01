@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp12 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp13 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1062,6 +1062,50 @@
 // (senza toccare codice) e' lasciare vuote le credenziali QRZ nei Settaggi e usare solo il
 // bottone manuale quando serve davvero.
 //
+// Novita' v2.08-RTOSexp13 (01/12/2026): risparmio batteria - richiesta esplicita dell'utente
+// ("che modi abbiamo per risparmiare batteria? possiamo spegnere il display dopo un tot di
+// inattivita' e riaccenderlo toccando lo schermo o un tasto della tastiera?"). Aggiunto
+// spegnimento automatico del display dopo N secondi senza tocchi/tasti, riacceso dal primo
+// tocco o dalla prima pressione tastiera successiva:
+//  - Nuova riga "Spegni display dopo" in Settaggi/Generale (Mai/30s/1/2/5/10 min, ciclica come
+//    "Luminosita'" - panel_settings.h, nuovo A_DSLEEP). Riusa cfg.standbySeconds, un campo gia'
+//    presente nella config (chiave SD SLEEP, ereditato dalla Cardputer) ma MAI collegato a
+//    nulla finora su questo progetto Tab5 - nessuna nuova chiave SD, retrocompatibile con un
+//    config.txt gia' esistente. Default 120s (2 min), come il valore di default gia' presente
+//    in quel campo.
+//  - OLR_Suite_Tab5_RTOS.ino: nuovi g_displayAsleep/g_lastActivityMs/wakeDisplay()/
+//    sleepDisplayIfIdle(). handleTouch()/handleKeyboard() (in cima a loop(), v1.98) aggiornano
+//    g_lastActivityMs ad ogni tocco/tasto quando il display e' acceso; sleepDisplayIfIdle() -
+//    chiamata subito dopo, prima della fase di disegno - spegne il display quando il tempo
+//    trascorso dall'ultima attivita' supera cfg.standbySeconds (0 = "Mai", disattivato).
+//  - Spegnimento: M5.Display.setBrightness(0) (la retroilluminazione, quasi certamente la voce
+//    di consumo maggiore del pannello) + M5.Display.sleep() (comando di sleep al controller
+//    del pannello, per il risparmio aggiuntivo che offre). *** DA VERIFICARE AL PRIMO
+//    COLLEGAMENTO VERO ***: il Tab5 usa un pannello MIPI-DSI, non la SPI delle altre board
+//    M5Stack dove sleep()/wakeup() di M5GFX/LovyanGFX sono piu' collaudati - se si rivelasse
+//    poco affidabile su questo pannello (es. un wakeup() che non riporta davvero l'immagine),
+//    la sola retroilluminazione spenta (setBrightness(0)/setBrightness(cfg.brightness)) resta
+//    comunque un risparmio reale, gia' di per se' sufficiente a spegnere visivamente lo
+//    schermo: in quel caso si puo' togliere la singola riga sleep()/wakeup() senza perdere il
+//    resto della funzione.
+//  - Riaccensione: il PRIMO tocco/tasto dopo lo spegnimento (handleTouch()/handleKeyboard())
+//    chiama wakeDisplay() e torna subito, SENZA inoltrare quel tocco/tasto a sidebar/pannello
+//    sottostante (come su un telefono) - altrimenti si rischierebbe di premere per sbaglio
+//    quel che si trovava sotto il dito, o di scrivere alla cieca il primo carattere digitato,
+//    quando lo schermo era spento.
+//  - Mentre il display e' spento si salta anche l'intera fase di composizione/disegno del
+//    fotogramma (dashboard, pannello attivo, barra di stato, pushSprite) - risparmio CPU oltre
+//    al solo schermo, visto che ridisegnare 1280x720 ad ogni giro di loop() non e' gratis. Il
+//    resto del lavoro di sottofondo (radio CAT, WiFi, ESP-NOW Loop/Rotore/Satelliti, backup
+//    log, orologio/NTP) continua invariato durante lo spegnimento: e' solo la UI a fermarsi,
+//    non la suite - un QSO ricevuto via CAT o un passaggio satellite non vengono persi.
+//  - Risparmio batteria NON ancora affrontati in questa versione (possibili sviluppi futuri, se
+//    richiesti): spegnimento del WiFi quando non necessario (va in conflitto con CAT via
+//    rete/QRZ lookup/NTP, da ripensare con un timeout proprio piu' lungo), riduzione della
+//    frequenza CPU dell'ESP32-P4 in idle, spegnimento vero e proprio (deep sleep) - quest'ultimo
+//    perderebbe lo stato RTOS in RAM (coda touch, task, connessioni radio/WiFi) e richiederebbe
+//    un riavvio completo al risveglio, piu' invasivo di un semplice spegnimento display.
+//
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
 //   - M5GFX      >= 0.3.0
@@ -1368,6 +1412,55 @@ struct TouchTapEvt { int16_t x, y; };
 static QueueHandle_t g_touchQueue = nullptr;
 static TaskHandle_t g_inputTaskHandle = nullptr;
 
+// ---------------------------------------------------------------------------
+// v2.1x: risparmio batteria - spegnimento automatico del display dopo un
+// periodo di inattivita', riacceso toccando lo schermo o premendo un tasto
+// qualsiasi della tastiera (richiesta esplicita dell'utente, 01/12/2026:
+// "possiamo spegnere il display dopo un tot di inattivita' e riaccenderlo
+// toccando lo schermo o un tasto della tastiera?"). Timeout configurabile in
+// Settaggi/Generale ("Spegni display dopo": Mai/30s/1-2-5-10min), riusa
+// cfg_.standbySeconds - un campo gia' presente (chiave SD SLEEP, portato
+// dalla Cardputer) ma mai collegato a nulla su questo progetto Tab5 prima
+// d'ora.
+//
+// Cosa fa davvero lo spegnimento: M5.Display.setBrightness(0) (sicuramente
+// efficace: la retroilluminazione e' quasi certamente la voce di consumo
+// maggiore del pannello) + M5.Display.sleep() (comando "sleep" al
+// controller del pannello stesso, per il risparmio ulteriore che offre -
+// *** DA VERIFICARE sull'hardware vero: il Tab5 usa un pannello MIPI-DSI,
+// non la SPI delle altre board M5Stack dove sleep()/wakeup() sono piu'
+// collaudati - se si rivelasse poco affidabile su questo pannello, la sola
+// retroilluminazione spenta resta comunque un risparmio reale e gia' functioning
+// di per se' ***). In piu', mentre il display e' spento si salta l'intera
+// fase di composizione/disegno del fotogramma (vedi loop()) - CPU risparmiata
+// oltre al solo schermo, visto che ridisegnare 1280x720 e mandarlo via
+// pushSprite() non e' gratis. Tutto il resto (radio CAT, WiFi, ESP-NOW
+// Loop/Rotore/Satelliti, backup log) continua a girare invariato durante lo
+// spegnimento - e' solo il display/la UI a fermarsi, non la suite.
+//
+// Il PRIMO tocco/tasto dopo lo spegnimento serve SOLO a riaccendere (come su
+// un telefono): non viene inoltrato al pannello/sidebar sotto, per non far
+// scattare per sbaglio un bottone che si trovava li' sotto il dito.
+static bool g_displayAsleep = false;
+static unsigned long g_lastActivityMs = 0;
+
+static void wakeDisplay() {
+  g_lastActivityMs = millis();
+  if (!g_displayAsleep) return;
+  M5.Display.wakeup();
+  M5.Display.setBrightness(config.brightness);
+  g_displayAsleep = false;
+}
+
+static void sleepDisplayIfIdle() {
+  if (g_displayAsleep) return;
+  if (config.standbySeconds == 0) return;   // "Mai"
+  if (millis() - g_lastActivityMs < (unsigned long) config.standbySeconds * 1000UL) return;
+  M5.Display.setBrightness(0);
+  M5.Display.sleep();
+  g_displayAsleep = true;
+}
+
 static void inputPollTask(void *) {
   for (;;) {
     M5.update();
@@ -1383,6 +1476,12 @@ static void inputPollTask(void *) {
 void handleTouch() {
   TouchTapEvt t;
   if (xQueueReceive(g_touchQueue, &t, 0) != pdTRUE) return;   // v2.00-RTOS: niente di nuovo in coda
+
+  // v2.1x: display spento -> questo tocco serve SOLO a riaccenderlo, non va
+  // inoltrato a sidebar/pannelli (altrimenti si rischia di premere per sbaglio
+  // quel che si trovava sotto il dito quando lo schermo era spento).
+  if (g_displayAsleep) { wakeDisplay(); return; }
+  g_lastActivityMs = millis();
 
   int sw = Theme::screenW();
   int sh = Theme::screenH();
@@ -1461,7 +1560,19 @@ void handleTouch() {
 
 void handleKeyboard() {
   TextInput::update();
+  // v2.1x: display spento -> un tasto qualsiasi (frecce, Invio, lettere...)
+  // serve SOLO a riaccendere, gli eventi in coda vengono scartati senza
+  // raggiungere onKey() del pannello attivo (stessa logica del tocco sopra -
+  // niente inserito "alla cieca" in un campo mentre lo schermo era spento).
+  if (g_displayAsleep) {
+    if (TextInput::hasEvent()) {
+      while (TextInput::hasEvent()) TextInput::nextEvent();   // svuota la coda: serviva solo a svegliare
+      wakeDisplay();
+    }
+    return;
+  }
   while (TextInput::hasEvent()) {
+    g_lastActivityMs = millis();
     KeyEvent ev = TextInput::nextEvent();
     int target = activePanel[focusedSlot];
     if (target >= 0) panels[target]->onKey(ev);
@@ -1637,6 +1748,7 @@ void setup() {
   }
   configLoad(config);
   M5.Display.setBrightness(config.brightness);
+  g_lastActivityMs = millis();   // v2.1x: il conteggio per lo spegnimento display parte da qui, non da zero
   applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
   radioLink.setCivAddr(config.radioCivAddr);
   setActiveRadioType(config.radioType);   // v0.90: IC-705 o QMX/RedCorner, da SD
@@ -1706,6 +1818,14 @@ void loop() {
   // ancora reso asincrono, possibile causa dei blocchi piu' vistosi).
   handleTouch();
   handleKeyboard();
+
+  // v2.1x: se il display e' acceso e nessuno lo tocca/preme da troppo
+  // tempo, lo spegne (vedi sleepDisplayIfIdle()/wakeDisplay() in cima al
+  // file). Va fatta qui, DOPO handleTouch()/handleKeyboard() (altrimenti un
+  // tocco/tasto arrivato in questo stesso giro aggiornerebbe
+  // g_lastActivityMs troppo tardi) e PRIMA della fase di disegno piu' sotto,
+  // che va saltata quando il display e' spento.
+  sleepDisplayIfIdle();
 
   // v2.08: come il resto di questa nota in cima a loop() gia' spiega, il
   // vero limite non e' QUANTO costa disegnare un pannello, ma che il nostro
@@ -1797,37 +1917,46 @@ void loop() {
     if (millis() - lastHomeMs > 1000) { lastHomeMs = millis(); updateHomeInfo(); }
   }
 
-  int sw = Theme::screenW();
-  int sh = Theme::screenH();
+  // v2.1x: con il display spento si salta l'intera composizione/disegno del
+  // fotogramma (dashboard, pannelli, barra di stato, pushSprite) - oltre al
+  // consumo della retroilluminazione/pannello (gia' spenti da
+  // sleepDisplayIfIdle()), ridisegnare 1280x720 e mandarlo via pushSprite()
+  // ha un costo CPU reale che qui non serve a nulla, visto che non c'e'
+  // nulla da vedere. Il resto del giro (radio CAT, WiFi, ESP-NOW, log,
+  // rotazione/orologio sopra) continua comunque, invariato.
+  if (!g_displayAsleep) {
+    int sw = Theme::screenW();
+    int sh = Theme::screenH();
 
-  int selA = -1, selB = -1;
-  for (int i = 0; i < sidebarCount; i++) {
-    if (sidebarItems[i].panelIndex == activePanel[0]) selA = i;
-    if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
+    int selA = -1, selB = -1;
+    for (int i = 0; i < sidebarCount; i++) {
+      if (sidebarItems[i].panelIndex == activePanel[0]) selA = i;
+      if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
+    }
+    pollInputAgain();   // v2.08: appena prima della fase di disegno vera e propria
+    dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
+
+    int sbw = dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
+    if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
+      int halfW = (sw - sbw) / 2;
+      int panelH = sh - Theme::TOPBAR_H;
+
+      // v1.90: canvas persistenti (vedi drawPanelInto()), non piu' creati/distrutti ad ogni frame
+      drawPanelInto(g_panelCanvasA, activePanel[0], halfW, panelH, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);
+      pollInputAgain();   // v2.08: tra i due pannelli in doppio pannello, il piu' lento non ritarda la lettura dell'altro tocco
+      drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB);
+
+      canvas.drawFastVLine(sbw + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
+    } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
+      int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
+      drawPanelInto(g_panelCanvasA, idx, sw - sbw, sh - Theme::TOPBAR_H, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);   // v1.90
+    }
+
+    pollInputAgain();   // v2.08: subito prima di comporre/mandare il fotogramma a schermo
+    drawTopBar();
+    TextInput::draw(canvas, sw, sh);
+    canvas.pushSprite(0, 0);
   }
-  pollInputAgain();   // v2.08: appena prima della fase di disegno vera e propria
-  dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
-
-  int sbw = dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
-  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
-    int halfW = (sw - sbw) / 2;
-    int panelH = sh - Theme::TOPBAR_H;
-
-    // v1.90: canvas persistenti (vedi drawPanelInto()), non piu' creati/distrutti ad ogni frame
-    drawPanelInto(g_panelCanvasA, activePanel[0], halfW, panelH, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);
-    pollInputAgain();   // v2.08: tra i due pannelli in doppio pannello, il piu' lento non ritarda la lettura dell'altro tocco
-    drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB);
-
-    canvas.drawFastVLine(sbw + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
-  } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
-    int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
-    drawPanelInto(g_panelCanvasA, idx, sw - sbw, sh - Theme::TOPBAR_H, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);   // v1.90
-  }
-
-  pollInputAgain();   // v2.08: subito prima di comporre/mandare il fotogramma a schermo
-  drawTopBar();
-  TextInput::draw(canvas, sw, sh);
-  canvas.pushSprite(0, 0);
 
   // v1.96: delay ADATTIVO invece di un fisso delay(20) ad ogni giro - segnalato
   // dall'utente come lentezza generale nell'uso, non solo nell'immissione testo.
