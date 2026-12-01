@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp5 (fork RTOS, ora il ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp6 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -821,6 +821,32 @@
 //    avviso informativo (coerente con la prassi radioamatoriale: banda uguale ma modo diverso non
 //    e' un doppione).
 //
+// Novita' v2.08-RTOSexp6 (01/12/2026): richiesta dell'utente dopo aver notato sulla home
+// "Prossimo Satellite - Ricerca passaggi..." lentissimo a finire e ripetuto identico ad ogni
+// riavvio ("cosa sta facendo?... ad ogni avvio ricomincia da capo").
+// SATELLITI (sat_core.h/panel_sat.h):
+//  - spiegazione del comportamento segnalato (nessun codice "rotto": la ricerca passaggi
+//    (predTick()) calcola in RAM, un pezzetto alla volta fra un giro di loop() e l'altro (budget
+//    4ms, v2.05, apposta per non bloccare il touch durante il calcolo) i prossimi passaggi di
+//    tutti i satelliti con TLE validi su una finestra di 24h; il risultato non veniva pero' MAI
+//    salvato su SD, quindi un riavvio lo perdeva sempre e la ricerca ripartiva obbligatoriamente
+//    da zero al prossimo avvio).
+//  - scelta dall'utente fra piu' alternative proposte: salvare su SD l'ultimo risultato, con
+//    indicazione di quanto e' vecchio, piu' un modo per forzare il ricalcolo (gia' presente: il
+//    tasto "Cerca passaggi" nei pannelli Satelliti/Radar, invariato).
+//  - sat_core.h: nuova cache su SD (/705SAT/passes_cache.txt, savePassesCache()/
+//    loadPassesCache()) - ogni passaggio salvato per NORAD (non per indice in sats()[], che
+//    dipende dall'ordine di sats.txt) insieme all'istante del completamento (predCacheEpoch());
+//    predTick() la scrive ad ogni ricerca completata, panel_sat.h::prepare() la rilegge una sola
+//    volta all'avvio (prima che parta la prima ricerca automatica).
+//  - updateHomeInfo() nel .ino: il widget home "Prossimo Satellite" ora mostra l'elenco gia' noto
+//    (dalla cache o da una ricerca completata in questa sessione) con una riga "Passaggi calcolati
+//    X min/h fa" - "Ricerca passaggi... X%" si vede SOLO se non c'e' proprio nessun dato (es. il
+//    primissimo avvio in assoluto, cache compresa); durante un ricalcolo (automatico ogni 6h o
+//    forzato col tasto "Cerca passaggi") si vede "Aggiornamento in corso... X%" invece di un
+//    elenco incompleto che cambierebbe a scatti (passes()/nPasses() vengono svuotati e
+//    ricostruiti un satellite alla volta durante il calcolo).
+//
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
 //   - M5GFX      >= 0.3.0
@@ -1266,13 +1292,34 @@ static void clockTick() {
 static void updateHomeInfo() {
   String sat[Dashboard::HOME_LINES], spots[Dashboard::HOME_LINES];
   int ns = 0, nsp = 0;
+  // v2.1x: con la cache su SD (sat_core.h::loadPassesCache(), caricata una
+  // volta all'avvio da panel_sat.h::prepare()) qui c'e' quasi sempre gia' un
+  // elenco noto da mostrare, anche subito dopo un riavvio - prima si restava
+  // sempre su "Ricerca passaggi... X%" per tutta la ricerca (segnalato
+  // dall'utente come lentissimo e ripetuto identico ad ogni avvio). Mentre la
+  // ricerca gira in background (predRunning()) si mostra SOLO la percentuale
+  // e non l'elenco - passes()/nPasses() vengono svuotati e ricostruiti un
+  // satellite alla volta da predTick() nel frattempo, mostrarli live
+  // sarebbe un elenco incompleto che cambia a scatti, non un vero "dato
+  // vecchio ma stabile". Da ferma, insieme all'elenco si vede anche da
+  // quanto e' stato calcolato (richiesto esplicitamente dall'utente:
+  // "indicando quanto e' vecchio quel dato") - il tasto "Cerca passaggi" nei
+  // pannelli Satelliti/Radar resta il modo per forzare un ricalcolo.
   if (!satcore::clockSet()) {
     sat[ns++] = "Orologio non sincronizzato";
   } else if (satcore::predRunning()) {
-    sat[ns++] = String("Ricerca passaggi... ") + satcore::predProgress() + "%";
+    bool haveCache = satcore::predCacheEpoch() > 0;
+    sat[ns++] = String(haveCache ? "Aggiornamento in corso... " : "Ricerca passaggi... ") +
+                satcore::predProgress() + "%";
   } else {
     static int idx[satcore::MAX_PASSES];
     int n = satcore::passBuildView(idx, false);
+    if (satcore::predCacheEpoch() > 0) {
+      long ageS = (long) satcore::nowEpoch() - (long) satcore::predCacheEpoch();
+      String ageStr = ageS < 60 ? "poco fa" : (ageS < 3600 ? String(ageS / 60) + " min fa" : String(ageS / 3600) + "h fa");
+      sat[ns++] = "Passaggi calcolati " + ageStr;
+    }
+    int before = ns;
     uint32_t now = satcore::nowEpoch();
     for (int i = 0; i < n && ns < Dashboard::HOME_LINES; i++) {
       const satcore::Pass &p = satcore::passes()[idx[i]];
@@ -1284,7 +1331,7 @@ static void updateHomeInfo() {
       else when = String("tra ") + (toAos / 60) + "m" + (toAos % 60) + "s";
       sat[ns++] = String(s.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f));
     }
-    if (ns == 0) sat[ns++] = satcore::qthOk() ? "Nessun passaggio (apri Satelliti)" : "Locatore non impostato (Settaggi)";
+    if (ns == before) sat[ns++] = satcore::qthOk() ? "Nessun passaggio (apri Satelliti)" : "Locatore non impostato (Settaggi)";
   }
   const auto &sp = clusterPanel.spots();
   for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {

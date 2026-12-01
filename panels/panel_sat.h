@@ -76,6 +76,13 @@ public:
     if (!inited_) {
       satcore::loadSats();
       satcore::loadTle();
+      // v2.1x: rilegge l'ultimo elenco passaggi salvato su SD (se c'e') -
+      // cosi' dopo un riavvio la home/il Radar mostrano subito un risultato
+      // (con la sua eta', vedi updateHomeInfo() nel .ino) invece di restare
+      // su "Ricerca passaggi..." per tutta la durata della prima ricerca
+      // automatica qui sotto in tick(). Richiesta esplicita dell'utente
+      // ("ad ogni avvio ricomincia da capo").
+      satcore::loadPassesCache();
       inited_ = true;
     }
     if (cfg_.locator != lastLoc_ || cfg_.stationAltM != lastAlt_) {

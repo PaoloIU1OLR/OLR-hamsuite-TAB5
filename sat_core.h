@@ -76,6 +76,7 @@ struct Pass {
 #define SATS_FILE "/705SAT/sats.txt"
 #define TLE_FILE  "/705SAT/tle.txt"
 #define TLE_TMP   "/705SAT/tle.new"
+#define PASSES_CACHE_FILE "/705SAT/passes_cache.txt"   // v2.1x: ultimo elenco passaggi calcolato, vedi savePassesCache()
 
 constexpr int MAX_XP = 40;
 constexpr int MAX_SATS = 28;
@@ -431,6 +432,83 @@ inline double &predPrevT_() { static double v = 0; return v; }
 inline bool &predInPass_() { static bool v = false; return v; }
 inline bool &predFirst_()  { static bool v = true; return v; }
 inline Pass &predCur_()    { static Pass v = {}; return v; }
+// v2.1x: istante (nowEpoch(), stessa base "secondi dal 2000" di Pass.aos) in
+// cui l'elenco passes()/nPasses() attuale e' stato completato - 0 = nessuno
+// (ne' da una ricerca in questa sessione ne' da una cache su SD). Usato solo
+// per mostrare "da quanto" i dati a schermo (vedi updateHomeInfo() nel .ino),
+// non per decidere quando rifare la ricerca (quello resta lastAutoPred_ in
+// panel_sat.h, ogni 6 ore).
+inline uint32_t &predCacheEpoch() { static uint32_t v = 0; return v; }
+
+// v2.1x: cache su SD dell'ultimo elenco passaggi completato - PRIMA i
+// risultati vivevano solo in RAM (passes()/nPasses()), quindi un riavvio li
+// perdeva sempre e la ricerca automatica ripartiva da zero ogni volta
+// ("ad ogni avvio ricomincia da capo", segnalato dall'utente). Si salva il
+// NORAD di ogni passaggio (non l'indice in sats()[], che dipende dall'ordine
+// di sats.txt e potrebbe cambiare) piu' l'istante del completamento
+// (predCacheEpoch()). Scritta da predTick() ad ogni ricerca completata,
+// letta una sola volta all'avvio da loadPassesCache() (panel_sat.h::tick()),
+// prima che parta la prima ricerca automatica - cosi' la home/il Radar
+// mostrano subito l'ultimo risultato noto (con la sua eta') invece di
+// restare su "Ricerca passaggi..." per tutta la durata del ricalcolo.
+inline void savePassesCache() {
+    if (!SD.exists(DIR_705)) SD.mkdir(DIR_705);
+    File f = SD.open(PASSES_CACHE_FILE, FILE_WRITE);
+    if (!f) return;
+    f.printf("%lu\n", (unsigned long) predCacheEpoch());
+    for (int i = 0; i < nPasses(); i++) {
+        const Pass &p = passes()[i];
+        if (p.sat >= nSats()) continue;
+        f.printf("%lu,%lu,%lu,%lu,%d,%d,%d\n",
+                 (unsigned long) sats()[p.sat].norad, (unsigned long) p.aos, (unsigned long) p.tca,
+                 (unsigned long) p.los, (int) (p.maxEl * 10.0f + 0.5f),
+                 (int) (p.aosAz * 10.0f + 0.5f), (int) (p.losAz * 10.0f + 0.5f));
+    }
+    f.close();
+}
+
+// Da richiamare UNA SOLA VOLTA, al primo momento utile (sats()/TLE gia'
+// caricati) prima che parta la prima ricerca automatica - vedi tick() in
+// panel_sat.h. Rimappa ogni riga per NORAD su sats()[], scartando satelliti
+// non piu' presenti in sats.txt; non tocca predRunning() (se la ricerca in
+// background parte comunque, sara' lei ad aggiornare tutto quando finisce,
+// vedi predTick()).
+inline bool loadPassesCache() {
+    if (!SD.exists(PASSES_CACHE_FILE)) return false;
+    File f = SD.open(PASSES_CACHE_FILE, FILE_READ);
+    if (!f) return false;
+    String first = f.readStringUntil('\n'); first.trim();
+    uint32_t epoch = (uint32_t) first.toInt();
+    int n = 0;
+    while (f.available() && n < MAX_PASSES) {
+        String line = f.readStringUntil('\n'); line.trim();
+        if (line.length() == 0) continue;
+        int c1 = line.indexOf(','); if (c1 < 0) continue;
+        int c2 = line.indexOf(',', c1 + 1); if (c2 < 0) continue;
+        int c3 = line.indexOf(',', c2 + 1); if (c3 < 0) continue;
+        int c4 = line.indexOf(',', c3 + 1); if (c4 < 0) continue;
+        int c5 = line.indexOf(',', c4 + 1); if (c5 < 0) continue;
+        int c6 = line.indexOf(',', c5 + 1); if (c6 < 0) continue;
+        uint32_t norad = (uint32_t) line.substring(0, c1).toInt();
+        int si = -1;
+        for (int i = 0; i < nSats(); i++) if (sats()[i].norad == norad) { si = i; break; }
+        if (si < 0) continue;   // satellite rimosso da sats.txt dopo il salvataggio della cache
+        Pass &p = passes()[n];
+        p.sat = (uint8_t) si;
+        p.aos = (uint32_t) line.substring(c1 + 1, c2).toInt();
+        p.tca = (uint32_t) line.substring(c2 + 1, c3).toInt();
+        p.los = (uint32_t) line.substring(c3 + 1, c4).toInt();
+        p.maxEl = line.substring(c4 + 1, c5).toInt() / 10.0f;
+        p.aosAz = line.substring(c5 + 1, c6).toInt() / 10.0f;
+        p.losAz = line.substring(c6 + 1).toInt() / 10.0f;
+        n++;
+    }
+    f.close();
+    nPasses() = n;
+    predCacheEpoch() = epoch;
+    predValid() = true;
+    return true;
+}
 
 inline void predStart() {
     if (!clockSet() || !qthOk()) { predRunning() = false; return; }
@@ -464,6 +542,8 @@ inline void predTick() {
             refreshDemoPassEntry();
             qsort(passes(), nPasses(), sizeof(Pass), passCmp);
             predRunning() = false; predValid() = true;
+            predCacheEpoch() = nowEpoch();   // v2.1x
+            savePassesCache();               // v2.1x: persiste su SD, vedi commento li'
             return;
         }
         if (!sats()[predSat_()].hasTle || sats()[predSat_()].norad == DEMO_NORAD ||
