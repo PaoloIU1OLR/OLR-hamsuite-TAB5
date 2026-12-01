@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp11 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp12 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1035,6 +1035,32 @@
 // Nota: nessuna delle tre modifiche tocca il pile-up rapido con sequenza INVIO (Nominativo ->
 // RST TX -> RST RX -> salva) - il selettore Modo, il tasto Attivazione e il bottone QRZ restano
 // tutti raggiungibili solo col touch, come gli altri campi "secondari" del modulo.
+//
+// Novita' v2.08-RTOSexp12 (01/12/2026): confermato dall'utente che la tastiera fisica A164 ora
+// funziona correttamente (velocita' e riconoscimento, v2.08-RTOSexp9) - nessuna modifica di
+// codice per questo punto, solo verifica riuscita sull'hardware vero.
+//
+// Richiesta aggiuntiva sul lookup QRZ (v2.08-RTOSexp11): "se configurato e se presente una
+// connessione internet vorrei vedere il nome del corrispondente quando inserisco il
+// nominativo" - prima la ricerca partiva solo premendo il bottone "Cerca su QRZ" a mano.
+// panel_log.h: nuova autoQrzLookup(), chiamata automaticamente non appena si lascia il campo
+// Nominativo (commitFieldEdit() con INVIO, o moveFieldFocus() con le frecce) - PRIMA di aprire
+// qualunque connessione verifica in ordine: credenziali QRZ configurate nei Settaggi,
+// nominativo non vuoto, WiFi gia' connesso in questo momento (WiFi.status() == WL_CONNECTED,
+// controllo locale e istantaneo - se non c'e' rete non tenta nemmeno la richiesta, niente
+// attesa di un timeout a vuoto). Non ripete la ricerca per lo stesso nominativo ad ogni
+// Invio/freccia (nuovo qrzStatusCall_, confrontato con draft_.call). Il bottone manuale "Cerca
+// su QRZ" resta comunque disponibile per ritentare (es. nominativo scritto prima che il WiFi si
+// riconnettesse). L'esito (nome - e QTH se disponibile - o l'errore di QRZ) ora resta visibile
+// finche' si riferisce al nominativo attuale, non piu' per soli 6 secondi come in v2.08-RTOSexp11
+// - richiesto esplicitamente dall'utente di vederlo mentre lavora il QSO, non solo un istante.
+// *** Compromesso accettato esplicitamente dall'utente insieme alla richiesta ***: la ricerca
+// resta una chiamata HTTPS BLOCCANTE (login + lookup, qrz_lookup.h) di tipicamente 1-3 secondi -
+// a differenza del resto del modulo (pensato per il pile-up rapido, mai un'attesa dopo aver
+// scritto il nominativo), ora ogni nominativo nuovo introduce una pausa prima di passare a RST
+// TX, se QRZ e' configurato. Se risultasse fastidioso in un vero pile-up, la soluzione immediata
+// (senza toccare codice) e' lasciare vuote le credenziali QRZ nei Settaggi e usare solo il
+// bottone manuale quando serve davvero.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

@@ -54,6 +54,7 @@
 #include "../log_backup.h"
 #include "../radio_link.h"
 #include "../qrz_lookup.h"
+#include <WiFi.h>
 #include <SD.h>
 #include <time.h>
 #include <vector>
@@ -319,10 +320,15 @@ private:
   // v2.1x: true mentre e' aperto il selettore Modo (USB/LSB/CW/AM/FM) al
   // posto della tastiera - vedi startFieldEdit()/onTouchModePicker().
   bool modePicking_ = false;
-  // v2.1x: ultimo esito di "Cerca su QRZ" (bottone nel blocco Nominativo),
-  // mostrato per qualche secondo poi nascosto da solo.
+  // v2.1x: ultimo esito di "Cerca su QRZ" (bottone nel blocco Nominativo, o
+  // ricerca automatica all'inserimento del nominativo - vedi autoQrzLookup())
+  // e a quale nominativo si riferisce (qrzStatusCall_): mostrato finche'
+  // draft_.call resta lo stesso, sparisce da solo appena il nominativo cambia
+  // o si passa a un nuovo QSO (niente piu' timeout a tempo - richiesta
+  // esplicita dell'utente di vedere il nome mentre lavora il QSO, non per
+  // pochi secondi soltanto).
   String qrzStatus_;
-  unsigned long qrzStatusAtMs_ = 0;
+  String qrzStatusCall_;
   // v2.1x: -1 = modulo aperto per un QSO nuovo, altrimenti indice in
   // entries_ del QSO aperto in correzione (vedi startEditEntry()/
   // saveEditedEntry()/deleteEditedEntry()).
@@ -514,17 +520,21 @@ private:
     }
   }
 
-  // v2.1x: ricerca manuale su QRZ.com (bottone nel blocco Nominativo) -
-  // richiesta esplicita dell'utente. Chiamata bloccante (vedi qrz_lookup.h):
-  // accettabile perche' e' un tocco esplicito, non qualcosa che gira da
-  // solo. Compila Locatore/Note solo se vuoti, per non sovrascrivere
-  // correzioni manuali gia' fatte sul QSO in corso.
+  // v2.1x: ricerca su QRZ.com - bottone "Cerca su QRZ" nel blocco
+  // Nominativo (manuale) o autoQrzLookup() (automatica, vedi sotto).
+  // Chiamata BLOCCANTE (vedi qrz_lookup.h, due richieste HTTPS in serie,
+  // fino a qualche secondo): accettabile per un tocco esplicito; per la
+  // chiamata automatica e' lo stesso compromesso accettato esplicitamente
+  // dall'utente ("vorrei vedere il nome quando inserisco il nominativo"),
+  // vedi commento su autoQrzLookup(). Compila Locatore/Note solo se vuoti,
+  // per non sovrascrivere correzioni manuali gia' fatte sul QSO in corso.
   void doQrzLookup() {
     String call = draft_.call;
     call.trim();
     call.toUpperCase();
     if (call.length() == 0) return;
     qrzlookup::Result r = qrzlookup::lookup(cfg_.qrzUser, cfg_.qrzPass, call);
+    qrzStatusCall_ = draft_.call;   // v2.1x: a quale nominativo si riferisce questo esito
     if (r.ok) {
       if (draft_.locator.length() == 0 && r.grid.length()) draft_.locator = r.grid;
       String info = r.name;
@@ -534,7 +544,32 @@ private:
     } else {
       qrzStatus_ = "QRZ: " + r.error;
     }
-    qrzStatusAtMs_ = millis();
+  }
+
+  // v2.1x: ricerca AUTOMATICA su QRZ.com non appena si lascia il campo
+  // Nominativo (commitFieldEdit()/moveFieldFocus(), campo 0) - richiesta
+  // esplicita dell'utente (01/12/2026): "vorrei vedere il nome del
+  // corrispondente quando inserisco il nominativo", solo se QRZ e'
+  // configurato e c'e' una connessione. Tre condizioni, tutte verificate
+  // PRIMA di aprire qualunque connessione (mai un tentativo "alla cieca"):
+  // credenziali presenti, nominativo non vuoto, WiFi gia' connesso ora
+  // (WiFi.status(), controllo locale e istantaneo - se non c'e' rete non si
+  // prova nemmeno, niente attesa di un timeout). Non ripete la ricerca per
+  // lo stesso nominativo ad ogni Invio/freccia (qrzStatusCall_). *** Nota
+  // sul compromesso bloccante ***: a differenza del resto del modulo (pile-
+  // up rapido, Invio non deve mai fermarsi), questa chiamata FERMA
+  // l'interfaccia per la durata della ricerca (tipicamente 1-3s, fino al
+  // timeout di qrz_lookup.h) subito dopo aver scritto il nominativo, prima
+  // di passare a RST TX - accettato esplicitamente dall'utente insieme alla
+  // richiesta; se risultasse fastidioso in un vero pile-up, la soluzione
+  // immediata (senza toccare codice) e' lasciare le credenziali QRZ vuote
+  // nei Settaggi e usare solo il bottone manuale.
+  void autoQrzLookup() {
+    if (cfg_.qrzUser.length() == 0 || cfg_.qrzPass.length() == 0) return;
+    if (draft_.call.length() == 0) return;
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (qrzStatusCall_ == draft_.call) return;
+    doQrzLookup();
   }
 
   // v2.1x: sequenza INVIO rapida per il pile-up - richiesta esplicita
@@ -556,7 +591,7 @@ private:
     int finished = editingField_;
     editingField_ = -1;
     TextInput::setTextEntryMode(false);
-    if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
+    if (finished == 0) { draft_.call.trim(); draft_.call.toUpperCase(); autoQrzLookup(); }
     if (finished == 1) applyFreqDerived();  // v2.1x: frequenza appena scritta -> banda/FREQ ADIF derivati
     if (finished == 2) applyDefaultRst();   // v1.90: modo appena scritto -> RST proposto nei due campi successivi
     if (finished == F_ACTREF) {
@@ -602,7 +637,7 @@ private:
     int leaving = editingField_;
     String *ref = fieldRef(leaving);
     if (ref) *ref = buf_;
-    if (leaving == 0) { draft_.call.trim(); draft_.call.toUpperCase(); }
+    if (leaving == 0) { draft_.call.trim(); draft_.call.toUpperCase(); autoQrzLookup(); }
     if (leaving == 1) applyFreqDerived();   // v2.1x
     if (leaving == 2) applyDefaultRst();
     int next = leaving + delta;
@@ -792,8 +827,14 @@ private:
     // v2.1x: bottone "Cerca su QRZ" (richiesta esplicita dell'utente:
     // "scaricare alcuni dati del QSO... il nome o altri dati salienti") -
     // solo con un nominativo gia' scritto, altrimenti non c'e' nulla da
-    // cercare. L'esito resta visibile per qualche secondo accanto al
-    // bottone (qrzStatus_), poi sparisce da solo.
+    // cercare. Da v2.1x la ricerca parte anche da sola non appena si lascia
+    // il campo Nominativo (autoQrzLookup(), se QRZ e' configurato e c'e'
+    // connessione) - il bottone resta comunque utile per ritentare (es. se
+    // all'inserimento non c'era ancora WiFi). L'esito resta visibile finche'
+    // si riferisce al nominativo attuale (qrzStatusCall_ == draft_.call),
+    // sparisce da solo appena il nominativo cambia o si passa a un nuovo QSO
+    // - niente piu' timeout a tempo, richiesta esplicita dell'utente di
+    // vedere il nome del corrispondente mentre lavora il QSO.
     if (draft_.call.length() > 0) {
       int bx = qrzBtnX();
       canvas.fillRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_SIDEBAR_BG);
@@ -802,7 +843,7 @@ private:
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString("Cerca su QRZ", bx + 16, qrzBtnY_ + 10);
 
-      if (qrzStatus_.length() > 0 && millis() - qrzStatusAtMs_ < 6000) {
+      if (qrzStatus_.length() > 0 && qrzStatusCall_ == draft_.call) {
         canvas.setTextColor(Theme::COL_TEXT_DIM);
         Theme::drawFit(canvas, qrzStatus_, formX_ + 16, qrzBtnY_ + 10, bx - formX_ - 32);
       }
