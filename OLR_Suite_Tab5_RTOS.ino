@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp20 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp21 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1262,6 +1262,28 @@
 // v19 ed era gia' sempre visibile insieme alle macro: solo allargato (220->400px) visto
 // lo spazio liberato dai chip (ora piccoli, senza piu' l'anteprima di testo dentro ogni
 // pulsante, spostata nei due riquadri grandi).
+//
+// v2.08-RTOSexp21 (02/12/2026, cw_assist_audio.h + panels/panel_cw.h) - l'utente ha
+// provato CW Assist con la sorgente Microfono del Tab5 e segnala "praticamente non
+// decodifica nulla". Prima di correggere alla cieca (il microfono del Tab5 e il suo
+// guadagno di fabbrica erano gia' segnati come "da verificare sul hardware reale" fin
+// dalla sua introduzione) manca qualsiasi diagnostica a schermo per capire DOVE si
+// ferma il segnale - la riga sotto "Sorgente: microfono" era un placeholder statico, e
+// nessuna sorgente (nemmeno WiFi/USB) mostrava mai il livello audio che il decoder vede
+// davvero. Aggiunto: (1) nuovi getter diagnostici in cw_assist_audio.h
+// (micDiagStarted/Blocks/Channel/Stereo/RateHz/LevelDb) che espongono solo variabili
+// gia' aggiornate da micRelease()/micStart(), nessun calcolo nuovo; (2) in panel_cw.h,
+// riga "WPM/Tono" ora include anche "Liv: NN dB" da decoder_.levelDb() (gia' esistente
+// in cw_decoder.h ma mai letto da nessun pannello), valida per tutte e tre le sorgenti;
+// (3) la riga sotto "Sorgente: microfono" ora mostra blocchi audio ricevuti, canale
+// scelto (sin/des) e livello dB di quel canale, con colore di avviso se il microfono
+// non si e' avviato o se e' avviato ma i blocchi restano a zero. Questo isola il
+// problema prima di cambiare altro: blocchi fermi a 0 = M5.Mic non consegna mai
+// campioni su questo hardware (driver/begin()); blocchi che crescono ma livello molto
+// basso = guadagno/distanza dalla radio, non firmware; livello normale ma decoder
+// comunque muto = soglia "Sensibilita'"/tono atteso da rivedere. *** Tutto da leggere
+// sull'hardware vero per sapere quale caso e' il nostro - nessuna modifica al
+// comportamento del microfono stesso in questa versione, solo visibilita' ***.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

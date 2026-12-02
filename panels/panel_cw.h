@@ -908,8 +908,13 @@ private:
     canvas.fillRoundRect(aSensPlusX_ + 70, y2, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.drawString("+", aSensPlusX_ + 90, y2 + 10);
 
+    // v2.08-RTOSexp21: livello audio visto dal decoder (gia' calcolato da
+    // cw_decoder.h, mai mostrato finora su nessuna sorgente) - prima cosa da
+    // guardare per capire se il problema e' "non arriva niente" o "arriva
+    // ma troppo debole/rumoroso perche' il decoder riconosca un tono".
     String info = "WPM: " + String((int) (decoder_.wpm() + 0.5f)) +
-                  "   Tono: " + String((int) decoder_.toneHz()) + " Hz";
+                  "   Tono: " + String((int) decoder_.toneHz()) + " Hz" +
+                  "   Liv: " + String((int) decoder_.levelDb()) + " dB";
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.drawString(info, aInfoX_, y2 + 10);
 
@@ -932,9 +937,30 @@ private:
                                    : "IC-705 non collegata via USB o audio USB non trovato - niente audio",
                          20, aRowY_ + 112);
     } else {
-      canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Microfono del Tab5 - *** guadagno/livelli da verificare sul hardware reale ***",
-                         20, aRowY_ + 112);
+      // v2.08-RTOSexp21: al posto del placeholder fisso, diagnostica vera
+      // letta da cwassist:: - risponde alla domanda "perche' non decodifica
+      // nulla col microfono": se "blocchi" resta a 0 il problema e' a monte
+      // (M5.Mic non consegna mai campioni sul Tab5, hardware/driver), se
+      // cresce ma il livello e' molto basso (es. sotto -40/-30 dB, da
+      // confrontare empiricamente col "Liv" del decoder sopra quando una
+      // sorgente 705 funzionante decodifica bene) il problema e' guadagno o
+      // distanza/volume dalla radio, non il firmware.
+      bool micOk = cwassist::micDiagStarted();
+      canvas.setTextColor(micOk ? Theme::COL_OK : Theme::COL_WARN);
+      String micLine;
+      if (!micOk) {
+        micLine = "Microfono Tab5 non avviato (M5.Mic.begin() fallito - mic non supportato dal driver?)";
+      } else {
+        uint32_t blocks = cwassist::micDiagBlocks();
+        int ch = cwassist::micDiagChannel();
+        micLine = "Microfono Tab5 - " + String(cwassist::micDiagRateHz()) + " Hz " +
+                  (cwassist::micDiagStereo() ? "stereo" : "mono") +
+                  "   blocchi: " + String(blocks) +
+                  "   canale: " + (ch < 0 ? "?" : (ch == 0 ? "sin" : "des")) +
+                  "   livello: " + String((int) cwassist::micDiagLevelDb()) + " dB";
+        if (blocks == 0) canvas.setTextColor(Theme::COL_WARN); // avviato ma zero blocchi: nessun campione mai arrivato
+      }
+      canvas.drawString(micLine, 20, aRowY_ + 112);
     }
 
     // testo decodificato, a scorrimento (ultime righe che entrano

@@ -262,4 +262,26 @@ static Source source() { return curSource; }
 // passa subito a cwdec::Decoder::process()).
 static int pull(int16_t *out, int maxN) { return ringPop(out, maxN); }
 
+// ---------------------------------------------------------------------------
+//  Diagnostica sorgente microfono (v2.08-RTOSexp21, richiesta dopo la prima
+//  prova pratica: "non decodifica nulla" ma senza nessun indicatore a
+//  schermo per capire SE il problema e' a monte (M5.Mic non consegna mai
+//  campioni, es. begin() accettato ma hardware non supportato su Tab5) o a
+//  valle (campioni arrivano ma livello troppo basso / canale sbagliato /
+//  soglia decoder troppo stretta). Nessun dato nuovo calcolato qui: espone
+//  solo le variabili gia' aggiornate da micRelease()/micStart() cosi' il
+//  pannello (panel_cw.h) puo' mostrarle invece del placeholder statico.
+// ---------------------------------------------------------------------------
+static bool micDiagStarted() { return micStarted; }
+static uint32_t micDiagBlocks() { return micBlocks; }
+static int micDiagChannel() { return micChan; } // -1 non ancora deciso, 0=sin, 1=des
+static bool micDiagStereo() { return micStereo; }
+static int micDiagRateHz() { return micRateUsed; }
+// Livello approssimato in dB (stessa formula di cw_decoder.h: 20*log10(rms)),
+// sul canale attualmente scelto (quello che va davvero al decoder).
+static float micDiagLevelDb() {
+  float p = (micChan == 1) ? micPowR : micPowL;
+  return 20.0f * log10f(sqrtf(p) + 1e-3f);
+}
+
 } // namespace cwassist
