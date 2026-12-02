@@ -194,6 +194,14 @@ public:
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
     if (hit(x, y, aClearX_, y2, 140, 40)) {
       assistText_ = ""; assistAttr_ = ""; cwSmart_.reset();   // v2.1x: azzera anche contesto/evidenza
+      // v2.08-RTOSexp23: oltre al testo, azzera anche la stima di velocita'/pause imparata dal
+      // decoder (dit/letterGap/wordGap) - segnalato dall'utente: via microfono decodifica quasi
+      // solo "E" a qualunque Sensibilita'. Se un tratto lungo viene spezzato da un buco/eco nel
+      // segnale acustico, i pezzi (piu' corti del vero punto/linea) possono trascinare la stima
+      // di velocita' verso l'alto; una volta "sporca" restava cosi' per tutta la sessione (il
+      // decoder non si re-inizializzava mai dopo la primissima volta). "Pulisci testo" ora da'
+      // anche un ripartenza pulita della velocita' senza dover spegnere/riaccendere il microfono.
+      decoder_.begin(8000.0f, 600.0f, charWpm_);
       return;
     }
 
@@ -645,7 +653,16 @@ private:
   // v2.1x: scheda TX della scheda Assist (sotto il testo decodificato) -
   // arma/disarma, nominativo DX voltato, 5 macro (quella proposta/attiva
   // evidenziata), testo libero.
-  static constexpr int aTxY_ = 470;
+  // v2.08-RTOSexp22 (02/12/2026): l'utente segnala che col canvas reale
+  // (altezza pannello = 720 - TOPBAR_H(56) = 664 px, vedi OLR_Suite_Tab5_RTOS.ino)
+  // il fondo della scheda TX usciva dallo schermo - aFreeY_(648)+aFreeH_(44)=692,
+  // e con la riga "In trasmissione..." sotto arrivava a 696: 32 px oltre i 664
+  // disponibili, pure senza quella riga gia' 28 px oltre. Richiesto esplicitamente
+  // di recuperare spazio riducendo l'area del testo decodificato (sotto, maxLines
+  // passato da 4 a 2 in drawAssist()) e qui tutte le Y della scheda TX spostate
+  // in alto di 50 px: il nuovo fondo (aFreeY_+aFreeH_+4 = 646) resta sotto i 664
+  // con un margine di 18 px.
+  static constexpr int aTxY_ = 420;
   static constexpr int aArmX_ = 20, aArmW_ = 170, aArmH_ = 44;
   static constexpr int aWpmMinusX_ = 210, aWpmPlusX_ = 330;
   static constexpr int aDxX_ = 420, aDxW_ = 260;
@@ -653,13 +670,13 @@ private:
   // v2.1x (02/12/2026): "Proposta" (sempre la macro dal contesto del QSO) e
   // "Alternativa" (scelta a mano dai 5 chip sotto) fianco a fianco, sempre
   // visibili insieme - richiesta esplicita dell'utente, vedi onTouchAssist().
-  static constexpr int aPropY_ = 524, aPropH_ = 70;
+  static constexpr int aPropY_ = 474, aPropH_ = 70;
   static constexpr int aPropX_ = 20, aPropW_ = 500;
   static constexpr int aPropInviaX_ = 404, aPropInviaW_ = 100;   // dentro il riquadro Proposta, in alto a destra
   static constexpr int aAltX_ = 540, aAltW_ = 500;
   static constexpr int aAltInviaX_ = 924, aAltInviaW_ = 100;     // dentro il riquadro Alternativa (aAltX_+404)
-  static constexpr int aChipY_ = 602, aChipH_ = 36, aChipW_ = 190, aChipGap_ = 10, aChipX0_ = 20;
-  static constexpr int aFreeY_ = 648, aFreeX_ = 20, aFreeW_ = 400, aFreeH_ = 44;
+  static constexpr int aChipY_ = 552, aChipH_ = 36, aChipW_ = 190, aChipGap_ = 10, aChipX0_ = 20;
+  static constexpr int aFreeY_ = 598, aFreeX_ = 20, aFreeW_ = 400, aFreeH_ = 44;
   static constexpr int aFreeSendX_ = 440, aFreeSendW_ = 150;
   static constexpr int aFreeClearX_ = 610, aFreeClearW_ = 150;
 
@@ -968,7 +985,9 @@ private:
     // (vedi drawWrappedColored()/cw_smart.h), spazio ridotto a 4 righe
     // (prima 8) per fare posto alla scheda TX sotto.
     canvas.setTextSize(Theme::TXT_BODY);
-    drawWrappedColored(canvas, assistText_, assistAttr_, 20, aRowY_ + 150, canvas.width() - 40, 4);
+    // v2.08-RTOSexp22: da 4 a 2 righe per recuperare spazio verticale per la
+    // scheda TX sotto (vedi nota su aTxY_ in cima al file).
+    drawWrappedColored(canvas, assistText_, assistAttr_, 20, aRowY_ + 150, canvas.width() - 40, 2);
 
     drawTxSection(canvas);
   }
@@ -1783,7 +1802,14 @@ private:
 
   void toggleAssist() {
     if (assistOn_) { cwassist::stop(); assistOn_ = false; return; }
-    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
+    // v2.08-RTOSexp23: reinizializza il decoder ad OGNI "Avvia", non solo alla primissima
+    // volta (decoderInit_ restava vero per tutto l'avvio del firmware) - una stima di
+    // velocita'/pause imparata male durante un ascolto rumoroso (tipicamente il microfono)
+    // restava "sporca" anche cambiando sorgente o ripetendo la prova, finche' non si
+    // riavviava il Tab5. Vedi anche "Pulisci testo" (stesso reset, senza dover fermare
+    // l'ascolto).
+    decoder_.begin(8000.0f, 600.0f, charWpm_);
+    decoderInit_ = true;
     assistOn_ = cwassist::start(cwassist::source());
   }
 

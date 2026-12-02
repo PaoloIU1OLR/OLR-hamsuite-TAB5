@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp21 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp23 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1284,6 +1284,50 @@
 // comunque muto = soglia "Sensibilita'"/tono atteso da rivedere. *** Tutto da leggere
 // sull'hardware vero per sapere quale caso e' il nostro - nessuna modifica al
 // comportamento del microfono stesso in questa versione, solo visibilita' ***.
+//
+// v2.08-RTOSexp22 (02/12/2026, panels/panel_cw.h) - prima prova pratica degli
+// indicatori di exp21: il microfono Tab5 CATTURA davvero (blocchi che crescono nel
+// tempo, canale "sin" scelto, livello che varia con l'audio) ma CW Assist decodifica
+// lettere che non corrispondono al Morse ascoltato - probabile tono/soglia del
+// decoder non allineati al tono reale captato dal microfono (via altoparlante/
+// YouTube, percorso acustico con eco/colorazione diversi dal collegamento diretto
+// WiFi/USB), da verificare con gli indicatori "Tono"/"Liv" aggiunti in exp21 (non
+// ancora toccato in questa versione). Segnalato anche un problema di layout, non
+// legato al microfono: con l'altezza vera del pannello (720 - TOPBAR_H(56) = 664 px,
+// vedi sotto) il fondo della scheda TX usciva dallo schermo - aFreeY_(648)+aFreeH_(44)
+// = 692 px, 696 con la riga "In trasmissione...", contro i 664 disponibili. Corretto
+// riducendo da 4 a 2 le righe del testo decodificato (drawAssist()) e spostando in
+// alto di 50 px tutte le Y della scheda TX (aTxY_/aPropY_/aChipY_/aFreeY_) - nuovo
+// fondo 646 px, 18 px di margine. Verificato leggendo M5Unified.inl
+// (_microphone_enabled_cb_tab5): il Tab5 usa davvero ENTRAMBI i microfoni di bordo
+// (registri ES7210 MIC12_PDN=0x00 "non spenti" per mic1+mic2, MIC34_PDN=0xFF per
+// mic3+mic4 "spenti") portati come i due canali L/R dello stream stereo - la
+// selezione automatica del canale piu' forte in cw_assist_audio.h li sta gia'
+// sfruttando entrambi correttamente, nessuna modifica necessaria su questo punto.
+//
+// v2.08-RTOSexp23 (02/12/2026, panels/panel_cw.h) - seconda prova pratica: confermato
+// che il tono si aggancia bene (750 Hz stabile, "auto") e il livello e' presente
+// (~46 dB), ma a qualunque Sensibilita' provata (1,2,5,8,9) la decodifica resta
+// "totalmente sballata" e la maggior parte dei caratteri sono "E" (un solo punto).
+// Sensibilita' sbagliata e' stata cosi' esclusa (il problema non e' la soglia
+// assoluta). Sospetto principale: la stima automatica di velocita'/pause del
+// decoder (dit/letterGap/wordGap, updateSpeed()/pushGap() in cw_decoder.h) si
+// "sporca" se un tratto lungo viene spezzato da un buco/eco nel percorso acustico
+// (altoparlante -> aria -> microfono, molto piu' soggetto a multipath/nulli di
+// stanza di un collegamento diretto WiFi/USB): pezzi piu' corti del vero segno
+// trascinano la velocita' stimata verso l'alto, e una volta storta la stima NON SI
+// RESETTAVA MAI da sola per tutta la sessione (il decoder_ veniva inizializzato una
+// sola volta, decoderInit_, alla primissima pressione di "Avvia" dall'accensione del
+// Tab5) - da cui raffiche di singoli punti isolati ("E") invece dei caratteri veri,
+// un sintomo compatibile con una velocita' stimata ormai scappata verso l'alto.
+// Corretto: decoder_.begin() ora viene richiamato sia ad ogni "Avvia" (non solo la
+// prima volta) sia dal bottone "Pulisci testo" (prima azzerava solo il testo a
+// schermo), cosi' si puo' ripartire con una stima pulita senza riavviare il
+// firmware. *** Da verificare sull'hardware vero: questo e' un sospetto ragionato
+// dalla lettura del codice, non confermato da un log di campo - se "E" a raffica
+// continua anche subito dopo un "Pulisci testo"/riavvio dell'ascolto, il problema e'
+// altrove (es. inviluppo che sale e scende piu' volte dentro un singolo tratto per
+// via di nulli acustici, non solo la stima di velocita') ***.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
