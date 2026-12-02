@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp16 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp17 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1179,6 +1179,14 @@
 //     (prima solo sulla linea spettro sopra), come piccola freccia in cima, ridisegnata ogni frame
 //     sopra allo sprite (non dentro, altrimenti lo scroll() la trascinerebbe via in una riga) cosi'
 //     resta un riferimento di frequenza fisso anche se cambia lo span della radio.
+//
+// v2.08-RTOSexp17 (panels/panel_cluster.h) - richiesta utente: con la riconnessione
+// automatica al Cluster (gia' presente, v2.1x/pump()) la lista spot a volte restava
+// vuota - "probabilmente invia il comando troppo presto". La pausa tra login e invio
+// di "sh/dx 30" (storico spot) e' passata da 3 a 4 secondi, e se dopo altri 5 secondi
+// non e' ancora arrivato nessuno spot si ritenta UNA sola volta a mandare il comando,
+// invece di lasciare la lista vuota per tutta la sessione finche' non arriva uno spot
+// live. *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***: tempi scelti a occhio.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

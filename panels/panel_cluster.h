@@ -190,6 +190,9 @@ private:
   bool loginSent_ = false;  // v1.90: il nominativo si manda una volta sola per connessione
   unsigned long loginAtMs_ = 0;
   bool shDxSent_ = false;   // v1.90: richiesta "sh/dx 30" inviata (storico spot all'avvio)
+  unsigned long shDxSentAtMs_ = 0;      // v2.08-RTOSexp17
+  bool shDxRetrySent_ = false;          // v2.08-RTOSexp17: un solo ritentativo se non arriva nulla
+  size_t preShDxSpotCount_ = 0;         // v2.08-RTOSexp17: per capire se sh/dx ha fruttato spot
   bool userDisconnected_ = false;      // v2.1x: l'utente ha premuto "Disconnetti" a mano
   unsigned long lastAutoConnectMs_ = 0; // v2.1x: throttle del tentativo di auto-connessione
   int lastW_ = 1060;
@@ -231,6 +234,9 @@ private:
     promptBuf_ = "";
     loginSent_ = false;
     shDxSent_ = false;
+    shDxRetrySent_ = false;
+    shDxSentAtMs_ = 0;
+    preShDxSpotCount_ = 0;
     loginAtMs_ = 0;
   }
 
@@ -308,9 +314,26 @@ private:
     // v1.90: ultimi 30 spot subito dopo il login, come sulla Cardputer (v1.6:
     // il comando va mandato dopo una pausa, altrimenti il cluster lo ignora).
     // Senza, la lista restava vuota finche' non arrivava uno spot nuovo.
-    if (loginSent_ && !shDxSent_ && millis() - loginAtMs_ > 3000) {
+    // v2.08-RTOSexp17 (segnalato dall'utente: con la riconnessione automatica
+    // all'apertura del pannello/all'avvio, a volte la lista restava vuota -
+    // "probabilmente invia il comando troppo presto"): pausa portata da 3 a
+    // 4 secondi (appena dopo il boot il cluster puo' impiegare un po' di piu'
+    // a finire il MOTD rispetto a una riconnessione a meta' sessione), e
+    // aggiunto UN ritentativo 5s dopo se non e' arrivato nessuno spot nel
+    // frattempo (preShDxSpotCount_ confronta la dimensione di spots_ prima e
+    // dopo), invece di lasciare la lista vuota per tutta la sessione.
+    // *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***: i tempi (4s/5s) sono
+    // scelti a occhio, da affinare se il problema si ripresenta.
+    if (loginSent_ && !shDxSent_ && millis() - loginAtMs_ > 4000) {
+      preShDxSpotCount_ = spots_.size();
       client_.print("sh/dx 30\r\n");
       shDxSent_ = true;
+      shDxSentAtMs_ = millis();
+    }
+    if (shDxSent_ && !shDxRetrySent_ && spots_.size() == preShDxSpotCount_ &&
+        millis() - shDxSentAtMs_ > 5000) {
+      client_.print("sh/dx 30\r\n");
+      shDxRetrySent_ = true;
     }
   }
 
