@@ -212,17 +212,20 @@ public:
       }
       return;
     }
-    // macro 1..5: un tocco la seleziona/attiva come "attiva" (o torna alla
-    // proposta se era gia' quella attiva), un secondo tocco sulla STESSA la
-    // invia davvero - evita invii accidentali col primo tocco.
+    // v2.1x (02/12/2026): richiesta esplicita dell'utente - "avendo piu'
+    // spazio che sul cardputer vorrei che a schermo comparissero sia la
+    // macro proposta che un testo alternativo e/o un tasto libero da
+    // digitare". Prima un tocco su una macro la rendeva "attiva" al posto
+    // della proposta (le due si escludevano a vicenda); ora restano SEMPRE
+    // visibili insieme in due riquadri distinti (vedi drawTxSection()):
+    // "Proposta" (sempre la macro scelta dal contesto del QSO) e
+    // "Alternativa" (quella scelta a mano qui sotto, indipendente), ciascuna
+    // col proprio pulsante Invia - niente piu' doppio tocco per inviare.
+    if (hit(x, y, aPropInviaX_, aPropY_ + 6, aPropInviaW_, 32)) { sendMacroN(cwSmart_.proposedMacro()); return; }
+    if (hit(x, y, aAltInviaX_, aPropY_ + 6, aAltInviaW_, 32)) { sendMacroN(altMacro_); return; }
     for (int i = 0; i < 5; i++) {
-      int mx = 20 + i * (aMacroW_ + aMacroGap_);
-      if (hit(x, y, mx, aMacroY_, aMacroW_, aMacroH_)) {
-        int n = i + 1;
-        if (cwSmart_.activeMacro() == n) sendMacroN(n);
-        else cwSmart_.selectMacro(n);
-        return;
-      }
+      int cx = aChipX0_ + i * (aChipW_ + aChipGap_);
+      if (hit(x, y, cx, aChipY_, aChipW_, aChipH_)) { altMacro_ = i + 1; return; }
     }
     if (hit(x, y, aFreeX_, aFreeY_, aFreeW_, aFreeH_)) {
       if (!txFreeEditing_) {
@@ -627,6 +630,7 @@ private:
   bool txFreeEditing_ = false;
   String txFreeBuf_;
   int qsoEditField_ = -1;   // 0 Nome,1 QTH,2 RIG,3 ANT,4 PWR,5 RST,6 rif.SOTA - vedi onKeyQso()
+  int altMacro_ = 0;        // v2.1x: macro "Alternativa" scelta a mano (0 = nessuna), indipendente dalla proposta
   String qsoBuf_;
 
   static constexpr int aRowY_ = 110;
@@ -646,10 +650,18 @@ private:
   static constexpr int aWpmMinusX_ = 210, aWpmPlusX_ = 330;
   static constexpr int aDxX_ = 420, aDxW_ = 260;
   static constexpr int aDxEditX_ = 690, aDxEditW_ = 150;
-  static constexpr int aMacroY_ = 524, aMacroW_ = 196, aMacroH_ = 44, aMacroGap_ = 8;
-  static constexpr int aFreeY_ = 578, aFreeX_ = 20, aFreeW_ = 220, aFreeH_ = 44;
-  static constexpr int aFreeSendX_ = 250, aFreeSendW_ = 150;
-  static constexpr int aFreeClearX_ = 410, aFreeClearW_ = 150;
+  // v2.1x (02/12/2026): "Proposta" (sempre la macro dal contesto del QSO) e
+  // "Alternativa" (scelta a mano dai 5 chip sotto) fianco a fianco, sempre
+  // visibili insieme - richiesta esplicita dell'utente, vedi onTouchAssist().
+  static constexpr int aPropY_ = 524, aPropH_ = 70;
+  static constexpr int aPropX_ = 20, aPropW_ = 500;
+  static constexpr int aPropInviaX_ = 404, aPropInviaW_ = 100;   // dentro il riquadro Proposta, in alto a destra
+  static constexpr int aAltX_ = 540, aAltW_ = 500;
+  static constexpr int aAltInviaX_ = 924, aAltInviaW_ = 100;     // dentro il riquadro Alternativa (aAltX_+404)
+  static constexpr int aChipY_ = 602, aChipH_ = 36, aChipW_ = 190, aChipGap_ = 10, aChipX0_ = 20;
+  static constexpr int aFreeY_ = 648, aFreeX_ = 20, aFreeW_ = 400, aFreeH_ = 44;
+  static constexpr int aFreeSendX_ = 440, aFreeSendW_ = 150;
+  static constexpr int aFreeClearX_ = 610, aFreeClearW_ = 150;
 
   // Ordine classico del metodo Koch (si aggiunge un carattere alla volta)
   static constexpr const char *kKochOrder = "KMRSUAPTLOWI.NJEF0YV,G5/Q9ZH38B?427C1D6X";
@@ -1032,24 +1044,25 @@ private:
     canvas.setTextColor(dxEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
     canvas.drawString(dxEditing_ ? dxBuf_ + "_" : "Correggi DX", aDxEditX_ + 10, aTxY_ + 12);
 
-    // 5 macro: proposta automatica evidenziata in verde, selezionata a mano
-    // in blu, le altre neutre - un secondo tocco su quella evidenziata la
-    // invia (vedi onTouchAssist()).
-    int active = cwSmart_.activeMacro();
+    // v2.1x (02/12/2026): "Proposta" (dal contesto del QSO) e "Alternativa"
+    // (scelta a mano dai 5 chip sotto) sempre visibili insieme, ciascuna col
+    // proprio testo completo e un pulsante Invia - richiesta esplicita
+    // dell'utente, avendo il Tab5 molto piu' spazio del Cardputer.
+    static const char *const macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
     int proposed = cwSmart_.proposedMacro();
-    const char *macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
+    drawMacroBox(canvas, aPropX_, aPropW_, "Proposta", proposed, aPropInviaX_, aPropInviaW_, Theme::COL_OK);
+    drawMacroBox(canvas, aAltX_, aAltW_, "Alternativa", altMacro_, aAltInviaX_, aAltInviaW_, Theme::COL_ACCENT);
+
+    // 5 chip per scegliere l'Alternativa (la Proposta segue sempre da sola
+    // il contesto del QSO, non si tocca qui).
     for (int i = 0; i < 5; i++) {
       int n = i + 1;
-      int mx = 20 + i * (aMacroW_ + aMacroGap_);
-      uint16_t bg = (n == active) ? (n == proposed ? Theme::COL_OK : Theme::COL_ACCENT) : Theme::COL_SIDEBAR_BG;
-      canvas.fillRoundRect(mx, aMacroY_, aMacroW_, aMacroH_, 8, bg);
-      canvas.setTextColor((n == active) ? Theme::COL_BG : Theme::COL_TEXT);
+      int cx = aChipX0_ + i * (aChipW_ + aChipGap_);
+      bool sel = (n == altMacro_);
+      canvas.fillRoundRect(cx, aChipY_, aChipW_, aChipH_, 6, sel ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(sel ? Theme::COL_BG : (n == proposed ? Theme::COL_OK : Theme::COL_TEXT));
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(String(n) + " " + macroNames[n], mx + 8, aMacroY_ + 6);
-      String prev; const char *err = "";
-      bool ok = cwSmart_.buildMacro(n, prev, &err);
-      canvas.setTextColor((n == active) ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString(ok ? prev : String(err), mx + 8, aMacroY_ + 24);
+      canvas.drawString(String(n) + " " + macroNames[n], cx + 8, aChipY_ + 10);
     }
 
     // testo libero + Invia + Cancella
@@ -1066,9 +1079,37 @@ private:
     canvas.drawString("Cancella", aFreeClearX_ + 30, aFreeY_ + 16);
 
     if (cwTx_.busy() || cwTx_.queuedChars()) {
+      // v2.1x: sotto la riga del testo libero (non a fianco) per restare
+      // dentro lo schermo anche con la barra laterale espansa.
       canvas.setTextColor(Theme::COL_WARN);
       canvas.drawString("In trasmissione... (" + String((int) cwTx_.queuedChars()) + " caratteri in coda)",
-                         aFreeClearX_ + aFreeClearW_ + 20, aFreeY_ + 16);
+                         aFreeX_, aFreeY_ + aFreeH_ + 4);
+    }
+  }
+
+  // v2.1x: riquadro "Proposta"/"Alternativa" - titolo, macro n/nome, testo
+  // completo che verrebbe inviato (o il motivo per cui non si puo'), e un
+  // pulsante Invia proprio. n==0 (nessuna proposta/alternativa ancora
+  // scelta) mostra solo un placeholder, senza pulsante Invia attivo.
+  void drawMacroBox(M5Canvas &canvas, int x, int w, const char *title, int n, int inviaX, int inviaW, uint32_t accent) {
+    static const char *const macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
+    canvas.fillRoundRect(x, aPropY_, w, aPropH_, 8, Theme::COL_SIDEBAR_BG);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString(String(title) + (n ? (": " + String(n) + " " + macroNames[n]) : " (nessuna)"), x + 10, aPropY_ + 6);
+    canvas.setTextSize(Theme::TXT_BODY);
+    if (n) {
+      String txt; const char *err = "";
+      bool ok = cwSmart_.buildMacro(n, txt, &err);
+      canvas.setTextColor(ok ? Theme::COL_TEXT : Theme::COL_WARN);
+      canvas.drawString(ok ? txt : String(err), x + 10, aPropY_ + 34);
+      canvas.fillRoundRect(inviaX, aPropY_ + 6, inviaW, 32, 6, accent);
+      canvas.setTextColor(Theme::COL_BG);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString("Invia", inviaX + 26, aPropY_ + 16);
+    } else {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Tocca una delle 5 macro qui sotto", x + 10, aPropY_ + 34);
     }
   }
 

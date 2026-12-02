@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp19 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp20 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1248,6 +1248,20 @@
 // controllo "radio in modo CW" (modeName()=="CW") basta da solo per evitare un invio su
 // un modo sbagliato; tempi di invio a pezzi stimati via formula PARIS, mai cronometrati
 // contro una vera trasmissione.
+//
+// v2.08-RTOSexp20 (02/12/2026, panels/panel_cw.h) - richiesta esplicita dell'utente dopo
+// la v19: "avendo piu' spazio che sul cardputer vorrei che a schermo comparissero sia la
+// macro proposta che un testo alternativo e/o un tasto libero da digitare con la
+// tastiera". Prima un tocco su una delle 5 macro la rendeva "attiva" al posto della
+// proposta automatica (le due si escludevano a vicenda, come sul Cardputer per forza di
+// spazio); ora, avendo il Tab5 schermo da vendere, restano SEMPRE visibili insieme due
+// riquadri distinti, ciascuno col testo COMPLETO gia' espanso e il proprio pulsante
+// Invia: "Proposta" (segue sempre da sola il contesto del QSO, cwactx::propose()) e
+// "Alternativa" (scelta a mano dai 5 chip sotto, indipendente dalla proposta - CwPanel::
+// altMacro_, nuovo). Il campo di testo libero per la tastiera era gia' presente dalla
+// v19 ed era gia' sempre visibile insieme alle macro: solo allargato (220->400px) visto
+// lo spazio liberato dai chip (ora piccoli, senza piu' l'anteprima di testo dentro ogni
+// pulsante, spostata nei due riquadri grandi).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
