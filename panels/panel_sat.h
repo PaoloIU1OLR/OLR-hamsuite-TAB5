@@ -82,7 +82,17 @@ public:
       // su "Ricerca passaggi..." per tutta la durata della prima ricerca
       // automatica qui sotto in tick(). Richiesta esplicita dell'utente
       // ("ad ogni avvio ricomincia da capo").
-      satcore::loadPassesCache();
+      // v2.1x fix (01/12/2026, segnalato dall'utente su hardware vero: "Prossimo
+      // passaggio viene calcolato sempre"): se la cache e' stata letta con successo,
+      // lastAutoPred_ parte comunque da 0 ad ogni boot (e' una variabile in RAM,
+      // non persistita), quindi la condizione "lastAutoPred_ == 0" sotto in tick()
+      // faceva scattare SEMPRE una ricerca completa subito dopo l'avvio, anche con
+      // una cache appena salvata e ancora fresca (< 6h). Si inizializza invece
+      // lastAutoPred_ con l'eta' della cache: la ricerca automatica riparte solo
+      // se la cache manca o ha davvero piu' di 6 ore.
+      if (satcore::loadPassesCache()) {
+        lastAutoPred_ = satcore::predCacheEpoch();
+      }
       inited_ = true;
     }
     if (cfg_.locator != lastLoc_ || cfg_.stationAltM != lastAlt_) {
@@ -641,23 +651,38 @@ private:
       canvas.drawString("Ruota il TREPPIEDE finche' il boom non punta a " + String(calibTargetAz_, 0) + " (bussola).",
                          rotorCard_.x + 16, y);
       y += 26;
-      rotCalibConfirm_ = {rotorCard_.x + 16, y, rotorCard_.w - 32 > 220 ? 220 : rotorCard_.w - 32, 48};
+      // 02/12/2026: controllo generale sovrapposizioni - "Confermato: invia
+      // passaggio" (28 caratteri) e "Inverti azimut" non entravano nei
+      // bottoni stretti usati qui (220px/170px) quando la card e' nella
+      // colonna da 1/3 (layout affiancato Rotore/Doppler/Log): il testo
+      // scriveva oltre il bordo, e "Inverti azimut" finiva dentro la nota
+      // "(ora: invertito)" disegnata subito dopo sulla stessa riga. Bottoni
+      // ora a tutta larghezza della card (si tronca comunque con ".." se la
+      // card fosse davvero troppo stretta, vedi UI::button); nota spostata
+      // su una riga propria sotto il bottone invece che di fianco.
+      rotCalibConfirm_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 48};
       UI::button(canvas, rotCalibConfirm_, "Confermato: invia passaggio", UI::Btn::PRIMARY);
       y += 56;
-      rotCalibInvert_ = {rotorCard_.x + 16, y, 170, 44};
+      rotCalibInvert_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 44};
       UI::button(canvas, rotCalibInvert_, "Inverti azimut", UI::Btn::SECONDARY);
+      y += 50;
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(rotornow::azReverse() ? "(ora: invertito)" : "(ora: normale)", rotCalibInvert_.x + 180, y + 14);
+      canvas.drawString(rotornow::azReverse() ? "(ora: invertito)" : "(ora: normale)", rotCalibInvert_.x, y);
     } else {
       canvas.setTextColor(Theme::COL_OK);
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString(satcore::rotorPassSent() ? "Passaggio inviato al rotore (autonomo)." : "Rotore pronto per questo passaggio.",
                          rotorCard_.x + 16, y);
       y += 30;
-      rotSendBtn_ = {rotorCard_.x + 16, y, 190, 48};
+      // 02/12/2026: stessa correzione - "Rimanda il passaggio"/"Invia il
+      // passaggio" (190px) finiva sopra al bottone "Scalibra" accanto
+      // (x+216) nella colonna stretta. Impilati invece che affiancati, ognuno
+      // a tutta larghezza della card.
+      rotSendBtn_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 48};
       UI::button(canvas, rotSendBtn_, satcore::rotorPassSent() ? "Rimanda il passaggio" : "Invia il passaggio", UI::Btn::PRIMARY);
-      rotRecalBtn_ = {rotorCard_.x + 216, y, 150, 48};
+      y += 56;
+      rotRecalBtn_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 44};
       UI::button(canvas, rotRecalBtn_, "Scalibra", UI::Btn::WARN);
     }
   }
@@ -690,20 +715,24 @@ private:
     int xi = satcore::trkXpCount() > 0 ? satcore::trkXpIndex(satcore::trkXp() % satcore::trkXpCount()) : -1;
     bool fm = xi >= 0 && satcore::xps()[xi].type == satcore::XP_FM;
 
+    // 02/12/2026: controllo generale sovrapposizioni - "Aggancia radio
+    // (Doppler)" (220px) e "Bloccato (sblocca)" (accanto a "Sgancia radio",
+    // 150px) non entravano nei bottoni nella colonna stretta (layout
+    // affiancato Rotore/Doppler/Log) e scrivevano oltre il bordo. Bottoni a
+    // tutta larghezza della card, impilati invece che affiancati.
     if (satdop::engState() == satdop::ENG_OFF) {
-      dopEngageBtn_ = {dopplerCard_.x + 16, y, 220, 48};
+      dopEngageBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 48};
       UI::button(canvas, dopEngageBtn_, "Aggancia radio (Doppler)", UI::Btn::PRIMARY);
     } else {
-      dopDisengageBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32 > 180 ? 180 : dopplerCard_.w - 32, 48};
+      dopDisengageBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 48};
       UI::button(canvas, dopDisengageBtn_, "Sgancia radio", UI::Btn::WARN);
-      if (!fm) {
-        dopLockBtn_ = {dopplerCard_.x + dopDisengageBtn_.w + 32, y, 150, 48};
-        if (dopLockBtn_.x + dopLockBtn_.w <= dopplerCard_.x + dopplerCard_.w - 8)
-          UI::button(canvas, dopLockBtn_, satdop::linLocked() ? "Bloccato (sblocca)" : "Blocca su RX",
-                     satdop::linLocked() ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
-        else dopLockBtn_ = {0, 0, 0, 0};
-      } else dopLockBtn_ = {0, 0, 0, 0};
       y += 56;
+      if (!fm) {
+        dopLockBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 44};
+        UI::button(canvas, dopLockBtn_, satdop::linLocked() ? "Bloccato (sblocca)" : "Blocca su RX",
+                   satdop::linLocked() ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
+        y += 50;
+      } else dopLockBtn_ = {0, 0, 0, 0};
       canvas.setTextColor(satdop::engState() == satdop::ENG_ON ? Theme::COL_OK : Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString(satdop::msg(), dopplerCard_.x + 16, y);
