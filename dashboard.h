@@ -89,7 +89,14 @@ public:
         int tw = canvas.textWidth(abbr);
         canvas.drawString(abbr, (sbw - tw) / 2, y);
       } else {
-        canvas.drawString(items[i].label, 24, y);
+        // 02/12/2026: controllo generale sovrapposizioni - con la sidebar
+        // espansa (220px) un'etichetta come "Cluster/POTA" a TXT_SIDEBAR
+        // arriva quasi al bordo destro e finiva sopra al badge "A"/"B" del
+        // doppio pannello (disegnato a sbw-30). drawFit lascia spazio per il
+        // badge solo quando serve davvero (isA/isB), troncando con ".." se
+        // l'etichetta e' troppo lunga anche cosi'.
+        int labelMaxW = (isA || isB) ? (sbw - 24 - 34) : (sbw - 24 - 8);
+        Theme::drawFit(canvas, items[i].label, 24, y, labelMaxW);
         if (isA) canvas.drawString("A", sbw - 30, y);
         if (isB) canvas.drawString("B", sbw - 30, y);
       }

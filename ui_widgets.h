@@ -89,7 +89,13 @@ namespace UI {
     canvas.setTextSize(Theme::TXT_BODY);
     // Centratura verticale approssimata per una riga di testo a TXT_BODY
     // (1.2f) - sufficiente per i bottoni usati finora (etichette corte).
-    canvas.drawString(label, r.x + 12, r.y + r.h / 2 - 11);
+    // 02/12/2026: controllo generale sovrapposizioni - prima qui si usava
+    // drawString() senza alcun limite, quindi un'etichetta piu' larga del
+    // bottone (es. "Confermato: invia passaggio" su un bottone da 220px in
+    // panel_sat.h) scriveva oltre il bordo e finiva sopra al bottone
+    // successivo. drawFit() tronca con ".." se necessario, usando lo stesso
+    // meccanismo gia' adottato altrove (qrzStatus_ in panel_log.h, ecc.).
+    Theme::drawFit(canvas, label, r.x + 12, r.y + r.h / 2 - 11, r.w - 20);
   }
 
   // v1.79: intestazione in stile "Smart Desk Display" (LCD Wizard/
