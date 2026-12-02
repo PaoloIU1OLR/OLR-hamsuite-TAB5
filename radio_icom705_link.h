@@ -155,6 +155,32 @@ public:
         // qui, per non mischiare trasporto e logica applicativa.
         cwBkin_ = f[6];
         gotAnyFrame_ = true;
+      } else if (len >= 9 && f[4] == 0x15 && f[5] == 0x12) {
+        // v2.11 (Accordatore Loop): risposta/eco alla lettura del
+        // meter ROS (comando 0x15 0x12) - vedi requestSwr()/swrReady()/
+        // lastSwr() piu' sotto. f[6],f[7] = valore letto, 4 cifre BCD
+        // (vedi bcdMeter() in fondo al file), f[8] = FD.
+        swrRaw_ = bcdMeter(&f[6]);
+        swrMs_ = millis();
+        swrValid_ = true;
+        gotAnyFrame_ = true;
+      } else if (len >= 9 && f[4] == 0x14 && f[5] == 0x0A) {
+        // v2.11: risposta/eco alla lettura/scrittura del livello di
+        // potenza RF (comando 0x14 0x0A) - usato dall'accordatore per
+        // salvare il livello prima di abbassarlo e ripristinarlo dopo.
+        rfPowerLevel_ = bcdMeter(&f[6]);
+        rfPowerLevelValid_ = true;
+        gotAnyFrame_ = true;
+      } else if (len >= 7 && f[4] == 0x1C && f[5] == 0x00) {
+        // v2.11: eco/risposta al PTT (comando 0x1C 0x00) - f[6] = 0 RX, 1 TX.
+        pttOn_ = (f[6] != 0);
+        gotAnyFrame_ = true;
+      } else if (len == 6 && (f[4] == 0xFB || f[4] == 0xFA)) {
+        // ACK generico (buono/cattivo) - usato dall'accordatore per
+        // sapere se il comando PTT/potenza e' stato accettato davvero.
+        lastAckOk_ = (f[4] == 0xFB);
+        lastAckMs_ = millis();
+        gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
       }
@@ -419,6 +445,69 @@ public:
   }
   // Ultimo stato di break-in conosciuto (-1 = non ancora letto).
   int cwBreakInState() const { return cwBkin_; }
+  // ---- v2.11 (Accordatore automatico Loop Magnetica): lettura ROS,
+  // comando PTT e livello di potenza via CI-V - servono solo per far
+  // trasmettere la radio un istante a bassa potenza mentre loophttp::
+  // sposta il motore della Loop (vedi panels/panel_loop.h, funzione
+  // autotune). Stesso schema "manda comando, leggi risposta in
+  // update()" gia' usato sopra per modo/break-in - qui pero' il
+  // chiamante deve sapere quando il VALORE e' arrivato (swrReady()),
+  // non solo mandare il comando, perche' l'accordatore decide il passo
+  // successivo in base al numero letto.
+
+  // Chiede alla radio il meter ROS (CI-V 0x15 0x12). La lettura ha senso
+  // solo mentre si trasmette (altrimenti torna 1.0 "a vuoto"): va
+  // chiamata DOPO aver acceso il PTT e aver aspettato qualche decina di
+  // ms perche' il ROS si stabilizzi.
+  bool requestSwr() {
+    uint8_t q = 0x12;
+    swrValid_ = false;
+    return sendRawCiv(0x15, &q, 1);
+  }
+  // true se e' arrivata una lettura ROS non ancora consumata dall'ultima
+  // requestSwr() (si azzera ad ogni nuova richiesta, vedi sopra).
+  bool swrReady() const { return swrValid_; }
+  // Rapporto d'onda stazionaria decodificato dal valore grezzo del meter
+  // (0..240), secondo i punti noti della guida CI-V Icom: 0->1.0,
+  // 48->1.5, 80->2.0, 120->3.0 - interpolazione lineare a tratti fra
+  // questi punti; oltre 120 si considera "fuori scala" e si satura a 9.9
+  // (il chiamante lo tratta come "pessimo, non insistere").
+  double lastSwr() const {
+    int v = swrRaw_;
+    if (v <= 0) return 1.0;
+    if (v <= 48)  return 1.0 + (v - 0)   * (1.5 - 1.0) / 48.0;
+    if (v <= 80)  return 1.5 + (v - 48)  * (2.0 - 1.5) / 32.0;
+    if (v <= 120) return 2.0 + (v - 80)  * (3.0 - 2.0) / 40.0;
+    return 9.9;
+  }
+  // Accende/spegne il PTT via CI-V (comando 0x1C 0x00) - "tasta" la
+  // radio senza bisogno del PTT fisico/VOX. L'accordatore lo usa SOLO a
+  // bassa potenza e per tempi brevissimi (vedi panel_loop.h); se la
+  // radio non risponde (non connessa) non fa nulla.
+  bool setPtt(bool tx) {
+    uint8_t d[2] = {0x00, (uint8_t)(tx ? 0x01 : 0x00)};   // 0x1C sotto-comando 0x00 (TX on/off)
+    return sendRawCiv(0x1C, d, 2);
+  }
+  bool pttOn() const { return pttOn_; }
+  // Chiede/imposta il livello di potenza RF (CI-V 0x14 0x0A, 0..255 =
+  // 0..100% della potenza massima di banda). L'accordatore legge il
+  // livello attuale prima di abbassarlo e lo ripristina identico alla
+  // fine (vedi rfPowerLevelReady()/lastRfPowerLevel()).
+  bool requestRfPowerLevel() {
+    uint8_t q = 0x0A;
+    rfPowerLevelValid_ = false;
+    return sendRawCiv(0x14, &q, 1);
+  }
+  bool setRfPowerLevel(int level0to255) {
+    level0to255 = constrain(level0to255, 0, 255);
+    uint8_t bcd[2];
+    meterToBcd((uint16_t) level0to255, bcd);
+    uint8_t d[3] = {0x0A, bcd[0], bcd[1]};
+    return sendRawCiv(0x14, d, 3);
+  }
+  bool rfPowerLevelReady() const { return rfPowerLevelValid_; }
+  int lastRfPowerLevel() const { return rfPowerLevel_; }
+
   bool nextFrame(uint8_t *out, uint8_t &len) {
     if (frameRingH_ == frameRingT_) return false;
     const RawFrame &rf = frameRing_[frameRingT_];
@@ -435,6 +524,12 @@ private:
   double freqHz_ = 0;
   String modeName_;   // v2.1x: vedi modeName()/civModeToName()
   int cwBkin_ = -1;   // v2.1x: ultimo stato break-in letto (0x16 0x47), -1 = non ancora letto
+
+  // v2.11 (Accordatore Loop): meter ROS, PTT, livello di potenza.
+  int swrRaw_ = 0; bool swrValid_ = false; unsigned long swrMs_ = 0;
+  bool pttOn_ = false;
+  int rfPowerLevel_ = -1; bool rfPowerLevelValid_ = false;
+  bool lastAckOk_ = true; unsigned long lastAckMs_ = 0;
 
   // ---- Stato connessione/disconnessione differita e coda fan-out, v1.16.
   bool wasConnected_ = false;
@@ -481,6 +576,16 @@ private:
     bcd[0] = (uint8_t)(((v / 1000) % 10) << 4 | ((v / 100) % 10));
     bcd[1] = (uint8_t)(((v / 10) % 10) << 4 | (v % 10));
   }
+  // v2.11: stesso formato di toneToBcd() (4 cifre decimali su 2 byte BCD,
+  // cifra piu' significativa nel nibble alto del primo byte) - usato sia
+  // per decodificare le risposte dei meter/potenza (0x15 0x12, 0x14 0x0A)
+  // sia per codificare il livello di potenza da impostare. Nome diverso
+  // solo per chiarezza (qui il valore e' un intero 0..255/0..240, non
+  // decimi di Hz).
+  static int bcdMeter(const uint8_t *bcd) {
+    return (bcd[0] >> 4) * 1000 + (bcd[0] & 0x0F) * 100 + (bcd[1] >> 4) * 10 + (bcd[1] & 0x0F);
+  }
+  static void meterToBcd(uint16_t v, uint8_t *bcd) { toneToBcd(v, bcd); }
 };
 
 // =======================================================================

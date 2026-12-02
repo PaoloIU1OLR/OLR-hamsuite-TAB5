@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp23 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.11 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1329,6 +1329,21 @@
 // altrove (es. inviluppo che sale e scende piu' volte dentro un singolo tratto per
 // via di nulli acustici, non solo la stima di velocita') ***.
 //
+// v2.11 (02/12/2026, http_loop_rotor.h + radio_icom705_link.h + panels/panel_loop.h)
+// - Accordo automatico della Loop Magnetica: legge il ROS dall'IC-705 via CI-V
+// (comando 15 12) e sposta il motore della Loop (via loophttp::, HTTP sulla rete AP
+// della Loop) per trovare il punto di minimo ROS alla frequenza attuale. Prima un
+// salto grezzo (interpolazione lineare fra le due memorie piu' vicine alla frequenza,
+// le 8 memorie della Loop sono nominate con la frequenza stessa, es. "7.100"), poi
+// una ricerca fine a bassa potenza (~1W, CI-V 14 0A, salvata e ripristinata sempre a
+// fine accordo) tastando il PTT via CI-V (1C 00) per letture brevi - budget massimo 9
+// letture, tetto di sicurezza di 25s di trasmissione cumulativa dalla prima tastata.
+// Richiede l'IC-705 collegato via USB (non in WiFi/AP): il Tab5 ha un solo WiFi e
+// quello serve per restare agganciato alla rete della Loop durante l'accordo - vedi
+// la guardia in panel_loop.h (bottone "Accorda" disabilitato finche' non e' cosi').
+// L'utente gestisce da se' il modo della radio (FM o RTTY, richiesti per una
+// portante costante durante la lettura del ROS): non viene cambiato in automatico.
+//
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
 //   - M5GFX      >= 0.3.0
@@ -1422,7 +1437,7 @@ SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
 LogPanel logPanel(config, &g_activeRadio);   // v1.90: + radio attiva, per precompilare frequenza/banda dal VFO
 ClusterPanel clusterPanel(config, &g_activeRadio);
 CwPanel cwPanel(config, &radioLink);   // v2.04: + config, per ritrovare le impostazioni del Trainer al riavvio
-LoopPanel loopPanel(config);           // v2.04: + config, per ritrovare il passo di movimento al riavvio
+LoopPanel loopPanel(config, radioLink);   // v2.11: + radioLink (Icom705Link&), per l'accordo automatico ROS via CI-V
 RotorPanel rotorPanel(config);         // v2.09: + config, per SSID/pass AP e trim salvati
 SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG, PANEL_RADAR);   // v1.4x: stesso radioLink condiviso di Cluster/CW Assist, + puntatore al Log per "Log QSO rapido"; v2.00: + indice di RadarPanel per il bottone "Radar"
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
