@@ -30,6 +30,7 @@
 #include "../radio_icom705_link.h"
 #include "../radio_qmx_link.h"
 #include "../wifi_mgr.h"
+#include "../http_loop_rotor.h"   // 03/12/2026: vedi toggleRadioConnect() - va liberato il WiFi dalla Loop/Rotore prima di riagganciare il 705
 #include <WiFi.h>   // v1.92: scansione reti nella pagina WiFi (WiFi.scanNetworks())
 
 class SettingsPanel : public Panel {
@@ -386,6 +387,24 @@ private:
     if (!radio_) return;
     if (radio_->disconnecting()) return;   // ripristino gia' in corso (v1.16): un secondo tocco non serve
     if (radio_->busy() || radio_->isConnected()) { radio_->requestDisconnect(); return; }
+
+    // 03/12/2026 (schermate blu sul cambio connessione WiFi, segnalate
+    // dall'utente nel verso opposto a quello gia' corretto in panel_loop.h):
+    // se Loop o Rotore sono ancora agganciati (o in aggancio) alla loro
+    // rete AP, un WiFi.begin() verso la rete del 705 qui sotto (modo AP o
+    // Rete) partirebbe mentre quel pannello sta ancora facendo polling
+    // HTTP sulla rete vecchia - stesso tipo di corsa gia' vista con la
+    // Loop, solo al contrario. Si libera subito il WiFi (disconnect()
+    // immediato, stesso principio usato per il 705 in panel_loop.h) e si
+    // aspetta un attimo che il driver si assesti prima di procedere -
+    // bloccante per ~150ms, accettabile qui (tocco manuale su Settaggi,
+    // stesso ordine di grandezza gia' tollerato da startWifiScan() sotto).
+    if (cfg_.radioMode != 2) {   // 2 = USB: non tocca il WiFi, nessun conflitto possibile
+      bool freedWifi = false;
+      if (loophttp::isActive())  { loophttp::disconnect();  freedWifi = true; }
+      if (rotorhttp::isActive()) { rotorhttp::disconnect(); freedWifi = true; }
+      if (freedWifi) delay(150);
+    }
 
     // Modo "Rete di casa/hotspot" (1): il motore si aspetta il WiFi gia'
     // connesso (doConnect() in radio_icom705.h fallisce subito

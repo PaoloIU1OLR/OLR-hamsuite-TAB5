@@ -205,8 +205,31 @@ public:
     // chiudersi mai per qualche motivo imprevisto: non si resta bloccati
     // in eterno senza mai agganciare la Loop).
     if (pendingLoopConnect_) {
-      if (!icomRadio_.busy() || millis() - pendingLoopConnectMs_ > 500) {
+      // 03/12/2026 (ancora schermate blu sul cambio radio<->Loop, segnalato
+      // dall'utente dopo il primo fix): i 500ms fissi di prima potevano
+      // scadere PRIMA che il netTask del 705 avesse davvero finito di
+      // toccare il WiFi (WiFi.mode(WIFI_OFF) finale in modo AP, dentro
+      // netTask() di radio_icom705.h, avviene appena prima che busy()
+      // torni false) - in quel caso si procedeva comunque a chiamare
+      // loophttp::connect() (altro WiFi.begin()) in parallelo. Ora si
+      // aspetta che busy() sia falso DA ALMENO 150ms (non solo il primo
+      // istante) prima di toccare il WiFi per la Loop, cosi' c'e' margine
+      // anche se il netTask tocca il driver WiFi un'ultima volta proprio
+      // nell'istante in cui si azzera. Tetto di sicurezza alzato a 2500ms
+      // (il teardown del 705 include gia' fino a ~90ms di vTaskDelay piu'
+      // l'attesa dei pacchetti di disconnessione) per non restare bloccati
+      // se per qualche motivo il netTask non esce mai.
+      bool idleNow = !icomRadio_.busy();
+      if (idleNow) {
+        if (!pendingLoopIdleSeen_) { pendingLoopIdleSeen_ = true; pendingLoopIdleMs_ = millis(); }
+      } else {
+        pendingLoopIdleSeen_ = false;
+      }
+      bool settled = pendingLoopIdleSeen_ && (millis() - pendingLoopIdleMs_ > 150);
+      bool safetyTimeout = millis() - pendingLoopConnectMs_ > 2500;
+      if (settled || safetyTimeout) {
         pendingLoopConnect_ = false;
+        pendingLoopIdleSeen_ = false;
         loophttp::connect(cfg_.loopApSsid, cfg_.loopApPass);
       }
     }
@@ -226,6 +249,8 @@ private:
   bool cfgLoaded_ = false;     // v2.04
   bool pendingLoopConnect_ = false;        // 02/12/2026: vedi onTouch()/tick()
   unsigned long pendingLoopConnectMs_ = 0; // 02/12/2026: vedi onTouch()/tick()
+  bool pendingLoopIdleSeen_ = false;       // 03/12/2026: vedi tick() - busy()==false "stabile" da almeno 150ms
+  unsigned long pendingLoopIdleMs_ = 0;    // 03/12/2026: vedi tick()
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   Rect hdr_, pairBtn_, posCard_, mvCard_, memCard_;
