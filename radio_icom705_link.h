@@ -494,10 +494,60 @@ public:
   // radio senza bisogno del PTT fisico/VOX. L'accordatore lo usa SOLO a
   // bassa potenza e per tempi brevissimi (vedi panel_loop.h); se la
   // radio non risponde (non connessa) non fa nulla.
+  //
+  // 02/12/2026, integrazione FT8: la fork FT8Tab5 (da cui viene il pannello
+  // FT8) chiama anche setDataModeOn() (sotto) da QUI, dentro questo stesso
+  // setPtt(), subito prima di ogni TX - per non rischiare mai di trasmettere
+  // FT8 in fonia se la radio fosse "derivata" fuori da USB-D nel frattempo.
+  // In questa integrazione si e' scelto DELIBERATAMENTE di NON farlo: questo
+  // setPtt() e' lo stesso gia' usato dall'accordatore automatico (vedi
+  // commento sopra), e forzare un cambio di modo dati ogni volta che
+  // l'accordatore tasta brevemente la radio a bassa potenza sarebbe un
+  // comportamento nuovo e indesiderato per quella funzione, gia' collaudata.
+  // Il pannello FT8 ottiene comunque la stessa protezione per la via
+  // "normale": chiama setDataModeUsb() (vedi sotto) da solo quando si
+  // seleziona una frequenza FT8 (panel_ft8.h) - resta una sola, esplicita
+  // chiamata al momento della scelta frequenza, non una ripetuta prima di
+  // ogni singolo slot di trasmissione come nella fork originale: se il modo
+  // dovesse "derivare" DOPO aver scelto la frequenza (es. toccato a mano
+  // sulla radio) FT8 non lo correggerebbe piu' da solo fino alla prossima
+  // scelta di frequenza - compromesso accettato per non toccare il
+  // comportamento di setPtt()/accordatore.
   bool setPtt(bool tx) {
     uint8_t d[2] = {0x00, (uint8_t)(tx ? 0x01 : 0x00)};   // 0x1C sotto-comando 0x00 (TX on/off)
     return sendRawCiv(0x1C, d, 2);
   }
+
+  // 02/12/2026, integrazione FT8 (portata da FT8Tab5/radio_icom705_link.h,
+  // invariata nella sostanza - solo riscritta con sendRawCiv() invece di
+  // costruire a mano la cornice CI-V completa, per restare nello stile gia'
+  // usato da setPtt()/setRfPowerLevel() qui sopra): porta il 705 in modo
+  // dati USB-D (comando CI-V 0x1A 0x06 0x01 <filtro>) - serve perche' il
+  // percorso audio di rete usato da FT8 (icom705::sendAudioPcm(), vedi
+  // radio_icom705.h) viene ignorato se la radio e' rimasta in un modo voce
+  // "normale": il modulatore userebbe il microfono fisico e non l'audio di
+  // rete, S-meter a parte nessun segnale uscirebbe. *** DA VERIFICARE SU
+  // HARDWARE REALE ***: comando documentato nella guida CI-V Icom, mai
+  // provato su un 705 vero ne' qui ne' nella fork originale.
+  bool setDataModeOn(uint8_t fil = 0x01) {
+    uint8_t d[3] = {0x06, 0x01, fil};
+    return sendRawCiv(0x1A, d, 3);
+  }
+
+  // Wrapper sull'interfaccia comune RadioLink (vedi radio_link.h) per il
+  // selettore di frequenza del pannello FT8 (panel_ft8.h, chiamata quando
+  // si sceglie una frequenza FT8) - stesso comando di setDataModeOn() sopra.
+  bool setDataModeUsb() override { return setDataModeOn(); }
+
+  // 02/12/2026, integrazione FT8: true se questa radio, COSI' COM'E'
+  // collegata ora, accetta l'audio TX FT8 via rete (vedi radio_link.h e
+  // icom705::sendAudioPcm() in radio_icom705.h) - vero in WiFi (AP o Rete),
+  // falso in USB (in quel caso FT8 non ha un percorso audio TX in questa
+  // integrazione, vedi radio_link.h: resta solo il PTT via CI-V sopra,
+  // senza modulazione dietro - send() si rifiuta di trasmettere, non tasta
+  // a vuoto).
+  bool usesNetworkAudioTx() const override { return icom705::mode() != icom705::MODE_USB; }
+
   bool pttOn() const { return pttOn_; }
   // Chiede/imposta il livello di potenza RF (CI-V 0x14 0x0A, 0..255 =
   // 0..100% della potenza massima di banda). L'accordatore legge il

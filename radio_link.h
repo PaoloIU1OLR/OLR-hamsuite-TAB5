@@ -68,4 +68,53 @@ public:
   virtual bool setModeFromBandplan(const String &deducedMode, double freqKHz) {
     (void) deducedMode; (void) freqKHz; return false;
   }
+
+  // 02/12/2026: aggiunta per l'integrazione del pannello FT8 (portata dalla
+  // fork FT8Tab5, dove serviva per tenere premuto il PTT durante l'invio
+  // GFSK): true = PTT giu' (trasmetti), false = PTT su (ricevi). Default
+  // false/non implementato, coerente con lo schema gia' in uso in questo
+  // file (nessun modulo esistente si rompe se non lo implementa).
+  // Icom705Link la implementa gia' (CI-V 0x1C/0x00, concreta in
+  // radio_icom705_link.h, da prima di questa modifica - qui diventa
+  // ufficialmente un override di questa virtuale); QmxLink la implementa
+  // in radio_qmx_link.h (CAT TX;/RX;, portata da FT8Tab5).
+  virtual bool setPtt(bool tx) { (void) tx; return false; }
+
+  // 02/12/2026, integrazione FT8 (seguito di setPtt() sopra): due possibili
+  // percorsi per mandare l'audio FT8 sintetizzato alla radio, SENZA cavo
+  // audio esterno (ft8_tx_audio.h sceglie fra i due, vedi quel file):
+  //  - usesNetworkAudioTx(): true se questa radio accetta PCM via rete
+  //    (icom705::sendAudioPcm(), stessa sessione UDP gia' usata per l'audio
+  //    RX) - SOLO Icom705Link in WiFi (AP o Rete) lo mette a true, vedi
+  //    radio_icom705_link.h.
+  //  - usesUsbAudioTx()/usbAudioTxStart()/usbAudioTxPush()/usbAudioTxQueued()/
+  //    usbAudioTxStop(): percorso USB generico, per QMX/RedCorner o il 705
+  //    via USB. *** NON implementato in questa integrazione *** (la fork
+  //    FT8Tab5 lo aggiungeva con un blocco USB isocrono OUT mai provato su
+  //    hardware, sia in qmx.h sia in radio_icom705.h - volutamente non
+  //    portato qui per non toccare codice USB gia' delicato e funzionante,
+  //    vedi la valutazione di integrazione): restano tutti ai default sotto
+  //    (false/0/no-op) per OGNI radio, quindi ft8_tx_audio.h::playUsbAudio()
+  //    fallira' sempre e ft8_engine.h::send() si rifiutera' di trasmettere
+  //    (comportamento gia' previsto e sicuro, vedi quel file) quando la
+  //    radio attiva e' QMX/RedCorner o il 705 via USB - solo il 705 in WiFi
+  //    puo' trasmettere FT8 in questa integrazione. Il PTT via CAT (setPtt()
+  //    sopra) resta comunque disponibile anche per QMX: quello che manca e'
+  //    SOLO la consegna dell'audio sintetizzato, non il comando PTT.
+  virtual bool usesNetworkAudioTx() const { return false; }
+  virtual bool usesUsbAudioTx() const { return false; }
+  virtual bool usbAudioTxStart() { return false; }
+  virtual int  usbAudioTxPush(const int16_t* /*pcm*/, int /*n*/) { return 0; }
+  virtual int  usbAudioTxQueued() const { return 0; }
+  virtual void usbAudioTxStop() {}
+
+  // 02/12/2026, integrazione FT8: richiesto dal selettore di frequenza del
+  // pannello FT8 (panel_ft8.h) - quando si sceglie una frequenza la radio
+  // deve passare in modo dati (USB-D), non solo cambiare frequenza,
+  // altrimenti il TX potrebbe uscire in fonia invece che nel modo dati
+  // atteso da FT8. Default: non supportato. Icom705Link la implementa
+  // (radio_icom705_link.h, nuova setDataModeOn() + questo override);
+  // QmxLink resta al default (nessun comando CAT equivalente scritto per
+  // questa radio, ne' qui ne' nella fork FT8Tab5 originale).
+  virtual bool setDataModeUsb() { return false; }
 };

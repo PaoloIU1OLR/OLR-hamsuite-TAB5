@@ -69,6 +69,29 @@ public:
   const char *errorText() const { return qmx::errText(qmx::g_err); }
   const char *transportName() const override { return "USB"; }
 
+  // 02/12/2026, integrazione FT8 (portata invariata da FT8Tab5/
+  // radio_qmx_link.h): PTT via CAT stile Kenwood TS-480 (sottoinsieme
+  // implementato dalla QMX - manuale CAT QRP Labs: "Command RX; immediately
+  // puts the radio into receive mode. It is equivalent to TQ0;", stesso
+  // schema TX;/RX; ereditato dal TS-480/TS-440). Usa qmx::sendCat(), gia'
+  // usata da setFreq()/setIqMode() qui sopra. *** DA VERIFICARE sulla QMX
+  // vera: funziona SOLO in Digi/CAT mode (non in CW, dove il PTT segue la
+  // chiave) - se la QMX e' in un modo diverso da Digi/USB/LSB, TX; potrebbe
+  // essere ignorato o comportarsi diversamente; verificare anche se serve
+  // prima un comando di selezione del modo. Sul RedCorner/uSDX+ (stesso CAT
+  // Kenwood, vedi commento in testa a qmx.h) questo comando NON e' mai
+  // stato provato - potrebbe non essere implementato nel loro firmware. ***
+  // Nota per questa integrazione: il PTT funziona, ma FT8 non ha (ancora)
+  // un percorso audio TX per la QMX via USB (vedi radio_link.h,
+  // usesUsbAudioTx()/usbAudioTx* ai default) - send() in ft8_engine.h si
+  // rifiuta quindi di trasmettere con questa radio attiva, invece di
+  // tastare a vuoto senza modulazione dietro.
+  bool setPtt(bool tx) override {
+    if (!qmx::ready()) return false;
+    qmx::sendCat(tx ? "TX;" : "RX;");
+    return true;
+  }
+
   // Il parsing CAT avviene nel task USB dedicato (qmx.h), non serve
   // svuotare nessuna coda qui - a differenza di Icom705Link::update(),
   // che legge i frame CI-V dalla coda icom705::recvCiv(). Qui si rileva

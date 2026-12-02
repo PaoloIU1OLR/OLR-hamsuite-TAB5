@@ -1396,6 +1396,16 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_spectrum.h"
 #include "panels/panel_spectrum_qmx.h"
 #include "panels/panel_waterfall.h"
+// 02/12/2026: integrazione del pannello FT8 (portato dalla fork FT8Tab5,
+// valutazione + merge chiesti esplicitamente dall'utente). ft8_engine.h
+// include a sua volta ft8_audio_source.h/ft8_tx_audio.h/radio_link.h e la
+// ft8_lib vendorizzata (src/ft8, src/fft, src/common) - vedi quel file per
+// il dettaglio dell'integrazione (in particolare: decodeSlot() gira su un
+// task FreeRTOS dedicato al core 0, non piu' inline nel loop() come nella
+// fork standalone, per non ripetere li' il problema di reattivita' touch
+// gia' notato in quella fork).
+#include "ft8_engine.h"
+#include "panel_ft8.h"
 
 static M5Canvas canvas(&M5.Display);
 static Dashboard dashboard;
@@ -1449,12 +1459,18 @@ SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scop
 SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
 RadarPanel radarPanel(config, &satPanel, PANEL_SAT);   // novità v1.5x: vista d'insieme su tutti i satelliti/passaggi, "tocca una barra" rimanda a Satelliti; v2.04: + config, "solo preferiti" condiviso con Satelliti
 WaterfallPanel waterfallPanel(PANEL_SPECTRUM705, PANEL_SPECTRUM_QMX);   // v2.00: voce unica "Waterfall" nel menu, sceglie poi 705/QMX
+// 02/12/2026: FT8Panel usa lo stesso schema gia' visto per LogPanel/
+// ClusterPanel/ContestPanel - &g_activeRadio (puntatore al puntatore, non
+// l'oggetto) cosi' vede sempre la radio corrente anche se l'utente la
+// cambia da Settaggi mentre il pannello e' aperto.
+FT8Panel ft8Panel(config, &g_activeRadio);
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel, &waterfallPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel, &waterfallPanel, &ft8Panel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
 constexpr int PANEL_WATERFALL = 11; // v2.00: indice del nuovo WaterfallPanel
+constexpr int PANEL_FT8 = 12;       // 02/12/2026: indice del nuovo FT8Panel
 
 // v2.00: etichette accorciate ("Logbook", "CW", ...) e menu ridotto da 9 a 8
 // voci, su richiesta esplicita dell'utente (30/11/2026): "Spettro IC-705" e
@@ -1475,6 +1491,7 @@ const SidebarItem sidebarItems[] = {
   // ridondante; resta raggiungibile solo dalla barra di stato.
   {"Contest",      7},
   {"Waterfall",    PANEL_WATERFALL},
+  {"FT8",          PANEL_FT8},   // 02/12/2026
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
@@ -2144,6 +2161,12 @@ void loop() {
   loopPanel.tick();
   rotorPanel.tick();
   satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+  // 02/12/2026: come gli altri .tick() sopra, va chiamato ad ogni giro
+  // indipendentemente dal pannello visibile - scarica il ring buffer audio
+  // RX e avanza lo stato TX (vedi ft8_engine.h). Dopo il refactor sul task
+  // dedicato (core 0) questa chiamata e' leggera: si limita a svuotare una
+  // coda di risultati gia' pronti, non fa piu' essa stessa la decodifica.
+  ft8Panel.service();
   logbackup::pump(config);   // v1.5x: avanza la coda di upload del backup log (non bloccante, max 1 tentativo/30s)
 
   // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su
