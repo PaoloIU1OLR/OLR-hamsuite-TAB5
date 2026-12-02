@@ -75,6 +75,9 @@
 #include "../cw_decoder.h"
 #include "../cw_assist_audio.h"
 #include "../radio_icom705_link.h"
+#include "../cwactx_core.h"
+#include "../cw_tx.h"
+#include "../cw_smart.h"
 #include <M5Unified.h>
 #include <string.h>
 
@@ -101,14 +104,31 @@ public:
   // e si salva ad ogni tocco che cambia qualcosa".
   void onEnter() override {
     if (!cfgLoaded_) { loadFromCfg(); cfgLoaded_ = true; }
+    if (!cwSmartLoaded_) {
+      cwSmart_.begin(&cfg_);
+      cwTx_.begin(radio_);
+      cwSmart_.name() = cfg_.cwaName;
+      cwSmart_.qth() = cfg_.cwaQth;
+      cwSmart_.rig() = cfg_.cwaRig;
+      cwSmart_.ant() = cfg_.cwaAnt;
+      cwSmart_.pwr() = cfg_.cwaPwr;
+      cwSmart_.rst() = cfg_.cwaRst;
+      cwSmart_.sotaRef() = cfg_.cwaSotaRef;
+      cwTx_.setWpm(cfg_.cwaTxWpm);
+      cwSmartLoaded_ = true;
+    }
   }
   void onExit() override {
-    if (editing_ || customEditing_) TextInput::setTextEntryMode(false);
+    if (editing_ || customEditing_ || dxEditing_ || txFreeEditing_ || qsoEditField_ >= 0) TextInput::setTextEntryMode(false);
     editing_ = false;
     customEditing_ = false;   // v1.98
+    dxEditing_ = false;       // v2.1x
+    txFreeEditing_ = false;   // v2.1x
+    qsoEditField_ = -1;       // v2.1x
     autoNextPending_ = false;   // v2.1x: si esce dal pannello, niente auto-continua in sospeso al rientro
     txAutoNextPending_ = false; // v2.1x: idem per un bersaglio TX in sospeso
     if (cwassist::isRunning()) { cwassist::stop(); assistOn_ = false; }
+    if (cwTx_.armed()) cwTx_.arm(false);   // v2.1x: si esce dal pannello, TX sempre disarmata per sicurezza
   }
 
   void draw(M5Canvas &canvas) override {
@@ -172,7 +192,72 @@ public:
     int y2 = aRowY_ + 56;
     if (hit(x, y, aSensMinusX_, y2, 50, 40)) { adjSens(-1); return; }
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
-    if (hit(x, y, aClearX_, y2, 140, 40)) { assistText_ = ""; return; }
+    if (hit(x, y, aClearX_, y2, 140, 40)) {
+      assistText_ = ""; assistAttr_ = ""; cwSmart_.reset();   // v2.1x: azzera anche contesto/evidenza
+      return;
+    }
+
+    // ---- v2.1x: scheda TX (sotto il testo decodificato) - vedi drawTxSection()
+    if (hit(x, y, aArmX_, aTxY_, aArmW_, aArmH_)) {
+      if (cwTx_.armed()) cwTx_.arm(false);
+      else cwTx_.arm(true);
+      return;
+    }
+    if (hit(x, y, aWpmMinusX_, aTxY_, 50, aArmH_)) { cwTx_.setWpm(cwTx_.wpm() - 1); cfg_.cwaTxWpm = cwTx_.wpm(); saveToCfg(); return; }
+    if (hit(x, y, aWpmPlusX_, aTxY_, 50, aArmH_)) { cwTx_.setWpm(cwTx_.wpm() + 1); cfg_.cwaTxWpm = cwTx_.wpm(); saveToCfg(); return; }
+    if (hit(x, y, aDxEditX_, aTxY_, aDxEditW_, aArmH_)) {
+      if (!dxEditing_) {
+        closeOtherEditors(EditField::Dx);
+        dxEditing_ = true; dxBuf_ = cwSmart_.dxCall(); TextInput::setTextEntryMode(true);
+      }
+      return;
+    }
+    // macro 1..5: un tocco la seleziona/attiva come "attiva" (o torna alla
+    // proposta se era gia' quella attiva), un secondo tocco sulla STESSA la
+    // invia davvero - evita invii accidentali col primo tocco.
+    for (int i = 0; i < 5; i++) {
+      int mx = 20 + i * (aMacroW_ + aMacroGap_);
+      if (hit(x, y, mx, aMacroY_, aMacroW_, aMacroH_)) {
+        int n = i + 1;
+        if (cwSmart_.activeMacro() == n) sendMacroN(n);
+        else cwSmart_.selectMacro(n);
+        return;
+      }
+    }
+    if (hit(x, y, aFreeX_, aFreeY_, aFreeW_, aFreeH_)) {
+      if (!txFreeEditing_) {
+        closeOtherEditors(EditField::FreeText);
+        txFreeEditing_ = true; TextInput::setTextEntryMode(true);
+      }
+      return;
+    }
+    if (hit(x, y, aFreeSendX_, aFreeY_, aFreeSendW_, aFreeH_)) { sendFreeText(); return; }
+    if (hit(x, y, aFreeClearX_, aFreeY_, aFreeClearW_, aFreeH_)) { txFreeBuf_ = ""; return; }
+  }
+
+  // v2.1x: un solo campo di testo in editing alla volta tra quelli della
+  // scheda Assist (dx/testo libero) - stesso principio gia' usato per
+  // editing_/customEditing_ nella Trainer ("un editing alla volta").
+  enum class EditField { None, Dx, FreeText };
+  void closeOtherEditors(EditField keep) {
+    if (keep != EditField::Dx && dxEditing_) { dxEditing_ = false; TextInput::setTextEntryMode(false); }
+    if (keep != EditField::FreeText && txFreeEditing_) { txFreeEditing_ = false; TextInput::setTextEntryMode(false); }
+  }
+
+  // Invia la macro n (se armata e costruibile) e aggiorna il contesto QSO.
+  void sendMacroN(int n) {
+    if (!cwTx_.armed()) { return; }   // il bottone "Arma TX" mostra gia' il perche' non si puo'
+    String txt; const char *err = "";
+    if (!cwSmart_.buildMacro(n, txt, &err)) return;
+    cwTx_.submit(txt);
+    cwSmart_.onSent(n, txt);
+  }
+  void sendFreeText() {
+    if (!cwTx_.armed() || !txFreeBuf_.length()) return;
+    String sanitized = CwTxEngine::sanitize(txFreeBuf_);
+    cwTx_.submit(txFreeBuf_);
+    cwSmart_.onSent(0, sanitized);
+    txFreeBuf_ = "";
   }
 
   // v2.1x: scheda TX (paddle) - interruttore Libero/Esercizio, Riascolta/
@@ -233,10 +318,31 @@ public:
         return;
       }
     }
+    // v2.1x: "Dati per le macro CW" (Assist) - 7 campi compatti, stesso
+    // meccanismo di editing di "Caratteri custom" sopra, generalizzato con
+    // qsoEditField_ (vedi onKeyQso()/qsoFieldRef()).
+    for (int f = 0; f < 7; f++) {
+      int fx = qsoFieldX_[f];
+      if (hit(x, y, fx, qsoRowY_, qsoFieldW_, 40)) {
+        if (qsoEditField_ != f) {
+          closeOtherEditors(EditField::None);
+          if (editing_) { editing_ = false; TextInput::setTextEntryMode(false); }
+          if (customEditing_) { customEditing_ = false; TextInput::setTextEntryMode(false); }
+          qsoEditField_ = f;
+          String *ref = qsoFieldRef(f);
+          qsoBuf_ = ref ? *ref : "";
+          TextInput::setTextEntryMode(true);
+        }
+        return;
+      }
+    }
   }
 
   void onKey(const KeyEvent &ev) override {
     if (customEditing_) { onKeyCustom(ev); return; }   // v1.98
+    if (dxEditing_) { onKeyDx(ev); return; }            // v2.1x
+    if (txFreeEditing_) { onKeyFreeText(ev); return; }  // v2.1x
+    if (qsoEditField_ >= 0) { onKeyQso(ev); return; }   // v2.1x
     if (!editing_) return;
     switch (ev.action) {
       case KeyAction::Enter: checkAnswer(); break;
@@ -273,6 +379,108 @@ public:
         if (isalnum((unsigned char) c) && customBuf_.length() < 20) customBuf_ += c;
         break;
       }
+      default: break;
+    }
+  }
+
+  // v2.1x: editing "Correggi DX" - solo alfanumerici e '/', maiuscolo,
+  // INVIO conferma la correzione manuale (vince per 3 minuti, vedi
+  // cw_smart.h::reinforceDx tramite setDxCall()).
+  void onKeyDx(const KeyEvent &ev) {
+    switch (ev.action) {
+      case KeyAction::Enter:
+        cwSmart_.setDxCall(dxBuf_);
+        dxEditing_ = false;
+        TextInput::setTextEntryMode(false);
+        break;
+      case KeyAction::Esc:
+        dxEditing_ = false;
+        TextInput::setTextEntryMode(false);
+        break;
+      case KeyAction::Backspace:
+        if (dxBuf_.length() > 0) dxBuf_.remove(dxBuf_.length() - 1);
+        break;
+      case KeyAction::Char: {
+        char c = (char) toupper(ev.ch);
+        if ((isalnum((unsigned char) c) || c == '/') && dxBuf_.length() < 15) dxBuf_ += c;
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // v2.1x: editing del testo libero da trasmettere - qualunque carattere
+  // ammesso dal CW (CwTxEngine::sanitize() scarta il resto all'invio), chiuso
+  // dal tasto "Invia" (non da INVIO, per evitare invii accidentali mentre si
+  // scrive - l'A164 fisica potrebbe comunque avere INVIO vicino ad altri
+  // tasti; con la tastiera touch INVIO chiude solo l'editing, non trasmette).
+  void onKeyFreeText(const KeyEvent &ev) {
+    switch (ev.action) {
+      case KeyAction::Enter:
+      case KeyAction::Esc:
+        txFreeEditing_ = false;
+        TextInput::setTextEntryMode(false);
+        break;
+      case KeyAction::Backspace:
+        if (txFreeBuf_.length() > 0) txFreeBuf_.remove(txFreeBuf_.length() - 1);
+        break;
+      case KeyAction::Char:
+        if (txFreeBuf_.length() < 120) txFreeBuf_ += ev.ch;
+        break;
+      default: break;
+    }
+  }
+
+  // v2.1x: editing dei campi "Dati per le macro CW" (scheda Impostazioni) -
+  // qsoEditField_ indica quale campo (0 Nome,1 QTH,2 RIG,3 ANT,4 PWR,5 RST,
+  // 6 rif. SOTA), vedi onTouchSettings()/drawSettings().
+  void onKeyQso(const KeyEvent &ev) {
+    switch (ev.action) {
+      case KeyAction::Enter: {
+        String *dst = qsoFieldRef(qsoEditField_);
+        if (dst) *dst = qsoBuf_;
+        saveQsoFieldToCfg(qsoEditField_);
+        qsoEditField_ = -1;
+        TextInput::setTextEntryMode(false);
+        saveToCfg();
+        break;
+      }
+      case KeyAction::Esc:
+        qsoEditField_ = -1;
+        TextInput::setTextEntryMode(false);
+        break;
+      case KeyAction::Backspace:
+        if (qsoBuf_.length() > 0) qsoBuf_.remove(qsoBuf_.length() - 1);
+        break;
+      case KeyAction::Char: {
+        char c = (char) toupper(ev.ch);
+        if (qsoBuf_.length() < 24) qsoBuf_ += c;
+        break;
+      }
+      default: break;
+    }
+  }
+  String *qsoFieldRef(int f) {
+    switch (f) {
+      case 0: return &cwSmart_.name();
+      case 1: return &cwSmart_.qth();
+      case 2: return &cwSmart_.rig();
+      case 3: return &cwSmart_.ant();
+      case 4: return &cwSmart_.pwr();
+      case 5: return &cwSmart_.rst();
+      case 6: return &cwSmart_.sotaRef();
+      default: return nullptr;
+    }
+  }
+  void saveQsoFieldToCfg(int f) {
+    switch (f) {
+      case 0: cfg_.cwaName = cwSmart_.name(); break;
+      case 1: cfg_.cwaQth = cwSmart_.qth(); break;
+      case 2: cfg_.cwaRig = cwSmart_.rig(); break;
+      case 3: cfg_.cwaAnt = cwSmart_.ant(); break;
+      case 4: cfg_.cwaPwr = cwSmart_.pwr(); break;
+      case 5: cfg_.cwaRst = cwSmart_.rst(); break;
+      case 6: cfg_.cwaSotaRef = cwSmart_.sotaRef(); break;
       default: break;
     }
   }
@@ -400,7 +608,26 @@ private:
   bool decoderInit_ = false;
   bool assistOn_ = false;
   String assistText_;
+  String assistAttr_;   // v2.1x: attributo per carattere, parallelo ad assistText_ (vedi cw_smart.h)
   static constexpr int ASSIST_TEXT_MAX = 600; // tiene solo la coda piu' recente
+
+  // v2.1x: evidenza nominativi + macro di risposta (comprese le macro
+  // intelligenti), motore CI-V vero per trasmettere - richiesta esplicita
+  // dell'utente ("implementiamo... la decodifica con evidenza dei
+  // nominativi, e tutto il sistema di macro di risposta, comprese le macro
+  // intelligenti" + "voglio trasmettere dal tab5 tramite macro... o tramite
+  // immissione da tastiera"). Il paddle Grove (scheda "TX (paddle)") resta
+  // solo per allenarsi, confermato dall'utente il 02/12/2026.
+  CwSmart cwSmart_;
+  CwTxEngine cwTx_;
+  bool cwSmartLoaded_ = false;
+  unsigned long lastRxCharMs_ = 0;
+  bool dxEditing_ = false;
+  String dxBuf_;
+  bool txFreeEditing_ = false;
+  String txFreeBuf_;
+  int qsoEditField_ = -1;   // 0 Nome,1 QTH,2 RIG,3 ANT,4 PWR,5 RST,6 rif.SOTA - vedi onKeyQso()
+  String qsoBuf_;
 
   static constexpr int aRowY_ = 110;
   // v1.90: bottoni allargati/riposizionati - col font reale "Sorgente: 705
@@ -410,6 +637,19 @@ private:
   static constexpr int aSrcW_ = 240, aToneW_ = 200;
   static constexpr int aSensMinusX_ = 20, aSensPlusX_ = 90, aClearX_ = 230;
   static constexpr int aInfoX_ = 390;
+
+  // v2.1x: scheda TX della scheda Assist (sotto il testo decodificato) -
+  // arma/disarma, nominativo DX voltato, 5 macro (quella proposta/attiva
+  // evidenziata), testo libero.
+  static constexpr int aTxY_ = 470;
+  static constexpr int aArmX_ = 20, aArmW_ = 170, aArmH_ = 44;
+  static constexpr int aWpmMinusX_ = 210, aWpmPlusX_ = 330;
+  static constexpr int aDxX_ = 420, aDxW_ = 260;
+  static constexpr int aDxEditX_ = 690, aDxEditW_ = 150;
+  static constexpr int aMacroY_ = 524, aMacroW_ = 196, aMacroH_ = 44, aMacroGap_ = 8;
+  static constexpr int aFreeY_ = 578, aFreeX_ = 20, aFreeW_ = 220, aFreeH_ = 44;
+  static constexpr int aFreeSendX_ = 250, aFreeSendW_ = 150;
+  static constexpr int aFreeClearX_ = 410, aFreeClearW_ = 150;
 
   // Ordine classico del metodo Koch (si aggiunge un carattere alla volta)
   static constexpr const char *kKochOrder = "KMRSUAPTLOWI.NJEF0YV,G5/Q9ZH38B?427C1D6X";
@@ -478,6 +718,13 @@ private:
   static constexpr int customRowY_ = 500;
   static constexpr int customToggleX_ = 20, customToggleW_ = 220;
   static constexpr int customFieldX_ = 260, customFieldW_ = 420;
+
+  // v2.1x: "Dati per le macro CW" (Nome/QTH/RIG/ANT/PWR/RST/rif. SOTA) -
+  // 7 campi compatti in una riga sola, sotto "Caratteri custom".
+  static constexpr int qsoRowY_ = 580;
+  static constexpr int qsoFieldW_ = 130;
+  static constexpr int qsoFieldX_[7] = {20, 160, 300, 440, 580, 720, 860};
+  static constexpr const char *qsoFieldLabel_[7] = {"Nome", "QTH", "RIG", "ANT", "PWR", "RST", "Rif. SOTA"};
 
   // ---- TX (paddle) - v2.1x: 4 modalita' (richiesta esplicita dell'utente,
   // 01/12/2026: "Libera / il tab5 manda una nota o una serie / il tab5
@@ -678,10 +925,14 @@ private:
                          20, aRowY_ + 112);
     }
 
-    // testo decodificato, a scorrimento (ultime righe che entrano nell'area)
-    canvas.setTextColor(Theme::COL_RX);
+    // testo decodificato, a scorrimento (ultime righe che entrano
+    // nell'area) - v2.1x: colorato per evidenziare nominativi/parole chiave
+    // (vedi drawWrappedColored()/cw_smart.h), spazio ridotto a 4 righe
+    // (prima 8) per fare posto alla scheda TX sotto.
     canvas.setTextSize(Theme::TXT_BODY);
-    drawWrapped(canvas, assistText_, 20, aRowY_ + 150, canvas.width() - 40, 8);
+    drawWrappedColored(canvas, assistText_, assistAttr_, 20, aRowY_ + 150, canvas.width() - 40, 4);
+
+    drawTxSection(canvas);
   }
 
   // Scorre il testo lungo su più righe, mostrando solo le ultime "maxLines"
@@ -699,6 +950,125 @@ private:
       canvas.drawString(shown.substring(i, i + take), x, y + line * 26);
       i += take;
       line++;
+    }
+  }
+
+  // v2.1x: come drawWrapped(), ma colora ogni carattere secondo il suo
+  // attributo (attr, parallelo a txt - vedi cw_smart.h): '4' nominativo,
+  // '5' RST, '6' parola chiave, '7' informazione (NAME/QTH/...), '2'
+  // carattere non riconosciuto, tutto il resto normale. Disegna run di
+  // caratteri con lo stesso colore in un'unica drawString() per riga
+  // (invece di un drawChar() per carattere) per restare leggero.
+  void drawWrappedColored(M5Canvas &canvas, const String &txt, const String &attr, int x, int y, int maxW, int maxLines) {
+    const int charW = Theme::charW(canvas);
+    int perLine = max(10, maxW / charW);
+    int n = txt.length();
+    int start = max(0, n - perLine * maxLines);
+    String shown = txt.substring(start);
+    String shownAttr = (attr.length() >= (size_t) n) ? attr.substring(start) : String("");
+    int line = 0;
+    int i = 0;
+    while (i < (int) shown.length() && line < maxLines) {
+      int take = min((int) shown.length() - i, perLine);
+      int cx = x;
+      int j = 0;
+      while (j < take) {
+        char code = (j + i < (int) shownAttr.length()) ? shownAttr[i + j] : '0';
+        int k = j;
+        while (k < take && ((k + i < (int) shownAttr.length()) ? shownAttr[i + k] : '0') == code) k++;
+        canvas.setTextColor(attrColor(code));
+        String run = shown.substring(i + j, i + k);
+        canvas.drawString(run, cx, y + line * 26);
+        cx += run.length() * charW;
+        j = k;
+      }
+      i += take;
+      line++;
+    }
+  }
+  static uint32_t attrColor(char code) {
+    switch (code) {
+      case '4': return Theme::COL_ACCENT;   // nominativo
+      case '5': return Theme::COL_OK;       // RST
+      case '6': return Theme::COL_WARN;     // parola chiave
+      case '7': return Theme::COL_ACCENT2;  // informazione (NAME/QTH/RIG/...)
+      case '2': return Theme::COL_TEXT_DIM; // carattere non riconosciuto
+      default:  return Theme::COL_RX;       // testo normale
+    }
+  }
+
+  // v2.1x: scheda TX della scheda Assist - arma/disarma, velocita', DX
+  // votato/corretto a mano, 5 macro (quella attiva evidenziata, con
+  // anteprima del testo o dell'errore), testo libero. PORTATO dall'UI
+  // Fn+1..5/TAB/Fn+Spazio/Fn+N della Cardputer, qui tutta a tocco.
+  void drawTxSection(M5Canvas &canvas) {
+    bool armed = cwTx_.armed();
+    canvas.fillRoundRect(aArmX_, aTxY_, aArmW_, aArmH_, 8, armed ? Theme::COL_WARN : Theme::COL_ACCENT);
+    canvas.setTextColor(Theme::COL_BG);
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.drawString(armed ? "TX ARMATA" : "Arma TX", aArmX_ + 14, aTxY_ + 12);
+
+    canvas.setTextSize(Theme::TXT_SMALL);
+    if (!armed && cwTx_.lastError()[0]) {
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.drawString(cwTx_.lastError(), aArmX_, aTxY_ - 20);
+    } else {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString("Trasmissione CW vera (CI-V) - macro o testo libero", aArmX_, aTxY_ - 20);
+    }
+
+    canvas.fillRoundRect(aWpmMinusX_, aTxY_, 50, aArmH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("-", aWpmMinusX_ + 20, aTxY_ + 12);
+    canvas.drawString(String(cwTx_.wpm()) + " wpm", aWpmMinusX_ + 60, aTxY_ + 12);
+    canvas.fillRoundRect(aWpmPlusX_, aTxY_, 50, aArmH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.drawString("+", aWpmPlusX_ + 20, aTxY_ + 12);
+
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.drawString("DX:", aDxX_, aTxY_ + 12);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.drawString(cwSmart_.dxCall().length() ? cwSmart_.dxCall() : "-", aDxX_ + 50, aTxY_ + 12);
+    canvas.fillRoundRect(aDxEditX_, aTxY_, aDxEditW_, aArmH_, 6, dxEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(dxEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
+    canvas.drawString(dxEditing_ ? dxBuf_ + "_" : "Correggi DX", aDxEditX_ + 10, aTxY_ + 12);
+
+    // 5 macro: proposta automatica evidenziata in verde, selezionata a mano
+    // in blu, le altre neutre - un secondo tocco su quella evidenziata la
+    // invia (vedi onTouchAssist()).
+    int active = cwSmart_.activeMacro();
+    int proposed = cwSmart_.proposedMacro();
+    const char *macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
+    for (int i = 0; i < 5; i++) {
+      int n = i + 1;
+      int mx = 20 + i * (aMacroW_ + aMacroGap_);
+      uint16_t bg = (n == active) ? (n == proposed ? Theme::COL_OK : Theme::COL_ACCENT) : Theme::COL_SIDEBAR_BG;
+      canvas.fillRoundRect(mx, aMacroY_, aMacroW_, aMacroH_, 8, bg);
+      canvas.setTextColor((n == active) ? Theme::COL_BG : Theme::COL_TEXT);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      canvas.drawString(String(n) + " " + macroNames[n], mx + 8, aMacroY_ + 6);
+      String prev; const char *err = "";
+      bool ok = cwSmart_.buildMacro(n, prev, &err);
+      canvas.setTextColor((n == active) ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+      canvas.drawString(ok ? prev : String(err), mx + 8, aMacroY_ + 24);
+    }
+
+    // testo libero + Invia + Cancella
+    canvas.fillRoundRect(aFreeX_, aFreeY_, aFreeW_, aFreeH_, 6, txFreeEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(txFreeEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    String shown = txFreeBuf_.length() ? txFreeBuf_ : "Testo libero...";
+    canvas.drawString(txFreeEditing_ ? txFreeBuf_ + "_" : shown, aFreeX_ + 10, aFreeY_ + 16);
+    canvas.fillRoundRect(aFreeSendX_, aFreeY_, aFreeSendW_, aFreeH_, 6, Theme::COL_ACCENT);
+    canvas.setTextColor(Theme::COL_BG);
+    canvas.drawString("Invia", aFreeSendX_ + 50, aFreeY_ + 16);
+    canvas.fillRoundRect(aFreeClearX_, aFreeY_, aFreeClearW_, aFreeH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.drawString("Cancella", aFreeClearX_ + 30, aFreeY_ + 16);
+
+    if (cwTx_.busy() || cwTx_.queuedChars()) {
+      canvas.setTextColor(Theme::COL_WARN);
+      canvas.drawString("In trasmissione... (" + String((int) cwTx_.queuedChars()) + " caratteri in coda)",
+                         aFreeClearX_ + aFreeClearW_ + 20, aFreeY_ + 16);
     }
   }
 
@@ -832,6 +1202,24 @@ private:
       canvas.setTextColor(customEditing_ ? Theme::COL_ACCENT : (can ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
       String shownC = customEditing_ ? (customBuf_ + "_") : (can ? customChars_ : "(tocca per digitare, es. KM59)");
       canvas.drawString(shownC, customFieldX_ + 12, customRowY_ + 10);
+    }
+
+    // v2.1x: "Dati per le macro CW" - usati dalle macro di risposta della
+    // scheda Assist (segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF} -
+    // vedi cwactx_core.h). Il riferimento POTA e il modo Contest usano
+    // gia' le impostazioni generali (Settaggi -> Parco POTA / Contest).
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("Dati per le macro CW (Assist) - segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}",
+                       qsoFieldX_[0], qsoRowY_ - 28);
+    for (int f = 0; f < 7; f++) {
+      bool ed = (qsoEditField_ == f);
+      String *ref = qsoFieldRef(f);
+      String val = ref ? *ref : "";
+      canvas.fillRoundRect(qsoFieldX_[f], qsoRowY_, qsoFieldW_, 40, 6, ed ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(ed ? Theme::COL_BG : (val.length() ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
+      String shown = ed ? (qsoBuf_ + "_") : (val.length() ? val : qsoFieldLabel_[f]);
+      canvas.drawString(shown, qsoFieldX_[f] + 8, qsoRowY_ + 10);
     }
   }
 
@@ -1292,21 +1680,38 @@ private:
   }
 
   void pumpAssist() {
-    if (!assistOn_) return;
-    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
-    int16_t buf[256];
-    int n;
-    while ((n = cwassist::pull(buf, sizeof(buf) / sizeof(buf[0]))) > 0) {
-      decoder_.process(buf, n);
+    cwTx_.pump();   // v2.1x: la TX avanza anche se l'ascolto e' spento (assistOn_ false)
+    if (assistOn_) {
+      if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
+      int16_t buf[256];
+      int n;
+      while ((n = cwassist::pull(buf, sizeof(buf) / sizeof(buf[0]))) > 0) {
+        // v2.1x: mentre si sta trasmettendo (0x17), non processare l'audio -
+        // se la sorgente e' il 705 stesso il decoder sentirebbe il proprio
+        // sidetone/monitor e lo rimetterebbe nel testo come se fosse
+        // ricevuto - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***.
+        if (!cwTx_.muted()) decoder_.process(buf, n);
+      }
+      char out[64];
+      int k = decoder_.read(out, sizeof(out) - 1);
+      if (k > 0) {
+        out[k] = 0;
+        for (int i = 0; i < k; i++) {
+          cwSmart_.feedChar(out[i], assistText_, assistAttr_);
+          lastRxCharMs_ = millis();
+        }
+        if (assistText_.length() > ASSIST_TEXT_MAX) {
+          int cut = assistText_.length() - ASSIST_TEXT_MAX;
+          assistText_ = assistText_.substring(cut);
+          assistAttr_ = assistAttr_.substring(cut);
+        }
+      }
     }
-    char out[64];
-    int k = decoder_.read(out, sizeof(out) - 1);
-    if (k > 0) {
-      out[k] = 0;
-      assistText_ += out;
-      if (assistText_.length() > ASSIST_TEXT_MAX)
-        assistText_ = assistText_.substring(assistText_.length() - ASSIST_TEXT_MAX);
-    }
+    // v2.1x: proposta della macro successiva dal contesto del QSO - va
+    // aggiornata anche senza ascolto attivo (es. dopo una mia TX, per
+    // proporre "ripeti CQ" dopo qualche secondo di silenzio).
+    bool txIdle = !cwTx_.busy() && cwTx_.queuedChars() == 0;
+    cwSmart_.updateProposal(txIdle, lastRxCharMs_, cwTx_.lastTxEndMs());
   }
 
   void toggleAssist() {

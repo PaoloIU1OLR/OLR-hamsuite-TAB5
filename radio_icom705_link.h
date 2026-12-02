@@ -146,6 +146,15 @@ public:
         const char *name = civModeToName(f[5]);
         if (name[0]) modeName_ = name;
         gotAnyFrame_ = true;
+      } else if (len >= 8 && f[4] == 0x16 && f[5] == 0x47) {
+        // v2.1x: risposta/eco del break-in (0x16 0x47), sia alla query fatta
+        // da requestCwBreakIn() sia a un cambio fatto da noi con
+        // setCwBreakIn() - PORTATO da txBkinReply() di cwassist.h (civParse),
+        // qui solo come cache: la logica "se spento lo forzo semi-attivo e
+        // poi lo rimetto com'era" vive in cw_tx.h (CwTxEngine::pump()), non
+        // qui, per non mischiare trasporto e logica applicativa.
+        cwBkin_ = f[6];
+        gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
       }
@@ -357,6 +366,59 @@ public:
     frame[i++] = 0xFD;
     return icom705::sendCiv(frame, i);
   }
+
+  // ---- v2.1x: CW Assist - trasmissione vera sul 705 (CI-V 0x17 "Send CW
+  // Message": si manda testo e la radio lo trasmette col suo keyer interno,
+  // a questo non serve un paddle fisico) - PORTATO da civSend()/txSetSpeed()/
+  // txBkinReply()/txAbort()/txArm() di cwassist.h (Cardputer). La logica di
+  // invio a pezzi/code/tempi resta in cw_tx.h (CwTxEngine): qui solo i
+  // comandi CI-V veri e propri, stesso schema di sendRawCiv() sopra ma con
+  // un buffer piu' grande (fino a 30 caratteri di testo per pezzo, vedi
+  // CwTxEngine::pump() - sendRawCiv() ha solo 16 byte di spazio dati, troppo
+  // pochi) e senza il controllo isConnected() generico (lo fa gia' chi
+  // chiama, in CwTxEngine::arm()).
+  bool cwTxCapable() const { return true; }
+
+  // Un pezzo di testo CW (max ~32 caratteri, gia' sanificato da chi chiama)
+  // da mandare col comando 0x17.
+  bool sendCwChunk(const char *text, int n) {
+    if (!icom705::ready() || n <= 0 || n > 32) return false;
+    uint8_t frame[6 + 32];
+    int i = 0;
+    frame[i++] = 0xFE; frame[i++] = 0xFE; frame[i++] = civAddr_; frame[i++] = myAddr_;
+    frame[i++] = 0x17;
+    for (int k = 0; k < n; k++) frame[i++] = (uint8_t) text[k];
+    frame[i++] = 0xFD;
+    return icom705::sendCiv(frame, i);
+  }
+  // Ferma subito una trasmissione CW in corso (0x17 0xFF).
+  bool abortCwTx() {
+    uint8_t d = 0xFF;
+    return sendCwChunk((const char *) &d, 1);
+  }
+  // Velocita' del keyer della radio in WPM (6..48), comando 0x14 0x0C - PORTATO
+  // da txSetSpeed() di cwassist.h (stessa formula di conversione in livello 0..255).
+  bool setCwSpeedWpm(int wpm) {
+    if (!icom705::ready()) return false;
+    wpm = constrain(wpm, 6, 48);
+    int lv = ((wpm - 6) * 255 + 21) / 42;
+    lv = constrain(lv, 0, 255);
+    uint8_t d[3] = {0x0C, (uint8_t)(((lv / 1000) << 4) | (lv / 100 % 10)), (uint8_t)(((lv / 10 % 10) << 4) | (lv % 10))};
+    return sendRawCiv(0x14, d, 3);
+  }
+  // Chiede alla radio lo stato del break-in (0x16 0x47); la risposta arriva
+  // in modo asincrono via update() (vedi sopra) e si legge con cwBreakInState().
+  bool requestCwBreakIn() {
+    uint8_t q = 0x47;
+    return sendRawCiv(0x16, &q, 1);
+  }
+  // Imposta il break-in: 0=off, 1=semi, 2=full.
+  bool setCwBreakIn(uint8_t v) {
+    uint8_t d[2] = {0x47, v};
+    return sendRawCiv(0x16, d, 2);
+  }
+  // Ultimo stato di break-in conosciuto (-1 = non ancora letto).
+  int cwBreakInState() const { return cwBkin_; }
   bool nextFrame(uint8_t *out, uint8_t &len) {
     if (frameRingH_ == frameRingT_) return false;
     const RawFrame &rf = frameRing_[frameRingT_];
@@ -372,6 +434,7 @@ private:
   bool gotAnyFrame_ = false;
   double freqHz_ = 0;
   String modeName_;   // v2.1x: vedi modeName()/civModeToName()
+  int cwBkin_ = -1;   // v2.1x: ultimo stato break-in letto (0x16 0x47), -1 = non ancora letto
 
   // ---- Stato connessione/disconnessione differita e coda fan-out, v1.16.
   bool wasConnected_ = false;

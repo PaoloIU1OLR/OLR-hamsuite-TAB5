@@ -162,6 +162,17 @@ struct OlrConfig {
   bool cwAutoSpeed = false;
   uint8_t cwKeyMode = 0;
   bool cwKeySwap = false;
+  // v2.1x: dati per le macro di risposta del CW Assist (scheda "Assist" ->
+  // "Dati per le macro"), richiesti esplicitamente dall'utente insieme al
+  // resto del sistema di macro - stesse chiavi SD della Cardputer (CWA_*)
+  // dove il campo e' lo stesso, cosi' una SD condivisa resta compatibile.
+  // Nota: il riferimento POTA usa gia' cfg.myPota (sopra) e il modo Contest
+  // gia' cfg.logContest - niente doppioni, solo SOTA/nome/dati tecnici/RST/
+  // velocita' TX non avevano un campo esistente adatto.
+  String cwaName, cwaQth, cwaRig, cwaAnt, cwaPwr;
+  String cwaRst = "599";
+  String cwaSotaRef;
+  int cwaTxWpm = 18;
 
   // Cluster/POTA-SOTA (panel_cluster.h): filtro banda/modo correntemente
   // selezionato (indice nell'elenco fisso del pannello).

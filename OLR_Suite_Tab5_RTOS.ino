@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp18 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp19 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1207,6 +1207,47 @@
 // a differenza del Cardputer (dove serviva una quota per fonte). *** DA VERIFICARE AL
 // PRIMO COLLEGAMENTO VERO ***: formato JSON delle due API non ritestato da questa
 // sessione (nessun accesso di rete qui), vedi note in potasota_core.h.
+//
+// v2.08-RTOSexp19 (02/12/2026) - richiesta esplicita dell'utente: "implementiamo...
+// la decodifica con evidenza dei nominativi, e tutto il sistema di macro di risposta,
+// comprese le macro intelligenti" per il CW Assist, con "trasmettere dal tab5 tramite
+// macro (come su cardputer) o tramite immissione da tastiera (testo libero)" - confermato
+// che il tasto/paddle Grove (G53/G54, gia' presente dalla v2.08-RTOSexp3) resta SOLO per
+// allenarsi, mai per trasmettere davvero (CI-V non supporta un keying in tempo reale).
+//   - nuovo cwactx_core.h: motore di contesto QSO e proposta macro, PORTATO quasi alla
+//     lettera da cwactx.h della Cardputer (dipendente da nulla tranne stdint/string/ctype).
+//   - nuovo cw_smart.h (classe CwSmart): riconoscimento nominativi/RST/parole chiave nel
+//     testo decodificato (isCallsign/isMyCall/callLike/isRst/callVote/wordDone, PORTATI da
+//     cwassist.h), con un secondo buffer "assistAttr_" parallelo al testo (un carattere di
+//     attributo per carattere di testo, invece del buffer circolare fisso ta[]/tl[] della
+//     Cardputer - qui una String va benissimo, 32MB PSRAM) + le 5 macro di risposta
+//     (modelli persistiti su SD in /OLR_TAB5/CWASSIST/macros.txt, stessi segnaposto/stesso
+//     formato della Cardputer) con proposta "intelligente" di quale mandare.
+//   - nuovo cw_tx.h (classe CwTxEngine): trasmissione CW VERA sul 705 via CI-V 0x17 "Send
+//     CW Message" (la radio genera il CW col suo keyer interno), arma/disarma con verifica
+//     che la radio sia in modo CW, velocita' keyer (0x14), gestione break-in (0x16,
+//     attivato automaticamente in semi se spento e ripristinato al disarmo) - PORTATO da
+//     civSend()/txArm()/txSubmit()/txPump() di cwassist.h.
+//   - radio_icom705_link.h: nuovi metodi sendCwChunk()/abortCwTx()/setCwSpeedWpm()/
+//     setCwBreakIn()/requestCwBreakIn()/cwBreakInState() (comandi CI-V veri), piu' il
+//     parsing della risposta 0x16/0x47 in update().
+//   - panels/panel_cw.h (scheda "Assist"): testo decodificato ora colorato (nominativi in
+//     azzurro, RST in verde, parole chiave in giallo, info NAME/QTH/... in arancio), nuova
+//     sezione TX sotto (Arma/Disarma, velocita', DX votato + correzione manuale, 5 pulsanti
+//     macro con quella proposta/attiva evidenziata e anteprima del testo, campo di testo
+//     libero + Invia); scheda "Impostazioni": nuova riga "Dati per le macro CW" (Nome/QTH/
+//     RIG/ANT/PWR/RST/rif. SOTA - il riferimento POTA e il modo Contest riusano le
+//     impostazioni generali gia' esistenti, myPota/logContest, niente doppioni).
+//   - config.h/.cpp: 7 nuovi campi persistiti su SD (cwaName/cwaQth/cwaRig/cwaAnt/cwaPwr/
+//     cwaRst/cwaSotaRef/cwaTxWpm), chiavi CWA_* identiche a quelle della Cardputer dove il
+//     campo coincide (compatibilita' SD condivisa).
+// *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO *** (nessun accesso radio in questa
+// sessione): se il 705 accetta davvero 0x17 mentre il CW Assist ascolta dalla stessa radio
+// via WiFi/USB (rischio di decodificare il proprio sidetone - mitigato spegnendo il
+// decoder durante la TX e per 400ms dopo, CwTxEngine::muted(), ma da confermare); se il
+// controllo "radio in modo CW" (modeName()=="CW") basta da solo per evitare un invio su
+// un modo sbagliato; tempi di invio a pezzi stimati via formula PARIS, mai cronometrati
+// contro una vera trasmissione.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
