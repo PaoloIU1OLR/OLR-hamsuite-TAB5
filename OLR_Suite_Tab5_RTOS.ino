@@ -1310,6 +1310,7 @@
 #include "radio_qmx_link.h"
 #include "contest_core.h"
 #include "espnow_loop_rotor.h"
+#include "http_loop_rotor.h"   // v2.09: trasporto HTTP per i pannelli manuali Loop/Rotore (vedi quel file)
 #include "esp_sntp.h"   // v1.90: notifica di sincronizzazione NTP avvenuta (per salvare l'ora nell'RTC del Tab5)
 #include "freertos/FreeRTOS.h"   // v2.00-RTOS (esperimento)
 #include "freertos/task.h"
@@ -1378,7 +1379,7 @@ LogPanel logPanel(config, &g_activeRadio);   // v1.90: + radio attiva, per preco
 ClusterPanel clusterPanel(config, &g_activeRadio);
 CwPanel cwPanel(config, &radioLink);   // v2.04: + config, per ritrovare le impostazioni del Trainer al riavvio
 LoopPanel loopPanel(config);           // v2.04: + config, per ritrovare il passo di movimento al riavvio
-RotorPanel rotorPanel;
+RotorPanel rotorPanel(config);         // v2.09: + config, per SSID/pass AP e trim salvati
 SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG, PANEL_RADAR);   // v1.4x: stesso radioLink condiviso di Cluster/CW Assist, + puntatore al Log per "Log QSO rapido"; v2.00: + indice di RadarPanel per il bottone "Radar"
 ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
@@ -1949,6 +1950,10 @@ void setup() {
   if (config.rotorPaired) { memcpy(rotornow::mac(), config.rotorMac, 6); rotornow::paired() = true; }
   rotornow::trimDeciDeg() = config.rotorTrimDeciDeg;
   rotornow::elTrimDeciDeg() = config.rotorElTrimDeciDeg;
+  // v2.09: stessa calibrazione (trim meccanico) anche per il pannello Rotore via HTTP -
+  // vedi http_loop_rotor.h, condivide le stesse chiavi SD di rotornow:: qui sopra.
+  rotorhttp::trimDeciDeg() = config.rotorTrimDeciDeg;
+  rotorhttp::elTrimDeciDeg() = config.rotorElTrimDeciDeg;
 
   // v2.04: stato del menu laterale (ridotto a icona / doppio pannello)
   // ritrovato da SD, su richiesta dell'utente di ritrovare ogni
@@ -1959,6 +1964,7 @@ void setup() {
   dashboard.setCollapsed(config.sidebarCollapsed);
   dashboard.setSplitMode(config.splitPanelOn);
   rotornow::azReverse() = config.rotorAzReverse;
+  rotorhttp::azReverse() = config.rotorAzReverse;   // v2.09
 
   bool kbdOk = Keyboard5.begin();
   (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
@@ -2055,7 +2061,13 @@ void loop() {
   // macchina a stati della Cardputer. poll() avanza un tentativo in
   // corso; ogni ~20s, se staccati, ne avvia uno nuovo (requestReconnect()
   // non fa nulla se il WiFi e' occupato altrove o gia' connesso).
-  bool radioUsesOwnWifi = activeRadioLink()->usesOwnWifiNetwork();
+  // v2.09: mentre il Tab5 e' agganciato alla rete AP di Loop o Rotore (pannelli manuali via
+  // HTTP, vedi http_loop_rotor.h) il WiFi e' "occupato" esattamente come quando la radio usa
+  // la propria rete - WifiMgr non deve provare a riportarlo sulla rete di casa nel frattempo
+  // (altrimenti stacca Loop/Rotore da solo). isActive() resta vero sia durante l'aggancio sia
+  // da collegati, finche' l'utente non preme "Disconnetti".
+  bool radioUsesOwnWifi = activeRadioLink()->usesOwnWifiNetwork() ||
+                           loophttp::isActive() || rotorhttp::isActive();
   WifiMgr::poll(config, radioUsesOwnWifi);
   static unsigned long lastWifiRetryMs = 0;
   if (!WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {
@@ -2063,11 +2075,9 @@ void loop() {
     WifiMgr::requestReconnect(config, radioUsesOwnWifi);
   }
 
-  // Pairing/heartbeat di Loop e Rotore vanno avanti anche se il pannello non e'
-  // quello attivo in questo momento (stessa logica del Cardputer). ATTENZIONE
-  // (ereditata dal Cardputer, non e' un bug del porting): ESP-NOW qui condivide
-  // la radio WiFi con IC-705-WiFi/Cluster - agganciarsi a Loop o Rotore stacca
-  // da qualunque rete di casa, perche' il canale ESP-NOW deve restare fisso.
+  // Pairing/heartbeat di Loop e Rotore (ESP-NOW, muto su Tab5 - solo per il tracciamento
+  // automatico di panel_sat.h) vanno avanti comunque; i pannelli manuali Loop/Rotore avanzano
+  // invece l'aggancio WiFi/polling HTTP in loopPanel.tick()/rotorPanel.tick() (vedi quei file).
   loopPanel.tick();
   rotorPanel.tick();
   satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
@@ -2079,17 +2089,33 @@ void loop() {
   static unsigned long lastCfgCheckMs = 0;
   if (millis() - lastCfgCheckMs > 1000) {
     lastCfgCheckMs = millis();
-    if (loopnow::cfgDirty() || rotornow::cfgDirty()) {
+    if (loopnow::cfgDirty() || rotornow::cfgDirty() || rotorhttp::cfgDirty()) {
       config.loopPaired = loopnow::paired();
       memcpy(config.loopMac, loopnow::mac(), 6);
       config.rotorPaired = rotornow::paired();
       memcpy(config.rotorMac, rotornow::mac(), 6);
-      config.rotorTrimDeciDeg = rotornow::trimDeciDeg();
-      config.rotorElTrimDeciDeg = rotornow::elTrimDeciDeg();
-      config.rotorAzReverse = rotornow::azReverse();
+      // v2.09: il trim/inversione puo' essere cambiato dal vecchio pannello ESP-NOW (muto,
+      // panel_sat.h) o dal nuovo pannello HTTP (panel_rotor.h) - si prende quello
+      // effettivamente toccato e si riallinea l'altro, cosi' restano sempre d'accordo.
+      if (rotorhttp::cfgDirty()) {
+        config.rotorTrimDeciDeg = rotorhttp::trimDeciDeg();
+        config.rotorElTrimDeciDeg = rotorhttp::elTrimDeciDeg();
+        config.rotorAzReverse = rotorhttp::azReverse();
+        rotornow::trimDeciDeg() = rotorhttp::trimDeciDeg();
+        rotornow::elTrimDeciDeg() = rotorhttp::elTrimDeciDeg();
+        rotornow::azReverse() = rotorhttp::azReverse();
+      } else {
+        config.rotorTrimDeciDeg = rotornow::trimDeciDeg();
+        config.rotorElTrimDeciDeg = rotornow::elTrimDeciDeg();
+        config.rotorAzReverse = rotornow::azReverse();
+        rotorhttp::trimDeciDeg() = rotornow::trimDeciDeg();
+        rotorhttp::elTrimDeciDeg() = rotornow::elTrimDeciDeg();
+        rotorhttp::azReverse() = rotornow::azReverse();
+      }
       configSave(config);
       loopnow::cfgDirty() = false;
       rotornow::cfgDirty() = false;
+      rotorhttp::cfgDirty() = false;
     }
   }
 

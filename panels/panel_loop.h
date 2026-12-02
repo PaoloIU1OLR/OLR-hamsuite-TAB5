@@ -1,12 +1,17 @@
-// panel_loop.h - Loop Magnetica (controllo manuale), PORTATO dalla OLR Suite Cardputer v2.8:
-// protocollo e client ESP-NOW identici (vedi espnow_loop_rotor.h / OLR_LoopProto.h), qui solo
-// l'interfaccia touch per il Tab5 al posto dei tasti/menu del Cardputer.
+// panel_loop.h - Loop Magnetica (controllo manuale), per il Tab5.
 //
-// *** Cosa fa questo pannello ***: pairing con l'ESP32 della Loop, muovi (passi relativi),
-// vai a posizione assoluta, azzera (calibrazione), gestione delle 8 memorie (banda -> posizione),
-// limiti min/max letti dalla Loop stessa. Tutta l'intelligenza (posizione, limiti, memorie,
-// anti-gioco/backlash) resta sulla ESP32 della Loop, come sul Cardputer: questo pannello e'
-// solo un telecomando.
+// *** Cosa fa questo pannello ***: si aggancia alla rete WiFi AP dell'ESP32 della Loop e parla
+// con la sua API HTTP (vedi http_loop_rotor.h) per muovere (passi relativi), andare a posizione
+// assoluta, azzerare (calibrazione), gestire le 8 memorie (banda -> posizione) e leggere i
+// limiti min/max. Tutta l'intelligenza (posizione, limiti, memorie, anti-gioco/backlash) resta
+// sulla ESP32 della Loop: questo pannello e' solo un telecomando, esattamente come la pagina
+// web che la Loop gia' serve al telefono (http://192.168.4.1) - stessa API, stesso ruolo.
+//
+// v2.09: trasporto passato da ESP-NOW (muto su questo hardware, vedi espnow_loop_rotor.h) a
+// HTTP su WiFi STA: il Tab5 si aggancia alla rete AP "OLR_Loop" della Loop invece che restare
+// sulla rete di casa - come gia' fa il telefono. Mentre e' agganciato, Cluster/POTA/IC-705-WiFi
+// restano fermi (un solo WiFi alla volta sul Tab5): la stessa limitazione che l'utente ha gia'
+// accettato usando il telefono al posto del Cardputer per questi due moduli.
 //
 // v1.37: RIDISEGNATO a card (ui_widgets.h), su richiesta esplicita dell'utente (21/11/2026) per
 // somigliare alla web app del rotore (http://192.168.4.1/app) - card scure con bordo, badge
@@ -23,7 +28,7 @@
 #include "../theme.h"
 #include "../config.h"
 #include "../ui_widgets.h"
-#include "../espnow_loop_rotor.h"
+#include "../http_loop_rotor.h"
 #include <M5Unified.h>
 
 class LoopPanel : public Panel {
@@ -33,54 +38,50 @@ public:
 
   const char *name() const override { return "Loop Magnetica"; }
 
-  // espnow_loop_rotor_init() e' idempotente: la prima volta (qui o nel pannello
-  // Rotore/Satelliti) porta su WiFi STA+ESP-NOW e aggancia subito un pairing
-  // gia' salvato su SD (novità v0.81) - senza aspettare "Cerca ricevitore".
   void onEnter() override {
-    espnow_loop_rotor_init();
-    loopnow::setScreenActive(true);
+    loophttp::setScreenActive(true);
     if (!cfgLoaded_) { stepIdx_ = constrain(cfg_.loopStepIdx, 0, 4); cfgLoaded_ = true; }   // v2.04
   }
-  void onExit() override { loopnow::setScreenActive(false); }
+  // Disconnette anche dalla rete AP della Loop: appena si esce dal pannello il WiFi torna
+  // libero per Cluster/POTA/IC-705 (vedi radioUsesOwnWifi in OLR_Suite_Tab5_RTOS.ino) - niente
+  // resta agganciato in sottofondo a una rete che l'utente non sta piu' guardando.
+  void onExit() override { loophttp::setScreenActive(false); loophttp::disconnect(); }
 
   void draw(M5Canvas &canvas) override {
     layout(canvas.width(), canvas.height());
     canvas.fillScreen(Theme::COL_BG);
 
-    bool linked = loopnow::isLinked();
-    bool paired = loopnow::isPaired();
-    bool searching = loopnow::pairing();
+    bool linked = loophttp::isLinked();
+    bool connected = loophttp::isConnected();
+    bool connecting = loophttp::isConnecting();
+    bool error = loophttp::hadError();
 
-    // --- Header: titolo + pill di stato + pulsante pairing ---
+    // --- Header: titolo + pill di stato + pulsante connetti/disconnetti ---
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("Loop Magnetica", hdr_.x + 16, hdr_.y + 16);
-    // v1.91: su Tab5 (ESP32-P4) ESP-NOW non e' disponibile (vedi nota in espnow_loop_rotor.h) -
-    // segnalarlo subito invece di lasciar girare "Ricerca..." per 10s senza spiegazione.
-    if (!espnow_shared::supported()) {
-      UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, "ESP-NOW non disp. su Tab5", UI::Pill::WARN);
-      UI::button(canvas, pairBtn_, "Non disponibile", UI::Btn::SECONDARY);
-    } else {
-      UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
-      String stTxt = linked ? "Collegata" : (paired ? "Agganciata (link assente)" : "Non agganciata");
-      UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
-      UI::button(canvas, pairBtn_,
-                 searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
-                 searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
-    }
+    UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
+    String stTxt = linked ? "Collegata" : (connecting ? "Aggancio rete..." :
+                   (connected ? "Agganciata (risposta assente)" : (error ? "Errore: " + loophttp::lastError() : "Non agganciata")));
+    UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
+    UI::button(canvas, pairBtn_,
+               connecting ? "Aggancio..." : ((connected || error) ? "Disconnetti" : "Connetti alla Loop"),
+               connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
 
     // --- Card Posizione ---
     int cy = UI::card(canvas, posCard_, "Posizione");
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(2.4f);
-    canvas.drawString(String(loopnow::remotePos()), posCard_.x + 16, cy);
+    canvas.drawString(String(loophttp::remotePos()), posCard_.x + 16, cy);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("limiti " + String(loopnow::remoteMin()) + " .. " + String(loopnow::remoteMax()),
+    canvas.drawString("limiti " + String(loophttp::remoteMin()) + " .. " + String(loophttp::remoteMax()),
                        posCard_.x + 16, cy + 56);
-    if (loopnow::remoteMoving()) {
+    if (loophttp::remoteMoving()) {
       UI::pill(canvas, posCard_.x + 16, cy + 92, "IN MOVIMENTO", UI::Pill::WARN);
+    } else if (loophttp::remoteUncertain()) {
+      UI::pill(canvas, posCard_.x + 16, cy + 92, "DA RICALIBRARE", UI::Pill::WARN);
     }
 
     // --- Card Movimento manuale ---
@@ -102,9 +103,9 @@ public:
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString("Tocca il nome per andare, SALVA per registrare la posizione attuale", memCard_.x + 16, cy);
     for (int i = 0; i < LOOP_MEM_N; i++) {
-      const char *nm = loopnow::memories()[i].name;
+      const char *nm = loophttp::memories()[i].name;
       String label = (nm[0] ? String(nm) : String("mem") + String(i)) +
-                      " (" + String(loopnow::memories()[i].position) + ")";
+                      " (" + String(loophttp::memories()[i].position) + ")";
       UI::button(canvas, memGo_[i], label);
       UI::button(canvas, memSave_[i], "SALVA", UI::Btn::WARN);
     }
@@ -113,35 +114,34 @@ public:
   void onTouch(int x, int y) override {
     layout(lastW_, lastH_);
     if (UI::hit(x, y, pairBtn_)) {
-      if (!espnow_shared::supported()) return;   // v1.91: ESP-NOW non disponibile su Tab5
-      if (loopnow::isPaired()) loopnow::unpair(); else loopnow::startPairing();
+      if (loophttp::isConnecting()) return;
+      if (loophttp::isConnected() || loophttp::hadError()) loophttp::disconnect();
+      else loophttp::connect(cfg_.loopApSsid, cfg_.loopApPass);
       return;
     }
     if (UI::hit(x, y, stepBtn_)) { stepIdx_ = (stepIdx_ + 1) % 5; cfg_.loopStepIdx = stepIdx_; configSave(cfg_); return; }   // v2.04
     const int steps[5] = {1, 10, 50, 200, 1000};
     int step = steps[stepIdx_];
-    if (UI::hit(x, y, mvMinus_)) { loopnow::sendCmd(LCMD_MOVE, -step); return; }
-    if (UI::hit(x, y, mvPlus_))  { loopnow::sendCmd(LCMD_MOVE, step);  return; }
-    if (UI::hit(x, y, zeroBtn_)) { loopnow::sendCmd(LCMD_SET_ZERO, 0); return; }
-    if (UI::hit(x, y, stopBtn_)) { loopnow::sendCmd(LCMD_STOP, 0);     return; }
+    if (!loophttp::isConnected()) return;   // i comandi sotto richiedono la connessione all'AP della Loop
+    if (UI::hit(x, y, mvMinus_)) { loophttp::sendMove(-step); return; }
+    if (UI::hit(x, y, mvPlus_))  { loophttp::sendMove(step);  return; }
+    if (UI::hit(x, y, zeroBtn_)) { loophttp::sendZero(); return; }
+    if (UI::hit(x, y, stopBtn_)) { loophttp::sendStop(); return; }
 
     for (int i = 0; i < LOOP_MEM_N; i++) {
-      if (UI::hit(x, y, memGo_[i]))   { loopnow::sendMemGo((uint8_t)i); return; }
-      if (UI::hit(x, y, memSave_[i])) {
-        loopnow::sendMemSet((uint8_t)i, loopnow::memories()[i].name, LOOP_POS_CURRENT);
-        return;
-      }
+      if (UI::hit(x, y, memGo_[i]))   { loophttp::memGo(i); return; }
+      if (UI::hit(x, y, memSave_[i])) { loophttp::memSet(i, loophttp::memories()[i].name); return; }
     }
   }
 
-  // Richiamato dal main loop del .ino: tiene vivo il pairing/heartbeat e, se appena agganciata,
-  // chiede subito la lista memorie (come fa il Cardputer dopo un pairing riuscito).
+  // Richiamato dal main loop del .ino: avanza l'aggancio WiFi/il polling HTTP e, appena
+  // collegata, forza subito un /api/status (memorie+limiti) invece di aspettare 1s.
   void tick() {
-    static bool wasPaired = false;
-    loopnow::pairTick();
-    loopnow::heartbeatTick();
-    if (loopnow::isPaired() && !wasPaired) loopnow::requestMemList();
-    wasPaired = loopnow::isPaired();
+    static bool wasConnected = false;
+    loophttp::poll();
+    bool nowConnected = loophttp::isConnected();
+    if (nowConnected && !wasConnected) loophttp::refreshNow();
+    wasConnected = nowConnected;
   }
 
 private:

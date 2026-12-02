@@ -1,18 +1,26 @@
-// panel_rotor.h - Rotore az/el (controllo manuale), PORTATO dalla OLR Suite Cardputer v2.8:
-// protocollo e client ESP-NOW identici (vedi espnow_loop_rotor.h / RotorProto.h), qui solo
-// l'interfaccia touch per il Tab5.
+// panel_rotor.h - Rotore az/el (controllo manuale), per il Tab5.
 //
-// *** Cosa fa questo pannello ***: pairing col rotore, invio di angoli SERVO (0-270 gradi,
-// non azimut compass: il rotore e' "muto", vedi RotorProto.h) tramite pulsanti +/- e un VAI,
-// PARK (centro 135/135) e STOP.
+// *** Cosa fa questo pannello ***: si aggancia alla rete WiFi AP del rotore e invia angoli
+// SERVO (0-270 gradi, non azimut compass: il rotore e' "muto", vedi RotorProto.h) tramite
+// pulsanti +/- e un VAI, PARK (centro 135/135) e STOP, parlando con la stessa API HTTP che il
+// rotore gia' serve al telefono (vedi http_loop_rotor.h / ESPNOW_Rotore_HTTP.ino).
 //
 // *** Cosa NON fa (deliberatamente) ***: il calcolo automatico del passaggio satellitare
-// (SGP4, TLE, centro-arco, "flip", invio con RCMD_PASS_LOAD) - cioe' il modulo "Satelliti" vero
+// (SGP4, TLE, centro-arco, "flip", invio con /api/passload) - cioe' il modulo "Satelliti" vero
 // e proprio, che sul Cardputer e' ~2000 righe di astronomia/calibrazione. L'utente ha gia' un
 // percorso alternativo e completo per quello, indipendente dal Tab5: l'app web satellitare che
 // il rotore stesso serve su http://192.168.4.1/app (TLE, calcolo del passaggio, invio diretto
-// a /api/passload - vedi ESPNOW_Rotore_HTTP.ino), utilizzabile da telefono mentre ci si collega
-// al WiFi del rotore. Se in futuro si vuole anche dal Tab5, si puo' portare separatamente.
+// a /api/passload), utilizzabile da telefono mentre ci si collega al WiFi del rotore. Se in
+// futuro si vuole anche dal Tab5, si puo' portare separatamente (riuserebbe lo stesso aggancio
+// WiFi di questo pannello, solo con sat_core.h/sgp4lite.h al posto dei pulsanti manuali).
+//
+// v2.09: trasporto passato da ESP-NOW (muto su questo hardware, vedi espnow_loop_rotor.h) a
+// HTTP su WiFi STA: il Tab5 si aggancia alla rete AP "OLR_Rotor" del rotore invece che restare
+// sulla rete di casa - come gia' fa il telefono. Mentre e' agganciato, Cluster/POTA/IC-705-WiFi
+// restano fermi (un solo WiFi alla volta sul Tab5): la stessa limitazione che l'utente ha gia'
+// accettato usando il telefono al posto del Cardputer per questi due moduli. Il rotore fa park
+// di sicurezza se non riceve comandi per 10s (ROTOR_TIMEOUT_MS lato firmware): rotorhttp::poll()
+// manda un /api/ping periodico mentre il pannello resta a schermo per evitarlo.
 //
 // v1.37: RIDISEGNATO a card (ui_widgets.h), su richiesta esplicita dell'utente (21/11/2026) -
 // proprio a somiglianza grafica di quella stessa web app citata sopra (stessa palette scura,
@@ -22,8 +30,9 @@
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
+#include "../config.h"
 #include "../ui_widgets.h"
-#include "../espnow_loop_rotor.h"
+#include "../http_loop_rotor.h"
 #include <M5Unified.h>
 #include <math.h>
 
@@ -31,50 +40,49 @@ class RotorPanel : public Panel {
 public:
   const char *name() const override { return "Rotore az/el"; }
 
-  // Vedi commento in panel_loop.h: idempotente, aggancia anche un pairing
-  // gia' salvato su SD (v0.81) appena si apre questo pannello.
-  void onEnter() override { espnow_loop_rotor_init(); rotornow::setScreenActive(true); }
-  void onExit() override { rotornow::setScreenActive(false); }
+  explicit RotorPanel(OlrConfig &cfg) : cfg_(cfg) {}
+
+  void onEnter() override { rotorhttp::setScreenActive(true); }
+  // Disconnette anche dalla rete AP del rotore: appena si esce dal pannello il WiFi torna
+  // libero per Cluster/POTA/IC-705 (vedi radioUsesOwnWifi in OLR_Suite_Tab5_RTOS.ino). Il
+  // rotore stesso fa comunque park di sicurezza entro 10s dall'ultimo comando se non lo si
+  // mette in PARK prima di uscire (vedi ROTOR_TIMEOUT_MS lato firmware).
+  void onExit() override { rotorhttp::setScreenActive(false); rotorhttp::disconnect(); }
 
   void draw(M5Canvas &canvas) override {
     layout(canvas.width(), canvas.height());
     canvas.fillScreen(Theme::COL_BG);
 
-    bool linked = rotornow::isLinked();
-    bool paired = rotornow::isPaired();
-    bool searching = rotornow::pairing();
+    bool linked = rotorhttp::isLinked();
+    bool connected = rotorhttp::isConnected();
+    bool connecting = rotorhttp::isConnecting();
+    bool error = rotorhttp::hadError();
 
-    // --- Header: titolo + pill di stato + pulsante pairing ---
+    // --- Header: titolo + pill di stato + pulsante connetti/disconnetti ---
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("Rotore az/el", hdr_.x + 16, hdr_.y + 16);
-    // v1.91: su Tab5 (ESP32-P4) ESP-NOW non e' disponibile (vedi nota in espnow_loop_rotor.h) -
-    // segnalarlo subito invece di lasciar girare "Ricerca..." per 10s senza spiegazione.
-    if (!espnow_shared::supported()) {
-      UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, "ESP-NOW non disp. su Tab5", UI::Pill::WARN);
-      UI::button(canvas, pairBtn_, "Non disponibile", UI::Btn::SECONDARY);
-    } else {
-      UI::Pill st = linked ? UI::Pill::OK : (paired ? UI::Pill::WARN : UI::Pill::NEUTRAL);
-      String stTxt = linked ? "Collegato" : (paired ? "Agganciato (link assente)" : "Non agganciato");
-      UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
-      UI::button(canvas, pairBtn_,
-                 searching ? "Ricerca..." : (paired ? "Scollega" : "Cerca ricevitore"),
-                 searching ? UI::Btn::WARN : UI::Btn::PRIMARY);
-    }
+    UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
+    String stTxt = linked ? "Collegato" : (connecting ? "Aggancio rete..." :
+                   (connected ? "Agganciato (risposta assente)" : (error ? "Errore: " + rotorhttp::lastError() : "Non agganciato")));
+    UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
+    UI::button(canvas, pairBtn_,
+               connecting ? "Aggancio..." : ((connected || error) ? "Disconnetti" : "Connetti al rotore"),
+               connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
 
     // --- Card Stato (AZ/EL ricevuti dal rotore) ---
     int cy = UI::card(canvas, stCard_, "Stato attuale (angolo SERVO)");
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(2.0f);
-    canvas.drawString("AZ " + String(rotornow::remoteAz() / 10.0, 1), stCard_.x + 16, cy);
-    canvas.drawString("EL " + String(rotornow::remoteEl() / 10.0, 1), stCard_.x + 16, cy + 48);
+    canvas.drawString("AZ " + String(rotorhttp::remoteAz() / 10.0, 1), stCard_.x + 16, cy);
+    canvas.drawString("EL " + String(rotorhttp::remoteEl() / 10.0, 1), stCard_.x + 16, cy + 48);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     int py = cy + 100;
-    if (rotornow::remoteParked()) {
+    if (rotorhttp::remoteParked()) {
       UI::pill(canvas, stCard_.x + 16, py, "AL CENTRO / PARK", UI::Pill::OK);
-    } else if (rotornow::passActive()) {
+    } else if (rotorhttp::passActive()) {
       UI::pill(canvas, stCard_.x + 16, py, "PASSAGGIO AUTONOMO IN CORSO", UI::Pill::WARN);
     } else {
       canvas.drawString("stato ricevuto dal rotore", stCard_.x + 16, py + 8);
@@ -98,8 +106,8 @@ public:
     cy = UI::card(canvas, calCard_, "Calibrazione meccanica");
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("trim AZ " + String(rotornow::trimDeciDeg() / 10.0, 1) +
-                       "   trim EL " + String(rotornow::elTrimDeciDeg() / 10.0, 1),
+    canvas.drawString("trim AZ " + String(rotorhttp::trimDeciDeg() / 10.0, 1) +
+                       "   trim EL " + String(rotorhttp::elTrimDeciDeg() / 10.0, 1),
                        calCard_.x + 16, cy);
     UI::button(canvas, trimAzMinus_, "AZ -1.0", UI::Btn::SECONDARY);
     UI::button(canvas, trimAzPlus_,  "AZ +1.0", UI::Btn::SECONDARY);
@@ -118,8 +126,9 @@ public:
   void onTouch(int x, int y) override {
     layout(lastW_, lastH_);
     if (UI::hit(x, y, pairBtn_)) {
-      if (!espnow_shared::supported()) return;   // v1.91: ESP-NOW non disponibile su Tab5
-      if (rotornow::isPaired()) rotornow::unpair(); else rotornow::startPairing();
+      if (rotorhttp::isConnecting()) return;
+      if (rotorhttp::isConnected() || rotorhttp::hadError()) rotorhttp::disconnect();
+      else rotorhttp::connect(cfg_.rotorApSsid, cfg_.rotorApPass);
       return;
     }
     if (UI::hit(x, y, azMinus_)) { targetAzDeg_ = clampDeg(targetAzDeg_ - 5); return; }
@@ -127,30 +136,32 @@ public:
     if (UI::hit(x, y, elMinus_)) { targetElDeg_ = clampDeg(targetElDeg_ - 5); return; }
     if (UI::hit(x, y, elPlus_))  { targetElDeg_ = clampDeg(targetElDeg_ + 5); return; }
 
+    if (!rotorhttp::isConnected()) return;   // i comandi sotto richiedono la connessione all'AP del rotore
     if (UI::hit(x, y, goBtn_)) {
-      rotornow::goTo((int16_t)lround(targetAzDeg_ * 10), (int16_t)lround(targetElDeg_ * 10));
+      rotorhttp::goTo(targetAzDeg_, targetElDeg_);
       return;
     }
     if (UI::hit(x, y, parkBtn_)) {
-      rotornow::park();
+      rotorhttp::park();
       targetAzDeg_ = targetElDeg_ = 135.0;
       return;
     }
-    if (UI::hit(x, y, stopBtn_)) { rotornow::stop(); return; }
+    if (UI::hit(x, y, stopBtn_)) { rotorhttp::stop(); return; }
 
-    if (UI::hit(x, y, trimAzMinus_)) { rotornow::trimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
-    if (UI::hit(x, y, trimAzPlus_))  { rotornow::trimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
-    if (UI::hit(x, y, trimElMinus_)) { rotornow::elTrimDeciDeg() -= 10; rotornow::cfgDirty() = true; return; }
-    if (UI::hit(x, y, trimElPlus_))  { rotornow::elTrimDeciDeg() += 10; rotornow::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimAzMinus_)) { rotorhttp::trimDeciDeg() -= 10; rotorhttp::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimAzPlus_))  { rotorhttp::trimDeciDeg() += 10; rotorhttp::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimElMinus_)) { rotorhttp::elTrimDeciDeg() -= 10; rotorhttp::cfgDirty() = true; return; }
+    if (UI::hit(x, y, trimElPlus_))  { rotorhttp::elTrimDeciDeg() += 10; rotorhttp::cfgDirty() = true; return; }
   }
 
-  // Richiamato dal main loop del .ino: tiene vivo il pairing/heartbeat.
+  // Richiamato dal main loop del .ino: avanza l'aggancio WiFi/il polling HTTP (status + ping
+  // di sicurezza) - vedi commento sopra rotorhttp::poll().
   void tick() {
-    rotornow::pairTick();
-    rotornow::heartbeatTick();
+    rotorhttp::poll();
   }
 
 private:
+  OlrConfig &cfg_;
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   double targetAzDeg_ = 135.0, targetElDeg_ = 135.0;

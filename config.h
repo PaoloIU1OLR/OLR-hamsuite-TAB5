@@ -137,6 +137,16 @@ struct OlrConfig {
   int16_t rotorElTrimDeciDeg = 0;
   bool rotorAzReverse = true; // confermato invertito sul rotore dell'utente (Cardputer)
 
+  // v2.09 (http_loop_rotor.h): su Tab5 l'ESP-NOW di cui sopra non funziona (vedi nota in
+  // espnow_loop_rotor.h) - Loop e Rotore si comandano invece via HTTP, agganciandosi alla
+  // rete WiFi Access Point del loro ESP32. Credenziali di quella rete, non del pairing:
+  // di default sono quelle di fabbrica dei due firmware (OLR_LoopRX_v2.0.ino/
+  // ESPNOW_Rotore_HTTP.ino), modificabili qui solo se l'utente le ha cambiate lato ricevitore.
+  String loopApSsid = "OLR_Loop";
+  String loopApPass = "loopmagn";
+  String rotorApSsid = "OLR_Rotor";
+  String rotorApPass = "rotoresat";
+
   // v2.04: impostazioni dei pannelli persistite su richiesta esplicita
   // dell'utente ("ogni valore che imposto in qualsiasi schermata deve
   // memorizzarsi e devo ritrovarlo al riavvio") - prima vivevano solo come

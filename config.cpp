@@ -65,6 +65,10 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "ROTORTRIM") cfg.rotorTrimDeciDeg = (int16_t) val.toInt();
   else if (key == "ROTORELTRIM") cfg.rotorElTrimDeciDeg = (int16_t) val.toInt();
   else if (key == "ROTORAZREV") cfg.rotorAzReverse = val.toInt() != 0;
+  else if (key == "LOOPAPSSID") cfg.loopApSsid = val;
+  else if (key == "LOOPAPPASS") cfg.loopApPass = val;
+  else if (key == "ROTORAPSSID") cfg.rotorApSsid = val;
+  else if (key == "ROTORAPPASS") cfg.rotorApPass = val;
   else if (key == "CWMODE") cfg.cwMode = (uint8_t) constrain(val.toInt(), 0, 3);
   else if (key == "CWKOCH") cfg.cwKochLevel = (int) constrain(val.toInt(), 2, 41);
   else if (key == "CWWPM") cfg.cwCharWpm = (int) constrain(val.toInt(), 5, 40);
@@ -176,6 +180,10 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("ROTORTRIM=%d\n", cfg.rotorTrimDeciDeg);
   f.printf("ROTORELTRIM=%d\n", cfg.rotorElTrimDeciDeg);
   f.printf("ROTORAZREV=%d\n", cfg.rotorAzReverse ? 1 : 0);
+  f.printf("LOOPAPSSID=%s\n", cfg.loopApSsid.c_str());
+  f.printf("LOOPAPPASS=%s\n", cfg.loopApPass.c_str());
+  f.printf("ROTORAPSSID=%s\n", cfg.rotorApSsid.c_str());
+  f.printf("ROTORAPPASS=%s\n", cfg.rotorApPass.c_str());
 
   // v2.04: impostazioni dei pannelli (vedi commento in config.h)
   f.printf("CWMODE=%u\n", cfg.cwMode);
