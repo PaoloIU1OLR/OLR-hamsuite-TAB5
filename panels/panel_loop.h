@@ -143,9 +143,31 @@ public:
   void onTouch(int x, int y) override {
     layout(lastW_, lastH_);
     if (UI::hit(x, y, pairBtn_)) {
-      if (loophttp::isConnecting()) return;
-      if (loophttp::isConnected() || loophttp::hadError()) loophttp::disconnect();
-      else loophttp::connect(cfg_.loopApSsid, cfg_.loopApPass);
+      if (loophttp::isConnecting() || pendingLoopConnect_) return;
+      if (loophttp::isConnected() || loophttp::hadError()) { loophttp::disconnect(); return; }
+      // 02/12/2026 (fix crash riportato dall'utente: schermata azzurra
+      // chiara o riavvio totale "soprattutto usando le connessioni alla
+      // Loop"): il Tab5 ha UNA sola radio WiFi STA. Se l'IC-705 e' ancora
+      // collegato in WiFi (MODE_AP o MODE_NET - vedi radio_icom705.h), il
+      // suo netTask dedicato (stesso core 1 del loop() principale) ha
+      // ancora socket UDP aperti legati alla rete ATTUALE. loophttp::
+      // connect() qui sotto strappa subito il WiFi (WiFi.disconnect() +
+      // WiFi.begin() verso la rete della Loop) - se lo fa mentre netTask
+      // sta ancora leggendo/scrivendo quei socket, l'interfaccia cambia
+      // rete sotto di lui: esattamente il crash riportato. Fix: se il 705
+      // e' in WiFi, fermarlo SUBITO (disconnect() immediato - non
+      // requestDisconnect(), che tenterebbe un ripristino della radio
+      // ormai irraggiungibile una volta lasciata la sua rete) e aspettare
+      // in tick() che il suo task di rete sia davvero uscito
+      // (icomRadio_.busy()==false) prima di toccare il WiFi per la Loop.
+      // *** DA VERIFICARE SU HARDWARE REALE ***, stima dal solo codice.
+      if (icomRadio_.busy() && strcmp(icomRadio_.transportName(), "WiFi") == 0) {
+        icomRadio_.disconnect();
+        pendingLoopConnect_ = true;
+        pendingLoopConnectMs_ = millis();
+      } else {
+        loophttp::connect(cfg_.loopApSsid, cfg_.loopApPass);
+      }
       return;
     }
     if (UI::hit(x, y, stepBtn_)) { stepIdx_ = (stepIdx_ + 1) % 5; cfg_.loopStepIdx = stepIdx_; configSave(cfg_); return; }   // v2.04
@@ -176,6 +198,19 @@ public:
   // Richiamato dal main loop del .ino: avanza l'aggancio WiFi/il polling HTTP e, appena
   // collegata, forza subito un /api/status (memorie+limiti) invece di aspettare 1s.
   void tick() {
+    // 02/12/2026: completa l'aggancio alla Loop rimandato dal tocco su
+    // "Connetti" quando il 705 era ancora in WiFi (vedi onTouch()) - si
+    // aspetta che il suo netTask sia davvero uscito (busy()==false) prima
+    // di toccare il WiFi, con un tetto di sicurezza (il 705 potrebbe non
+    // chiudersi mai per qualche motivo imprevisto: non si resta bloccati
+    // in eterno senza mai agganciare la Loop).
+    if (pendingLoopConnect_) {
+      if (!icomRadio_.busy() || millis() - pendingLoopConnectMs_ > 500) {
+        pendingLoopConnect_ = false;
+        loophttp::connect(cfg_.loopApSsid, cfg_.loopApPass);
+      }
+    }
+
     static bool wasConnected = false;
     loophttp::poll();
     bool nowConnected = loophttp::isConnected();
@@ -189,6 +224,8 @@ private:
   OlrConfig &cfg_;             // v2.04
   Icom705Link &icomRadio_;     // v2.11
   bool cfgLoaded_ = false;     // v2.04
+  bool pendingLoopConnect_ = false;        // 02/12/2026: vedi onTouch()/tick()
+  unsigned long pendingLoopConnectMs_ = 0; // 02/12/2026: vedi onTouch()/tick()
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   Rect hdr_, pairBtn_, posCard_, mvCard_, memCard_;
