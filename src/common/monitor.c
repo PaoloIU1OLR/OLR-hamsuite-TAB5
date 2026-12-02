@@ -126,11 +126,39 @@ void monitor_reset(monitor_t* me)
     me->max_mag = -120.0f;
 }
 
+// 02/12/2026: timedata/freqdata erano dichiarati qui sotto come VLA *sullo
+// stack* (kiss_fft_scalar timedata[me->nfft]; kiss_fft_cpx freqdata[me->nfft/2+1];).
+// Con i parametri usati da questo progetto (nfft=3840) fanno insieme
+// 3840*4 + 1921*8 ~= 30.7 KB SOLO per questi due buffer, ad OGNI chiamata
+// (ogni ~160ms durante RX, chiamata da un task dedicato - vedi
+// ft8_engine.h/ft8DecodeTaskFn()): anche con lo stack di quel task portato
+// a 40 KB (fix precedente, stesso giorno) i 30.7 KB di queste due VLA da
+// sole lasciavano appena ~9 KB per tutto il resto della catena di chiamate
+// (kiss_fftr incluso) - margine troppo sottile, e su hardware reale
+// l'utente ha riportato "nessuna decodifica, barra ferma" invece di un
+// crash: sintomo compatibile con xTaskCreatePinnedToCore() che FALLISCE
+// silenziosamente nell'allocare 40 KB contigui di RAM interna (il valore
+// di ritorno non viene controllato, vedi fix gemello in ft8_engine.h),
+// lasciando il task di decodifica MAI avviato. Fix: questi due buffer
+// diventano static (RAM del processo, non dello stack) - un solo owner
+// (ft8DecodeTaskFn(), single-thread) percio' il riuso tra chiamate e'
+// sicuro. MONITOR_MAX_NFFT e' un limite di sicurezza (il progetto usa
+// sempre nfft=3840, vedi monitor_init() sopra) - *** DA VERIFICARE SU
+// HARDWARE REALE ***, stima da sola analisi del codice.
+#define MONITOR_MAX_NFFT 4096
+static kiss_fft_scalar s_monitorTimedata[MONITOR_MAX_NFFT];
+static kiss_fft_cpx s_monitorFreqdata[MONITOR_MAX_NFFT / 2 + 1];
+
 // Compute FFT magnitudes (log wf) for a frame in the signal and update waterfall data
 void monitor_process(monitor_t* me, const float* frame)
 {
     // Check if we can still store more waterfall data
     if (me->wf.num_blocks >= me->wf.max_blocks)
+        return;
+
+    // Limite di sicurezza sul buffer static sopra (vedi nota): con i
+    // parametri di questo progetto non dovrebbe mai scattare.
+    if (me->nfft > MONITOR_MAX_NFFT)
         return;
 
     int offset = me->wf.num_blocks * me->wf.block_stride;
@@ -139,8 +167,8 @@ void monitor_process(monitor_t* me, const float* frame)
     // Loop over block subdivisions
     for (int time_sub = 0; time_sub < me->wf.time_osr; ++time_sub)
     {
-        kiss_fft_scalar timedata[me->nfft];
-        kiss_fft_cpx freqdata[me->nfft / 2 + 1];
+        kiss_fft_scalar* timedata = s_monitorTimedata;
+        kiss_fft_cpx* freqdata = s_monitorFreqdata;
 
         // Shift the new data into analysis frame
         for (int pos = 0; pos < me->nfft - me->subblock_size; ++pos)

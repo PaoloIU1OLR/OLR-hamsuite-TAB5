@@ -188,6 +188,22 @@ class FT8Panel : public Panel {
     snprintf(subtitle, sizeof(subtitle), "%s  %s", myCall_, myGrid_);
     int y = UI::header(c, {M, M, w - 2 * M, 0}, "FT8", subtitle);
 
+    // 02/12/2026: ft8eng::init() puo' ora fallire (xTaskCreatePinnedToCore
+    // senza RAM interna sufficiente per lo stack del task di decodifica -
+    // vedi nota in ft8_engine.h) e tornare ready_=false. Prima questo caso
+    // restava invisibile (pannello apparentemente normale ma nessuna
+    // decodifica mai, barra ferma per sempre) - segnalalo esplicitamente
+    // invece di disegnare un pannello che sembra funzionare e non lo fa.
+    if (!ready_) {
+      UI::pill(c, M, y, "Motore FT8 non avviato (RAM insufficiente)", UI::Pill::ERR);
+      y += 32 + 14;
+      c.setTextSize(Theme::TXT_SMALL);
+      c.setTextColor(Theme::COL_TEXT_DIM);
+      c.drawString("Esci e rientra nel pannello per riprovare.", M, y);
+      c.setTextSize(Theme::TXT_BODY);
+      return;
+    }
+
     // --- riga di stato (pill, come il resto della suite da v1.37) -------
     int pillX = M;
     if (ft8eng::isTransmitting()) {
