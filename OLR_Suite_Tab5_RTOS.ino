@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp22 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp23 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1304,6 +1304,30 @@
 // mic3+mic4 "spenti") portati come i due canali L/R dello stream stereo - la
 // selezione automatica del canale piu' forte in cw_assist_audio.h li sta gia'
 // sfruttando entrambi correttamente, nessuna modifica necessaria su questo punto.
+//
+// v2.08-RTOSexp23 (02/12/2026, panels/panel_cw.h) - seconda prova pratica: confermato
+// che il tono si aggancia bene (750 Hz stabile, "auto") e il livello e' presente
+// (~46 dB), ma a qualunque Sensibilita' provata (1,2,5,8,9) la decodifica resta
+// "totalmente sballata" e la maggior parte dei caratteri sono "E" (un solo punto).
+// Sensibilita' sbagliata e' stata cosi' esclusa (il problema non e' la soglia
+// assoluta). Sospetto principale: la stima automatica di velocita'/pause del
+// decoder (dit/letterGap/wordGap, updateSpeed()/pushGap() in cw_decoder.h) si
+// "sporca" se un tratto lungo viene spezzato da un buco/eco nel percorso acustico
+// (altoparlante -> aria -> microfono, molto piu' soggetto a multipath/nulli di
+// stanza di un collegamento diretto WiFi/USB): pezzi piu' corti del vero segno
+// trascinano la velocita' stimata verso l'alto, e una volta storta la stima NON SI
+// RESETTAVA MAI da sola per tutta la sessione (il decoder_ veniva inizializzato una
+// sola volta, decoderInit_, alla primissima pressione di "Avvia" dall'accensione del
+// Tab5) - da cui raffiche di singoli punti isolati ("E") invece dei caratteri veri,
+// un sintomo compatibile con una velocita' stimata ormai scappata verso l'alto.
+// Corretto: decoder_.begin() ora viene richiamato sia ad ogni "Avvia" (non solo la
+// prima volta) sia dal bottone "Pulisci testo" (prima azzerava solo il testo a
+// schermo), cosi' si puo' ripartire con una stima pulita senza riavviare il
+// firmware. *** Da verificare sull'hardware vero: questo e' un sospetto ragionato
+// dalla lettura del codice, non confermato da un log di campo - se "E" a raffica
+// continua anche subito dopo un "Pulisci testo"/riavvio dell'ascolto, il problema e'
+// altrove (es. inviluppo che sale e scende piu' volte dentro un singolo tratto per
+// via di nulli acustici, non solo la stima di velocita') ***.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

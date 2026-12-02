@@ -194,6 +194,14 @@ public:
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
     if (hit(x, y, aClearX_, y2, 140, 40)) {
       assistText_ = ""; assistAttr_ = ""; cwSmart_.reset();   // v2.1x: azzera anche contesto/evidenza
+      // v2.08-RTOSexp23: oltre al testo, azzera anche la stima di velocita'/pause imparata dal
+      // decoder (dit/letterGap/wordGap) - segnalato dall'utente: via microfono decodifica quasi
+      // solo "E" a qualunque Sensibilita'. Se un tratto lungo viene spezzato da un buco/eco nel
+      // segnale acustico, i pezzi (piu' corti del vero punto/linea) possono trascinare la stima
+      // di velocita' verso l'alto; una volta "sporca" restava cosi' per tutta la sessione (il
+      // decoder non si re-inizializzava mai dopo la primissima volta). "Pulisci testo" ora da'
+      // anche un ripartenza pulita della velocita' senza dover spegnere/riaccendere il microfono.
+      decoder_.begin(8000.0f, 600.0f, charWpm_);
       return;
     }
 
@@ -1794,7 +1802,14 @@ private:
 
   void toggleAssist() {
     if (assistOn_) { cwassist::stop(); assistOn_ = false; return; }
-    if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
+    // v2.08-RTOSexp23: reinizializza il decoder ad OGNI "Avvia", non solo alla primissima
+    // volta (decoderInit_ restava vero per tutto l'avvio del firmware) - una stima di
+    // velocita'/pause imparata male durante un ascolto rumoroso (tipicamente il microfono)
+    // restava "sporca" anche cambiando sorgente o ripetendo la prova, finche' non si
+    // riavviava il Tab5. Vedi anche "Pulisci testo" (stesso reset, senza dover fermare
+    // l'ascolto).
+    decoder_.begin(8000.0f, 600.0f, charWpm_);
+    decoderInit_ = true;
     assistOn_ = cwassist::start(cwassist::source());
   }
 
