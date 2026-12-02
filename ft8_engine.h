@@ -289,17 +289,44 @@ static bool init() {
   // 02/12/2026: crea la coda risultati (se non gia' creata da un giro
   // precedente - si riusa, non si ricrea mai una seconda coda) e avvia il
   // task di decodifica dedicato (core 0, priorita' 1 - sotto a touchPoll che
-  // sta a priorita' 2 sullo stesso core, vedi nota in cima al file). Stack
-  // 16384 byte: *** DA VERIFICARE SU HARDWARE REALE ***, scelto largo per
-  // margine (ftx_find_candidates()/ftx_decode_candidate() hanno footprint
-  // di stack non misurato su questo target) - PSRAM da 32 MB disponibile,
-  // non e' una risorsa scarsa qui.
+  // sta a priorita' 2 sullo stesso core, vedi nota in cima al file).
+  //
+  // 02/12/2026 (CORREZIONE dopo riavvio su hardware reale - schermo ciano
+  // all'ingresso nel pannello FT8, segnalato dall'utente): lo stack era a
+  // 16384 byte, segnato "scelto largo per margine" ma MAI misurato - era
+  // troppo poco. Causa trovata per analisi statica del sorgente (nessun
+  // hardware qui per profilarlo davvero): common/monitor.c, dentro
+  // monitor_process() (chiamata direttamente da questo task ad ogni blocco,
+  // vedi ft8DecodeTaskFn() piu' sotto), dichiara
+  //   kiss_fft_cpx freqdata[me->nfft / 2 + 1];
+  // come array A LUNGHEZZA VARIABILE *SULLO STACK* (non malloc/PSRAM). Con
+  // i parametri usati qui (12000 Hz, symbol_period 0.160s -> block_size
+  // 1920, freq_osr 2 -> nfft = 1920*2 = 3840) questo e' da solo
+  // (3840/2+1) * sizeof(kiss_fft_cpx:8 byte) = 1921*8 ~= 15.4 KB SOLO per
+  // questo buffer, ad OGNI blocco (~ogni 160 ms) - con appena 16 KB di
+  // stack totale non restava praticamente nulla per il resto della catena
+  // di chiamate (monitor_process stesso, kiss_fftr, e poi via via
+  // decodeSlot()/ftx_find_candidates()/ftx_decode_candidate()/bp_decode()
+  // alla chiusura di ogni slot): uno sforamento dello stack quasi garantito
+  // al primo blocco buono (corrompe la memoria adiacente - da qui il
+  // riavvio/schermo corrotto invece di un crash "pulito"). Portato a 40960
+  // byte (40 KB): margine abbondante sopra i ~15.4 KB del solo freqdata,
+  // piu' spazio per bp_decode() (tov[174][3]+toc[83][7], poche KB) e per
+  // tutto il resto - ancora *** DA VERIFICARE SU HARDWARE REALE ***, questa
+  // e' la stima dal solo codice, non una misura. Alloca da RAM interna
+  // (xTaskCreatePinnedToCore "semplice" non usa la PSRAM per lo stack,
+  // serve l'API con capabilities per quello): se l'ESP32-P4 di questo
+  // progetto dovesse restare a corto di RAM interna con 40 KB in piu'
+  // dedicati a questo solo task, è il primo punto dove ridurre (es.
+  // riscrivendo monitor_process() per allocare freqdata da PSRAM invece che
+  // dallo stack - intervento piu' invasivo sulla libreria vendorizzata, non
+  // fatto qui per restare minimale).
   if (!s_decodeResultQueue) {
     s_decodeResultQueue = xQueueCreate(16, sizeof(DecodedMessage));
   }
   s_stopRequested = false;
   s_taskExited = true;   // lo mette a false il task stesso appena parte (vedi ft8DecodeTaskFn)
-  xTaskCreatePinnedToCore(ft8DecodeTaskFn, "ft8Decode", 16384, nullptr, 1, &s_decodeTaskHandle, 0);
+  xTaskCreatePinnedToCore(ft8DecodeTaskFn, "ft8Decode", 40960, nullptr, 1, &s_decodeTaskHandle, 0);
 
   s_monReady = true;
   return true;
