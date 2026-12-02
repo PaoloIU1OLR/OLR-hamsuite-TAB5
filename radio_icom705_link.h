@@ -209,6 +209,19 @@ public:
       wasConnected_ = true;
       icomsnap::onConnected(*this);
       requestMode();   // v2.1x: modo attuale subito alla connessione, non solo al primo cambio manuale
+      // 02/12/2026: FIX - requestFrequency() (poco sopra, comando CI-V 0x03)
+      // esisteva gia' nel file ma non veniva chiamata da NESSUNA parte del
+      // progetto (ne' qui ne' altrove) - frequencyHz() restava quindi ferma
+      // al valore di default finche' la radio non mandava un broadcast
+      // spontaneo per un altro motivo (es. VFO girato a mano, o una nostra
+      // setFrequencyHz() precedente il cui eco veniva intercettato). Via USB
+      // senza mai aver toccato il VFO non parte mai nessun broadcast, quindi
+      // frequencyHz()/il pannello che la mostra restavano vuoti - segnalato
+      // dall'utente collegando il CAT via USB. Stessa asimmetria che
+      // requestMode() gia' risolveva per il modo (commento subito sopra):
+      // ora la frequenza attuale viene richiesta subito alla connessione
+      // esattamente come il modo, indipendente dal trasporto (USB o WiFi).
+      requestFrequency();
     } else if (!nowConn) {
       wasConnected_ = false;
       modeName_ = "";  // v2.1x: radio sparita -> il Log torna al selettore manuale (modeName() vuoto)
