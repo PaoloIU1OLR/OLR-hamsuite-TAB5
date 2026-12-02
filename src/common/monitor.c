@@ -6,6 +6,51 @@
 
 #include <stdlib.h>
 
+// 02/12/2026: timedata/freqdata di monitor_process() (piu' sotto) erano
+// dichiarati li' come VLA *sullo stack* (kiss_fft_scalar timedata[me->nfft];
+// kiss_fft_cpx freqdata[me->nfft/2+1];). Con i parametri usati da questo
+// progetto (nfft=3840) fanno insieme 3840*4 + 1921*8 ~= 30.7 KB SOLO per
+// questi due buffer, ad OGNI chiamata (ogni ~160ms durante RX, chiamata da
+// un task dedicato - vedi ft8_engine.h/ft8DecodeTaskFn()): anche con lo
+// stack di quel task portato a 40 KB (fix precedente, stesso giorno) i
+// 30.7 KB di queste due VLA da sole lasciavano appena ~9 KB per tutto il
+// resto della catena di chiamate (kiss_fftr incluso) - margine troppo
+// sottile, e su hardware reale l'utente ha riportato "nessuna decodifica,
+// barra ferma" invece di un crash: sintomo compatibile con
+// xTaskCreatePinnedToCore() che FALLISCE silenziosamente nell'allocare
+// 40 KB contigui di RAM interna (il valore di ritorno non viene
+// controllato, vedi fix gemello in ft8_engine.h), lasciando il task di
+// decodifica MAI avviato.
+//
+// Primo tentativo di fix per QUESTO buffer (stesso giorno): renderli
+// static (RAM del processo invece che dello stack). Funzionava per il
+// problema sopra, MA introduceva un costo nuovo e permanente: static =
+// allocati per TUTTA la vita del programma, anche quando il pannello FT8
+// non e' mai aperto - circa 30 KB di RAM interna sottratti per sempre a
+// tutto il resto (WiFi/lwIP incluso). Sospetto fondato: l'utente ha
+// riportato (stesso giorno, DOPO aver flashato quel fix) un nuovo crash
+// mai visto prima collegandosi all'IC-705 in WiFi AP ("schermata azzurra,
+// monitor nero per qualche secondo, poi non ci si ricollega piu' via
+// AP") - compatibile con RAM interna piu' tirata proprio nel momento in
+// cui serve di piu' (handshake WiFi+login verso la radio).
+//
+// Fix vero (ora): malloc/free, stesso identico schema gia' usato piu'
+// sotto per me->window/me->last_frame - allocati in monitor_init()
+// (quindi SOLO quando ft8eng::init() gira, cioe' mentre il pannello FT8
+// e' davvero aperto) e liberati in monitor_free() (onExit() del
+// pannello): nessun costo permanente quando FT8 non e' in uso, e nessuna
+// VLA sullo stack mentre lo e'. *** DA VERIFICARE SU HARDWARE REALE ***,
+// stima dal solo codice. (02/12/2026, seconda correzione: la prima
+// versione di questo blocco era stata messa per errore DOPO monitor_init()/
+// monitor_free() invece che qui sopra - errore di compilazione, "undeclared
+// identifier", visto dall'utente in Arduino IDE. In C, a differenza del
+// C++, l'ordine di dichiarazione conta sempre: una variabile file-static
+// va dichiarata PRIMA di ogni funzione che la usa, qui comprese
+// monitor_init() e monitor_free() stesse.)
+static kiss_fft_scalar* s_monitorTimedata = NULL;
+static kiss_fft_cpx* s_monitorFreqdata = NULL;
+static int s_monitorNfft = 0;   // nfft per cui i due buffer sopra sono dimensionati
+
 static float hann_i(int i, int N)
 {
     float x = sinf((float)M_PI * i / N);
@@ -140,44 +185,6 @@ void monitor_reset(monitor_t* me)
     me->wf.num_blocks = 0;
     me->max_mag = -120.0f;
 }
-
-// 02/12/2026: timedata/freqdata erano dichiarati qui sotto come VLA *sullo
-// stack* (kiss_fft_scalar timedata[me->nfft]; kiss_fft_cpx freqdata[me->nfft/2+1];).
-// Con i parametri usati da questo progetto (nfft=3840) fanno insieme
-// 3840*4 + 1921*8 ~= 30.7 KB SOLO per questi due buffer, ad OGNI chiamata
-// (ogni ~160ms durante RX, chiamata da un task dedicato - vedi
-// ft8_engine.h/ft8DecodeTaskFn()): anche con lo stack di quel task portato
-// a 40 KB (fix precedente, stesso giorno) i 30.7 KB di queste due VLA da
-// sole lasciavano appena ~9 KB per tutto il resto della catena di chiamate
-// (kiss_fftr incluso) - margine troppo sottile, e su hardware reale
-// l'utente ha riportato "nessuna decodifica, barra ferma" invece di un
-// crash: sintomo compatibile con xTaskCreatePinnedToCore() che FALLISCE
-// silenziosamente nell'allocare 40 KB contigui di RAM interna (il valore
-// di ritorno non viene controllato, vedi fix gemello in ft8_engine.h),
-// lasciando il task di decodifica MAI avviato.
-//
-// Primo tentativo di fix per QUESTO buffer (stesso giorno): renderli
-// static (RAM del processo invece che dello stack). Funzionava per il
-// problema sopra, MA introduceva un costo nuovo e permanente: static =
-// allocati per TUTTA la vita del programma, anche quando il pannello FT8
-// non e' mai aperto - circa 30 KB di RAM interna sottratti per sempre a
-// tutto il resto (WiFi/lwIP incluso). Sospetto fondato: l'utente ha
-// riportato (stesso giorno, DOPO aver flashato quel fix) un nuovo crash
-// mai visto prima collegandosi all'IC-705 in WiFi AP ("schermata azzurra,
-// monitor nero per qualche secondo, poi non ci si ricollega piu' via
-// AP") - compatibile con RAM interna piu' tirata proprio nel momento in
-// cui serve di piu' (handshake WiFi+login verso la radio).
-//
-// Fix vero (ora): malloc/free, stesso identico schema gia' usato qui
-// sopra per me->window/me->last_frame - allocati in monitor_init()
-// (quindi SOLO quando ft8eng::init() gira, cioe' mentre il pannello FT8
-// e' davvero aperto) e liberati in monitor_free() (onExit() del
-// pannello): nessun costo permanente quando FT8 non e' in uso, e nessuna
-// VLA sullo stack mentre lo e'. *** DA VERIFICARE SU HARDWARE REALE ***,
-// stima dal solo codice.
-static kiss_fft_scalar* s_monitorTimedata = NULL;
-static kiss_fft_cpx* s_monitorFreqdata = NULL;
-static int s_monitorNfft = 0;   // nfft per cui i due buffer sopra sono dimensionati
 
 // Compute FFT magnitudes (log wf) for a frame in the signal and update waterfall data
 void monitor_process(monitor_t* me, const float* frame)
