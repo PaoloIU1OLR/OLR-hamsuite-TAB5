@@ -82,7 +82,17 @@ public:
       // su "Ricerca passaggi..." per tutta la durata della prima ricerca
       // automatica qui sotto in tick(). Richiesta esplicita dell'utente
       // ("ad ogni avvio ricomincia da capo").
-      satcore::loadPassesCache();
+      // v2.1x fix (01/12/2026, segnalato dall'utente su hardware vero: "Prossimo
+      // passaggio viene calcolato sempre"): se la cache e' stata letta con successo,
+      // lastAutoPred_ parte comunque da 0 ad ogni boot (e' una variabile in RAM,
+      // non persistita), quindi la condizione "lastAutoPred_ == 0" sotto in tick()
+      // faceva scattare SEMPRE una ricerca completa subito dopo l'avvio, anche con
+      // una cache appena salvata e ancora fresca (< 6h). Si inizializza invece
+      // lastAutoPred_ con l'eta' della cache: la ricerca automatica riparte solo
+      // se la cache manca o ha davvero piu' di 6 ore.
+      if (satcore::loadPassesCache()) {
+        lastAutoPred_ = satcore::predCacheEpoch();
+      }
       inited_ = true;
     }
     if (cfg_.locator != lastLoc_ || cfg_.stationAltM != lastAlt_) {
