@@ -74,6 +74,15 @@ void monitor_init(monitor_t* me, const monitor_config_t* cfg)
     }
     me->last_frame = (float*)calloc(me->nfft, sizeof(me->last_frame[0]));
 
+    // 02/12/2026: vedi la nota estesa sopra monitor_process() - buffer di
+    // lavoro di monitor_process() stesso (timedata/freqdata), allocati qui
+    // (stesso ciclo di vita di window/last_frame sopra) invece che come VLA
+    // sullo stack o come static permanenti.
+    free(s_monitorTimedata); free(s_monitorFreqdata);   // nel caso di una init() senza free() precedente (non dovrebbe succedere)
+    s_monitorTimedata = (kiss_fft_scalar*)malloc(me->nfft * sizeof(kiss_fft_scalar));
+    s_monitorFreqdata = (kiss_fft_cpx*)malloc((me->nfft / 2 + 1) * sizeof(kiss_fft_cpx));
+    s_monitorNfft = me->nfft;
+
     LOG(LOG_INFO, "Block size = %d\n", me->block_size);
     LOG(LOG_INFO, "Subblock size = %d\n", me->subblock_size);
 
@@ -118,6 +127,12 @@ void monitor_free(monitor_t* me)
     free(me->fft_work);
     free(me->last_frame);
     free(me->window);
+    // 02/12/2026: vedi nota in monitor_init()/sopra monitor_process() - libera
+    // qui i ~30 KB di timedata/freqdata, cosi' non restano occupati quando il
+    // pannello FT8 non e' aperto (onExit() -> ft8eng::shutdown() -> qui).
+    free(s_monitorTimedata); s_monitorTimedata = NULL;
+    free(s_monitorFreqdata); s_monitorFreqdata = NULL;
+    s_monitorNfft = 0;
 }
 
 void monitor_reset(monitor_t* me)
@@ -139,15 +154,30 @@ void monitor_reset(monitor_t* me)
 // crash: sintomo compatibile con xTaskCreatePinnedToCore() che FALLISCE
 // silenziosamente nell'allocare 40 KB contigui di RAM interna (il valore
 // di ritorno non viene controllato, vedi fix gemello in ft8_engine.h),
-// lasciando il task di decodifica MAI avviato. Fix: questi due buffer
-// diventano static (RAM del processo, non dello stack) - un solo owner
-// (ft8DecodeTaskFn(), single-thread) percio' il riuso tra chiamate e'
-// sicuro. MONITOR_MAX_NFFT e' un limite di sicurezza (il progetto usa
-// sempre nfft=3840, vedi monitor_init() sopra) - *** DA VERIFICARE SU
-// HARDWARE REALE ***, stima da sola analisi del codice.
-#define MONITOR_MAX_NFFT 4096
-static kiss_fft_scalar s_monitorTimedata[MONITOR_MAX_NFFT];
-static kiss_fft_cpx s_monitorFreqdata[MONITOR_MAX_NFFT / 2 + 1];
+// lasciando il task di decodifica MAI avviato.
+//
+// Primo tentativo di fix per QUESTO buffer (stesso giorno): renderli
+// static (RAM del processo invece che dello stack). Funzionava per il
+// problema sopra, MA introduceva un costo nuovo e permanente: static =
+// allocati per TUTTA la vita del programma, anche quando il pannello FT8
+// non e' mai aperto - circa 30 KB di RAM interna sottratti per sempre a
+// tutto il resto (WiFi/lwIP incluso). Sospetto fondato: l'utente ha
+// riportato (stesso giorno, DOPO aver flashato quel fix) un nuovo crash
+// mai visto prima collegandosi all'IC-705 in WiFi AP ("schermata azzurra,
+// monitor nero per qualche secondo, poi non ci si ricollega piu' via
+// AP") - compatibile con RAM interna piu' tirata proprio nel momento in
+// cui serve di piu' (handshake WiFi+login verso la radio).
+//
+// Fix vero (ora): malloc/free, stesso identico schema gia' usato qui
+// sopra per me->window/me->last_frame - allocati in monitor_init()
+// (quindi SOLO quando ft8eng::init() gira, cioe' mentre il pannello FT8
+// e' davvero aperto) e liberati in monitor_free() (onExit() del
+// pannello): nessun costo permanente quando FT8 non e' in uso, e nessuna
+// VLA sullo stack mentre lo e'. *** DA VERIFICARE SU HARDWARE REALE ***,
+// stima dal solo codice.
+static kiss_fft_scalar* s_monitorTimedata = NULL;
+static kiss_fft_cpx* s_monitorFreqdata = NULL;
+static int s_monitorNfft = 0;   // nfft per cui i due buffer sopra sono dimensionati
 
 // Compute FFT magnitudes (log wf) for a frame in the signal and update waterfall data
 void monitor_process(monitor_t* me, const float* frame)
@@ -156,9 +186,10 @@ void monitor_process(monitor_t* me, const float* frame)
     if (me->wf.num_blocks >= me->wf.max_blocks)
         return;
 
-    // Limite di sicurezza sul buffer static sopra (vedi nota): con i
-    // parametri di questo progetto non dovrebbe mai scattare.
-    if (me->nfft > MONITOR_MAX_NFFT)
+    // Buffer non (ancora/piu') allocati per questo nfft - vedi monitor_init()/
+    // monitor_free(): non dovrebbe mai scattare dato l'ordine delle chiamate,
+    // controllo difensivo per non scrivere su puntatori NULL/di taglia sbagliata.
+    if (!s_monitorTimedata || !s_monitorFreqdata || s_monitorNfft != me->nfft)
         return;
 
     int offset = me->wf.num_blocks * me->wf.block_stride;

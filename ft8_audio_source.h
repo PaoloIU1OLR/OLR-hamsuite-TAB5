@@ -93,7 +93,23 @@ static void icomAudioSink(const int16_t *p, int n) { // chiamata dal compito di 
 // 02/12/2026: Source/curSource/running spostati QUI (prima stavano dopo
 // icomStart()/icomStop(), piu' sotto) perche' ora icomStart()/icomStop()
 // li toccano direttamente - vedi nota dentro icomStart() per il perche'.
-enum Source { SRC_NONE = 0, SRC_ICOM705_WIFI = 1, SRC_QMX_USB = 2 };
+// 02/12/2026 (SRC_ICOM705_USB, NUOVO): aggiunta richiesta dall'utente dopo
+// aver verificato su hardware reale che via USB CAT il contatore/la barra
+// di progresso FT8 avanzano (il task di decodifica gira) ma non arriva
+// MAI nessuna decodifica - causa: "SOLO IC-705 (WiFi)" (vedi nota in testa
+// al file) era vero anche in pratica, non solo sulla carta: icomStart()
+// (sotto) registra lo stesso identico sink (icom705::setAudioSink()) sia
+// che la radio sia in WiFi sia in USB, MA la richiesta di avvio del flusso
+// vero e proprio differisce per trasporto - via WiFi parte da sola col
+// login (vedi doConnect() in radio_icom705.h), via USB serve chiamare
+// ESPLICITAMENTE icom705::requestUsbAudio(true) (esattamente come fa
+// cwassist::usbStart() in cw_assist_audio.h per CW Assist) - mai fatto qui,
+// quindi il sink restava registrato ma senza che il sottosistema USB
+// cominciasse davvero a consegnare campioni: ring sempre vuoto,
+// monitor_process() mai chiamato con dati reali, nessun candidato. Fix:
+// sorgente USB separata, stesso schema di cwassist::usbStart() ma con
+// fattore di decimazione calcolato per il target FT8 (12 kHz, non 8 kHz).
+enum Source { SRC_NONE = 0, SRC_ICOM705_WIFI = 1, SRC_QMX_USB = 2, SRC_ICOM705_USB = 3 };
 static Source curSource = SRC_NONE;
 static bool running = false;
 
@@ -124,6 +140,50 @@ static void icomStop() {
 }
 
 // ---------------------------------------------------------------------------
+//  Sorgente IC-705 via USB (v2.1x, NUOVO - vedi nota sopra l'enum Source)
+// ---------------------------------------------------------------------------
+static cwdec::Decim6 decUsb;
+static volatile bool icomUsbSinkOn = false;
+static int icomUsbDecFactor = 4;   // impostato da icomUsbStart() in base alla frequenza reale della radio
+
+static void icomUsbAudioSink(const int16_t *p, int n) { // chiamata dal task USB (vedi radio_icom705.h)
+  if (!icomUsbSinkOn) return;
+  int16_t o[128];
+  // stesso accorgimento di cwassist::usbAudioSink() (cw_assist_audio.h): il
+  // fattore di riduzione varia con la frequenza reale della radio, quindi il
+  // blocco di ingresso va limitato di conseguenza per non superare o[128].
+  int maxIn = icomUsbDecFactor * 120;
+  if (maxIn > 480) maxIn = 480;
+  if (maxIn < icomUsbDecFactor) maxIn = icomUsbDecFactor;
+  while (n > 0) {
+    int c = n > maxIn ? maxIn : n;
+    int m = decUsb.process(p, c, o);
+    ringPush(o, m);
+    p += c; n -= c;
+  }
+}
+
+static void icomUsbStart() {
+  uint32_t rate = icom705::usbAudioSampleRateHz();
+  if (rate < 8000 || rate > 96000) rate = 48000;   // valore di fabbrica se il descrittore non torna nulla di sensato
+  int factor = (int) ((rate + 6000) / 12000);       // arrotonda al fattore che porta piu' vicino a 12 kHz (target ft8_lib)
+  if (factor < 1) factor = 1;
+  if (factor > 8) factor = 8;   // stesso limite gia' usato da cwassist::usbStart()
+  icomUsbDecFactor = factor;
+  decUsb.begin(factor, (float) rate);
+  icomUsbSinkOn = true;
+  icom705::setAudioSink(icomUsbAudioSink);
+  icom705::requestUsbAudio(true);   // *** QUESTA chiamata mancava - vedi nota sopra l'enum Source ***
+  curSource = SRC_ICOM705_USB;
+  running = true;
+}
+static void icomUsbStop() {
+  icom705::requestUsbAudio(false);
+  icomUsbSinkOn = false;
+  if (curSource == SRC_ICOM705_USB) running = false;
+}
+
+// ---------------------------------------------------------------------------
 //  Sorgente QMX/RedCorner - segnaposto, vedi nota in testa al file (TODO)
 // ---------------------------------------------------------------------------
 namespace qmx_todo {
@@ -136,10 +196,11 @@ namespace qmx_todo {
 //  piu' sopra, prima di icomStart()/icomStop() - vedi nota li')
 // ---------------------------------------------------------------------------
 static bool start(Source src) {
-  icomStop(); qmx_todo::stop();
+  icomStop(); icomUsbStop(); qmx_todo::stop();
   ringR = ringW; // scarta quanto accumulato prima dell'avvio
   curSource = src;
   if (src == SRC_ICOM705_WIFI) { icomStart(); running = true; return true; }
+  if (src == SRC_ICOM705_USB)  { icomUsbStart(); running = true; return true; }
   if (src == SRC_QMX_USB) { running = qmx_todo::start(); return running; } // sempre false per ora
   running = false;
   return false;
@@ -147,8 +208,17 @@ static bool start(Source src) {
 
 static void stop() {
   icomStop();
+  icomUsbStop();
   qmx_todo::stop();
   running = false;
+}
+
+// Sceglie automaticamente WiFi o USB in base al trasporto attivo dell'IC-705
+// (icomRadio_.transportName() - vedi panel_ft8.h, che e' l'unico chiamante):
+// evita di dover esporre all'utente una scelta manuale quando c'e' un solo
+// transport realmente disponibile alla volta (la radio e' o in WiFi o in USB).
+static bool icomAutoStart(bool usbTransport) {
+  return start(usbTransport ? SRC_ICOM705_USB : SRC_ICOM705_WIFI);
 }
 
 static bool isRunning() { return running; }

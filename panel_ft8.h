@@ -116,15 +116,21 @@ class FT8Panel : public Panel {
     ft8eng::qsoReset(myCall_, myGrid_);
     selected_ = -1;
 
-    // Avvio sorgente audio: icomStart() registra solo un callback
-    // (icom705::setAudioSink()), e' transport-agnostico - funziona sia in
-    // WiFi (sessione UDP, confermata su hardware) sia via USB (interfaccia
-    // audio USB del 705, aggiunta 02/12/2026, mai provata su hardware vero -
-    // vedi radio_icom705.h). Se la radio attiva e' il QMX, il pannello resta
+    // Avvio sorgente audio - 02/12/2026: PRIMA chiamava sempre
+    // ft8audio::icomStart() (solo WiFi) qui, confondendo "IC-705 come radio
+    // attiva" con "IC-705 in WiFi": collegati via USB CAT il sink veniva
+    // comunque registrato ma senza mai chiamare icom705::requestUsbAudio(true)
+    // (serve ESPLICITAMENTE per l'USB, vedi ft8_audio_source.h) - risultato
+    // confermato dall'utente su hardware reale: il task di decodifica gira
+    // (contatore/barra avanzano) ma nessun campione arriva mai, quindi
+    // nessuna decodifica. Fix: scegliere la sorgente giusta in base al
+    // trasporto REALE della radio attiva (RadioLink::transportName(), gia'
+    // esposto dall'interfaccia comune - vedi radio_link.h), non solo al tipo
+    // di radio configurato. Se la radio attiva e' il QMX, il pannello resta
     // utilizzabile (si vede la UI, si puo' comunque provare a trasmettere)
     // ma non decodifichera' mai nulla in RX - lo segnaliamo in draw().
     if (cfg_.radioType == 0 /* IC-705 */) {
-      ft8audio::icomStart();
+      ft8audio::icomAutoStart(strcmp((*radioPtr_)->transportName(), "USB") == 0);
     }
   }
 
@@ -438,7 +444,9 @@ class FT8Panel : public Panel {
     // la stessa topY salvata in togglesY_).
     layoutToggles(togglesY_);
     if (UI::hit(x, y, rxPill_)) {
-      if (ft8audio::isRunning()) ft8audio::stop(); else if (cfg_.radioType == 0) ft8audio::icomStart();
+      // 02/12/2026: stessa scelta WiFi/USB di onEnter() sopra - vedi quella nota.
+      if (ft8audio::isRunning()) ft8audio::stop();
+      else if (cfg_.radioType == 0) ft8audio::icomAutoStart(strcmp((*radioPtr_)->transportName(), "USB") == 0);
       dirty_ = true;
       return;
     }
