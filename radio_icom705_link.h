@@ -155,6 +155,16 @@ public:
         // qui, per non mischiare trasporto e logica applicativa.
         cwBkin_ = f[6];
         gotAnyFrame_ = true;
+      } else if (len >= 10 && f[4] == 0x26 && f[5] == 0x00) {
+        // v2.11 (Accordatore Loop): risposta alla lettura di modo/dati/
+        // filtro del VFO selezionato (comando 0x26 0x00 - stesso comando
+        // gia' usato da icomsnap:: per la fotografia/ripristino completo,
+        // qui letto in parallelo per sapere in CHE modo era la radio prima
+        // di forzare FM per l'accordo, e poterlo rimettere uguale dopo -
+        // vedi requestModeSelRaw()/modeSelReady()/lastModeSel*() piu' sotto).
+        modeSelCode_ = f[6]; modeSelData_ = f[7]; modeSelFil_ = f[8];
+        modeSelValid_ = true;
+        gotAnyFrame_ = true;
       } else if (len >= 9 && f[4] == 0x15 && f[5] == 0x12) {
         // v2.11 (Accordatore Loop): risposta/eco alla lettura del
         // meter ROS (comando 0x15 0x12) - vedi requestSwr()/swrReady()/
@@ -508,6 +518,20 @@ public:
   bool rfPowerLevelReady() const { return rfPowerLevelValid_; }
   int lastRfPowerLevel() const { return rfPowerLevel_; }
 
+  // Legge modo/dati/filtro del VFO selezionato (CI-V 0x26 0x00) - serve
+  // all'accordatore per sapere in che modo era la radio PRIMA di forzare
+  // FM (serve una portante costante per leggere il ROS) e poterlo
+  // rimettere identico a fine accordo, invece di presumere "normale".
+  bool requestModeSelRaw() {
+    uint8_t q = 0x00;
+    modeSelValid_ = false;
+    return sendRawCiv(0x26, &q, 1);
+  }
+  bool modeSelReady() const { return modeSelValid_; }
+  uint8_t lastModeSelCode() const { return modeSelCode_; }
+  uint8_t lastModeSelData() const { return modeSelData_; }
+  uint8_t lastModeSelFil() const { return modeSelFil_; }
+
   bool nextFrame(uint8_t *out, uint8_t &len) {
     if (frameRingH_ == frameRingT_) return false;
     const RawFrame &rf = frameRing_[frameRingT_];
@@ -530,6 +554,7 @@ private:
   bool pttOn_ = false;
   int rfPowerLevel_ = -1; bool rfPowerLevelValid_ = false;
   bool lastAckOk_ = true; unsigned long lastAckMs_ = 0;
+  uint8_t modeSelCode_ = 0, modeSelData_ = 0, modeSelFil_ = 0; bool modeSelValid_ = false;
 
   // ---- Stato connessione/disconnessione differita e coda fan-out, v1.16.
   bool wasConnected_ = false;

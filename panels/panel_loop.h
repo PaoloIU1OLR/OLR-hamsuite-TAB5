@@ -127,7 +127,7 @@ public:
       else if (!loophttp::isConnected()) st = "Serve la Loop agganciata";
       else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = "Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)";
       else if (!icomRadio_.isConnected()) st = "IC-705 non collegato";
-      else st = "Pronto - metti la radio in FM o RTTY, potenza bassa gia' gestita in automatico";
+      else st = "Pronto - modo FM e potenza bassa impostati e ripristinati in automatico";
       canvas.drawString(st, atBtn_.x + atBtn_.w + 16, atBtn_.y + 12);
     }
 
@@ -277,19 +277,18 @@ private:
   //      frequenza letta dalla radio (coarsePositionFromFreq()) e ci
   //      manda il motore (loophttp::sendGoto) - NESSUNA trasmissione
   //      in questa fase;
-  //   2) salva il livello di potenza RF attuale, lo abbassa a ~1W
-  //      (TUNE_RF_LEVEL - l'utente ha chiesto "1 watt FM o RTTY": e'
-  //      sua cura mettere la radio in uno di quei due modi, che danno
-  //      portante costante - un meter ROS su SSB senza modulare non
-  //      direbbe niente di utile, e farlo in automatico richiederebbe
-  //      salvare/ripristinare anche il modo, non solo la potenza);
+  //   2) salva modo e livello di potenza RF attuali, forza il modo FM
+  //      (0x05 - portante costante durante il PTT, necessaria per una
+  //      lettura ROS affidabile: su SSB/CW senza modulare/tastare il
+  //      meter non direbbe niente di utile) e abbassa la potenza a ~1W
+  //      (TUNE_RF_LEVEL) - entrambi ripristinati IDENTICI a fine accordo;
   //   3) tasta il PTT via CI-V per pochi ms alla volta, legge il meter
   //      ROS (comando 15 12), stasta subito - una "camminata" (hill-
   //      climbing) che prova prima una direzione poi l'altra e si ferma
   //      appena il ROS e' <= 1.5 (accettabile per l'utente) o dopo
   //      MAX_PROBES letture;
   //   4) riporta il motore nella MIGLIOR posizione trovata (mai peggio
-  //      del punto di partenza) e ripristina la potenza originale -
+  //      del punto di partenza) e ripristina potenza E MODO originali -
   //      SEMPRE, anche se l'accordo viene annullato o la Loop si
   //      disconnette a meta' (vedi atAbort(), onExit(), tick() sopra).
   //
@@ -305,6 +304,7 @@ private:
   enum AtState {
     AT_OFF = 0,
     AT_WAIT_COARSE,                          // spostamento grezzo in corso (nessuna TX)
+    AT_WAIT_SAVE_MODE,                       // legge il modo attuale, poi forza FM (serve una portante costante per il ROS)
     AT_WAIT_SAVE_POWER,                      // legge il livello di potenza attuale, poi lo abbassa per l'accordo
     AT_PROBE_KEY, AT_PROBE_SETTLE, AT_PROBE_READ, AT_PROBE_UNKEY,  // una lettura ROS
     AT_DECIDE,                               // decide il prossimo passo in base alle letture
@@ -326,6 +326,8 @@ private:
   unsigned long atTxStartMs_ = 0;  // inizio della prima tastata (per TUNE_WALL_MS)
   String atStatusMsg_ = "";
   int savedPowerLevel_ = -1;
+  uint8_t savedModeCode_ = 0, savedModeData_ = 0, savedModeFil_ = 0;
+  bool savedModeValid_ = false;
   int32_t atCurPos_ = 0, atBestPos_ = 0, atStep_ = 50;
   double atBestSwr_ = 99.0, atLastSwr_ = 99.0;
   int atProbeCount_ = 0;
@@ -402,6 +404,8 @@ private:
     atProbeCount_ = 0;
     atDir_ = 0;
     atTrial_ = TS_BASELINE;
+    savedPowerLevel_ = -1;
+    savedModeValid_ = false;
     atStatusMsg_ = "Spostamento grezzo in corso...";
     atPhaseMs_ = millis();
     loophttp::sendGoto(coarsePos);
@@ -417,6 +421,7 @@ private:
     bool wasKeyed = (atState_ == AT_PROBE_KEY || atState_ == AT_PROBE_SETTLE || atState_ == AT_PROBE_READ);
     if (wasKeyed) icomRadio_.setPtt(false);
     if (savedPowerLevel_ >= 0) { icomRadio_.setRfPowerLevel(savedPowerLevel_); savedPowerLevel_ = -1; }
+    if (savedModeValid_) { icomRadio_.setModeVfo(true, savedModeCode_, savedModeData_, savedModeFil_); savedModeValid_ = false; }
     atStatusMsg_ = String("Accordo interrotto: ") + why;
     atState_ = AT_OFF;
   }
@@ -439,7 +444,29 @@ private:
       case AT_WAIT_COARSE:
         if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort("il motore non ha risposto"); return; }
         if (!loophttp::remoteMoving()) {
-          atStatusMsg_ = "Lettura potenza attuale...";
+          atStatusMsg_ = "Lettura modo attuale...";
+          icomRadio_.requestModeSelRaw();
+          atPhaseMs_ = now;
+          atState_ = AT_WAIT_SAVE_MODE;
+        }
+        break;
+
+      case AT_WAIT_SAVE_MODE:
+        if (icomRadio_.modeSelReady()) {
+          savedModeCode_ = icomRadio_.lastModeSelCode();
+          savedModeData_ = icomRadio_.lastModeSelData();
+          savedModeFil_ = icomRadio_.lastModeSelFil();
+          savedModeValid_ = true;
+          atStatusMsg_ = "Imposto FM per una lettura ROS affidabile...";
+          icomRadio_.setModeVfo(true, 0x05, 0, 1);   // 0x05 = FM, portante costante durante il PTT
+          icomRadio_.requestRfPowerLevel();
+          atPhaseMs_ = now;
+          atState_ = AT_WAIT_SAVE_POWER;
+        } else if (now - atPhaseMs_ > 1000) {
+          // il modo non si legge: non lo tocco (non saprei a cosa tornare dopo) -
+          // avviso soltanto che tocca all'utente aver gia' messo FM/RTTY.
+          savedModeValid_ = false;
+          atStatusMsg_ = "Modo non letto: verifica tu di essere gia' in FM o RTTY";
           icomRadio_.requestRfPowerLevel();
           atPhaseMs_ = now;
           atState_ = AT_WAIT_SAVE_POWER;
@@ -513,9 +540,12 @@ private:
       case AT_WAIT_GOTO_BEST:
         if (now - atPhaseMs_ > MOVE_WAIT_MS || !loophttp::remoteMoving()) {
           if (savedPowerLevel_ >= 0) {
-            atStatusMsg_ = "Ripristino la potenza originale...";
             icomRadio_.setRfPowerLevel(savedPowerLevel_);
             savedPowerLevel_ = -1;
+          }
+          if (savedModeValid_) {
+            icomRadio_.setModeVfo(true, savedModeCode_, savedModeData_, savedModeFil_);
+            savedModeValid_ = false;
           }
           char buf[96];
           const char *verdict = (atBestSwr_ <= SWR_TARGET_GOOD) ? "ottimo" :

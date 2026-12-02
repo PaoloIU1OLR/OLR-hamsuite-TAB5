@@ -1341,8 +1341,12 @@
 // Richiede l'IC-705 collegato via USB (non in WiFi/AP): il Tab5 ha un solo WiFi e
 // quello serve per restare agganciato alla rete della Loop durante l'accordo - vedi
 // la guardia in panel_loop.h (bottone "Accorda" disabilitato finche' non e' cosi').
-// L'utente gestisce da se' il modo della radio (FM o RTTY, richiesti per una
-// portante costante durante la lettura del ROS): non viene cambiato in automatico.
+// Il modo della radio (es. USB/LSB) viene letto, forzato a FM (CI-V 26 00/26,
+// serve una portante costante per un ROS affidabile - su SSB senza modulare il
+// meter non direbbe nulla di utile) e rimesso IDENTICO a fine accordo, come gia'
+// fatto per la potenza - l'utente non deve piu' cambiarlo a mano prima di accordare
+// (corretto lo stesso giorno: la prima versione si limitava ad avvisare l'utente
+// di mettere lui FM/RTTY, insufficiente se si parte da USB/LSB come segnalato).
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
