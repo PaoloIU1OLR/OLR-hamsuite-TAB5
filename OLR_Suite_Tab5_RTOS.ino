@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.08-RTOSexp17 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.08-RTOSexp18 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1187,6 +1187,26 @@
 // non e' ancora arrivato nessuno spot si ritenta UNA sola volta a mandare il comando,
 // invece di lasciare la lista vuota per tutta la sessione finche' non arriva uno spot
 // live. *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***: tempi scelti a occhio.
+//
+// v2.08-RTOSexp18 (nuovo potasota_core.h + panels/panel_cluster.h) - richiesta utente:
+// sulla Cardputer (OLR_Suite_v2.8.ino) gli spot POTA/SOTA arrivano anche da un'API
+// dedicata (api.pota.app, api2.sota.org.uk), non solo dal testo dei commenti del Cluster
+// telnet come faceva finora il Tab5. Portato lo stesso schema (fetch sincrono HTTPClient/
+// WiFiClientSecure, parsing JSON "a mano" copiato quasi verbatim da jsonGet()/
+// pHandleObject() della Cardputer) in un nuovo file potasota_core.h (namespace
+// potasota::), e gli spot risultanti vengono aggiunti alla STESSA lista spots_ del
+// Cluster telnet (ClusterPanel::ingestApiSpot()), invece che in una lista separata come
+// sulla Cardputer - richiesta esplicita dell'utente: "venisse scaricato sia il cluster
+// dal telnet che dall'api e comparissero tutti insieme a meno che non seleziono solo
+// POTA/SOTA" (il filtro "solo POTA/SOTA" gia' esistente, v2.1x, si applica cosi' in modo
+// naturale anche a questi). Fetch ogni 10 minuti mentre il pannello Cluster e' aperto e
+// c'e' rete, indipendentemente dallo stato della connessione telnet - bloccante per
+// qualche secondo (stessa semplificazione gia' accettata per TLE/Contest, vedi
+// contest_core.h/sat_core.h). Il tetto della lista spots_ (ClusterPanel::kMaxSpots_) e'
+// stato alzato da 60 a 400 per fare posto, visto che il Tab5 ha RAM ampia (32MB PSRAM)
+// a differenza del Cardputer (dove serviva una quota per fonte). *** DA VERIFICARE AL
+// PRIMO COLLEGAMENTO VERO ***: formato JSON delle due API non ritestato da questa
+// sessione (nessun accesso di rete qui), vedi note in potasota_core.h.
 //
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0

@@ -1,8 +1,9 @@
 // panel_cluster.h - Cluster DX / POTA-SOTA: client telnet verso un DX
 // Cluster, lista spot filtrabile per banda/modo, evidenziazione spot
-// POTA/SOTA (riconosciuti dal testo del commento), e un pulsante per
-// mandare la frequenza dello spot selezionato alla radio (se collegata
-// tramite RadioLink - vedi radio_link.h).
+// POTA/SOTA (riconosciuti dal testo del commento per gli spot da telnet,
+// gia' certi per quelli dall'API - vedi v2.08-RTOSexp18 sotto), e un
+// pulsante per mandare la frequenza dello spot selezionato alla radio (se
+// collegata tramite RadioLink - vedi radio_link.h).
 //
 // *** DA VERIFICARE AL PRIMO COLLEGAMENTO REALE ***
 // Il parsing delle righe "DX de ..." e il login automatico sono scritti
@@ -12,6 +13,14 @@
 //
 // v2.04: filtro banda/modo persistito su OlrConfig (CLBANDF/CLMODEF), su
 // richiesta dell'utente di ritrovare ogni impostazione al riavvio.
+//
+// v2.08-RTOSexp18: oltre agli spot del Cluster telnet, si scaricano anche gli spot
+// POTA/SOTA dall'API pubblica (potasota_core.h, stesso schema della Cardputer) e si
+// aggiungono alla STESSA lista spots_ - richiesta esplicita dell'utente: "venisse
+// scaricato sia il cluster dal telnet che dall'api e comparissero tutti insieme a
+// meno che non seleziono solo POTA/SOTA". Il filtro "solo POTA/SOTA" (potaSotaOnly_,
+// v2.1x) si applica automaticamente anche a questi, visto che condividono la stessa
+// lista/stessi filtri/stesso overlay sullo Spettro - vedi pumpApiSpots()/ingestApiSpot().
 #pragma once
 #include "../panel_base.h"
 #include "../theme.h"
@@ -20,6 +29,7 @@
 #include "../radio_link.h"
 #include "../wifi_mgr.h"
 #include "../activity.h"
+#include "../potasota_core.h"
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <vector>
@@ -195,6 +205,22 @@ private:
   size_t preShDxSpotCount_ = 0;         // v2.08-RTOSexp17: per capire se sh/dx ha fruttato spot
   bool userDisconnected_ = false;      // v2.1x: l'utente ha premuto "Disconnetti" a mano
   unsigned long lastAutoConnectMs_ = 0; // v2.1x: throttle del tentativo di auto-connessione
+
+  // v2.08-RTOSexp18: fetch periodico degli spot POTA/SOTA dall'API (vedi
+  // potasota_core.h) - indipendente dalla connessione telnet del Cluster (puo'
+  // avvenire anche se il Cluster e' disconnesso/non impostato). Fetch SINCRONO
+  // (bloccante qualche secondo): per questo non e' ad ogni draw() ma ogni
+  // POTASOTA_REFRESH_MS, e solo mentre questo pannello e' aperto.
+  static constexpr unsigned long POTASOTA_REFRESH_MS = 10UL * 60UL * 1000UL;  // 10 minuti
+  unsigned long lastApiFetchMs_ = 0;
+  bool apiFetchedOnce_ = false;
+
+  // v2.08-RTOSexp18: tetto comune a spots_ (prima 60, pensato solo per gli spot da
+  // telnet) - alzato per fare posto anche agli spot POTA/SOTA dall'API, che possono
+  // essere centinaia. Il Tab5 ha RAM ampia (32MB PSRAM) a differenza del Cardputer
+  // (dove serviva una quota separata per fonte, vedi pAdd() in OLR_Suite_v2.8.ino).
+  static constexpr size_t kMaxSpots_ = 400;
+
   int lastW_ = 1060;
   static constexpr int MAX_ROWS = 12;
   int editingField_ = -1;
@@ -242,6 +268,55 @@ private:
 
   void disconnectCluster() { client_.stop(); }
 
+  // v2.08-RTOSexp18: scarica (fetch SINCRONO, vedi potasota_core.h) e aggiunge gli spot
+  // POTA/SOTA dall'API pubblica, indipendentemente dal Cluster telnet. Throttle a
+  // POTASOTA_REFRESH_MS, e solo se c'e' una rete (altrimenti l'HTTPClient perderebbe
+  // comunque tempo a fallire la connessione).
+  void pumpApiSpots() {
+    if (!WifiMgr::isConnected()) return;
+    unsigned long now = millis();
+    if (apiFetchedOnce_ && now - lastApiFetchMs_ < POTASOTA_REFRESH_MS) return;
+    lastApiFetchMs_ = now;
+    apiFetchedOnce_ = true;
+    std::vector<potasota::ApiSpot> fetched;
+    potasota::fetchPota(fetched);   // esito (conteggio/codice errore) non mostrato in UI per ora -
+    potasota::fetchSota(fetched);   // *** DA VERIFICARE: aggiungere un indicatore se serve capire se fallisce ***
+    for (const potasota::ApiSpot &a : fetched) ingestApiSpot(a);
+  }
+
+  // Converte un ApiSpot (potasota_core.h) in ClusterSpot e lo aggiunge a spots_ - STESSA
+  // lista degli spot da telnet (richiesta utente: "comparissero tutti insieme"), cosi'
+  // passano automaticamente dagli stessi filtri banda/modo/"solo POTA-SOTA" e dagli
+  // stessi overlay (spettro/waterfall). A differenza di addSpot()/parseShDxLine() (spot
+  // da telnet, inseriti in testa o in coda a seconda che siano "live" o storico), questi
+  // si aggiungono in coda: non hanno un ordine di arrivo "live" significativo quanto gli
+  // spot DX de, e non devono spingere via quelli appena arrivati dal Cluster.
+  void ingestApiSpot(const potasota::ApiSpot &a) {
+    ClusterSpot s;
+    s.call = a.call;
+    s.freqKHz = a.freqKHz;
+    s.mode = a.mode;
+    s.spotter = (a.src == 0) ? "API-POTA" : "API-SOTA";   // colonna "Spotter" vuota per gli spot da telnet
+    s.comment = a.ref;
+    if (a.name.length()) s.comment += " " + a.name;
+    s.timeUtc = a.timeUtc;
+    s.isPota = (a.src == 0);
+    s.isSota = (a.src == 1);
+    s.band = bandFromFreq(s.freqKHz);
+    for (auto &x : spots_)   // gia' presente (stesso nominativo/fonte/frequenza): si aggiorna sul posto
+      if (x.call == s.call && x.isPota == s.isPota && x.isSota == s.isSota && fabs(x.freqKHz - s.freqKHz) < 0.5) {
+        x = s;
+        return;
+      }
+    // Oltre il tetto comune (kMaxSpots_), si toglie PRIMA dal FONDO (non dalla testa,
+    // dove stanno gli spot live piu' recenti del Cluster telnet - vedi addSpot()): qui e
+    // in parseShDxLine() gli spot si aggiungono in coda, quindi il fondo e' il punto
+    // piu' vecchio di questi due gruppi. Tolto prima di spingere il nuovo, altrimenti si
+    // rischierebbe di togliere proprio quello appena aggiunto.
+    if (spots_.size() >= kMaxSpots_) spots_.pop_back();
+    spots_.push_back(s);
+  }
+
   void startFieldEdit(int fieldId) {
     editingField_ = fieldId;
     buf_ = (fieldId == 0) ? cfg_.clusterHost : "";
@@ -264,6 +339,13 @@ private:
   // prompt di login (euristica: "call" + ":" sulla stessa richiesta) e
   // spezza il resto in righe da passare a parseLine().
   void pump() {
+    // v2.08-RTOSexp18: il fetch POTA/SOTA dall'API e' indipendente dalla
+    // connessione telnet (puo' avvenire anche a Cluster disconnesso/non
+    // impostato) - va quindi chiamato PRIMA del "return" qui sotto se il
+    // telnet non e' connesso, altrimenti non partirebbe mai senza un host
+    // Cluster configurato.
+    pumpApiSpots();
+
     // v2.1x fix (01/12/2026, segnalato dall'utente: "non scarica automaticamente
     // quando ha verificato di avere connessione internet, bisogna premere
     // Connetti") - prima la connessione al cluster partiva SOLO dal tasto
@@ -378,7 +460,7 @@ private:
     s.band = bandFromFreq(s.freqKHz);
     s.mode = deduceMode(s);
     spots_.insert(spots_.begin(), s);
-    if (spots_.size() > 60) spots_.pop_back();
+    if (spots_.size() > kMaxSpots_) spots_.pop_back();
   }
 
   // v1.90: righe di risposta a "sh/dx" (formato diverso dagli spot live):
@@ -421,7 +503,7 @@ private:
     s.band = bandFromFreq(s.freqKHz);
     s.mode = deduceMode(s);
     for (auto &x : spots_) if (x.call == s.call && fabs(x.freqKHz - s.freqKHz) < 0.5) return;   // gia' presente
-    if (spots_.size() >= 60) return;
+    if (spots_.size() >= kMaxSpots_) return;
     spots_.push_back(s);
   }
 
