@@ -1977,9 +1977,32 @@ static unsigned long g_lastDrawMsA = 0;
 static int g_lastPanelIdxB = -1;
 static unsigned long g_lastDrawMsB = 0;
 
+// 03/12/2026: segnalato dall'utente che l'avvio sembra molto lungo - finora
+// lo schermo restava come l'aveva lasciato M5.begin() (nero/indefinito) per
+// tutta la durata di SD.begin()+configLoad()+WifiMgr::connectBestKnown()
+// (quest'ultima bloccante, puo' da sola richiedere diversi secondi) prima
+// del primissimo pushSprite() in loop(). Questa schermata va scritta
+// DIRETTAMENTE su M5.Display (lo sprite "canvas" non esiste ancora: viene
+// creato solo dopo, da applyRotation() in setup()) cosi' compare subito
+// dopo l'accensione hardware, e resta visibile fino a quando loop() non fa
+// il primo canvas.pushSprite(0,0), che la sovrascrive da solo - nessun
+// flag o "nascondi splash" esplicito necessario.
+void drawBootSplash() {
+  M5.Display.fillScreen(Theme::COL_BG);
+  M5.Display.setTextColor(Theme::COL_ACCENT, Theme::COL_BG);
+  M5.Display.setFont(&fonts::FreeMonoBold18pt7b);
+  M5.Display.drawCenterString("OLR Suite", M5.Display.width() / 2, M5.Display.height() / 2 - 40);
+  M5.Display.setFont(&fonts::FreeMonoBold12pt7b);
+  M5.Display.drawCenterString("Tab5", M5.Display.width() / 2, M5.Display.height() / 2 + 6);
+  M5.Display.setTextColor(Theme::COL_TEXT_DIM, Theme::COL_BG);
+  Theme::applyFont(M5.Display);
+  M5.Display.drawCenterString("Avvio in corso...", M5.Display.width() / 2, M5.Display.height() / 2 + 60);
+}
+
 void setup() {
   auto cfgM5 = M5.config();
   M5.begin(cfgM5);
+  drawBootSplash();   // 03/12/2026: vedi commento sopra - prima cosa visibile dopo l'accensione
 
   // v2.06: stampa di test FORZATA e ripetuta, per capire se il problema del
   // monitor seriale vuoto (segnalato dall'utente, 01/12/2026) e' nel
@@ -1990,11 +2013,14 @@ void setup() {
   // messaggio piu' volte appena dopo il boot, cosi' c'e' qualcosa da
   // vedere anche aprendo il monitor con qualche secondo di ritardo (non
   // serve aspettare i 3s del normale "[perf]" in loop()).
+  // 03/12/2026: il problema della seriale vuota e' risolto da tempo (Serial
+  // funziona) - ridotto da 5 ripetizioni a 1 per non aggiungere 1.5s pieni
+  // di delay() puro ad ogni avvio (segnalato dall'utente come "avvio molto
+  // lungo"); la singola riga resta utile come conferma rapida che la
+  // seriale e' viva.
   Serial.begin(115200);
-  for (int i = 0; i < 5; i++) {
-    delay(300);
-    Serial.printf("OLR Suite Tab5: test monitor seriale, riga %d/5\n", i + 1);
-  }
+  delay(300);
+  Serial.println("OLR Suite Tab5: monitor seriale attivo");
 
   if (!SD.begin()) {
     // Niente SD: andiamo avanti comunque con config di default
