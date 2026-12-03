@@ -89,11 +89,14 @@ public:
     }
 
     // --- Card Comando (target che si sta preparando + +/-5 + VAI/PARK/STOP) ---
-    cy = UI::card(canvas, cmdCard_, "Comando manuale");
-    canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("AZ " + String(targetAzDeg_, 1) + "   EL " + String(targetElDeg_, 1),
-                       cmdCard_.x + 16, cy + 6);
+    // v2.12 fix: il target AZ/EL era disegnato su una riga propria (cy+6),
+    // alla STESSA y dei tasti AZ-5/AZ+5/EL-5/EL+5 sotto (by1 = cmdCard_.y+56,
+    // identico a cy+6) - testo e tasti si sovrapponevano ("scritta sotto al
+    // tasto AZ+.."). Spostato nel titolo della card stessa: nessuna riga in
+    // piu' da far stare nello spazio verticale gia' stretto della card.
+    cy = UI::card(canvas, cmdCard_,
+                  ("Comando manuale (AZ " + String(targetAzDeg_, 1) + " EL " + String(targetElDeg_, 1) + ")").c_str());
+    (void) cy;
     UI::button(canvas, azMinus_, "AZ -5");
     UI::button(canvas, azPlus_,  "AZ +5");
     UI::button(canvas, elMinus_, "EL -5");
@@ -103,12 +106,14 @@ public:
     UI::button(canvas, stopBtn_, "STOP", UI::Btn::DANGER);
 
     // --- Card Calibrazione meccanica (v0.84, qui solo ridisegnata) ---
-    cy = UI::card(canvas, calCard_, "Calibrazione meccanica");
-    canvas.setTextColor(Theme::COL_TEXT);
-    canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("trim AZ " + String(rotorhttp::trimDeciDeg() / 10.0, 1) +
-                       "   trim EL " + String(rotorhttp::elTrimDeciDeg() / 10.0, 1),
-                       calCard_.x + 16, cy);
+    // v2.12 fix: stesso problema della card Comando sopra - "trim AZ/EL"
+    // era su una riga a cy (= calCard_.y+50), quasi identica a tby
+    // (calCard_.y+56) dei tasti AZ-1.0/+1.0/EL-1.0/+1.0 sotto ("riga con
+    // dei valori dietro ai tasti"). Spostato nel titolo della card.
+    cy = UI::card(canvas, calCard_,
+                  ("Calibrazione (trim AZ " + String(rotorhttp::trimDeciDeg() / 10.0, 1) +
+                   " EL " + String(rotorhttp::elTrimDeciDeg() / 10.0, 1) + ")").c_str());
+    (void) cy;
     UI::button(canvas, trimAzMinus_, "AZ -1.0", UI::Btn::SECONDARY);
     UI::button(canvas, trimAzPlus_,  "AZ +1.0", UI::Btn::SECONDARY);
     UI::button(canvas, trimElMinus_, "EL -1.0", UI::Btn::SECONDARY);

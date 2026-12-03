@@ -81,6 +81,13 @@ public:
     if (editingField_ >= 0) cancelFieldEdit();
   }
 
+  // v2.12: wrapper pubblico per pump() (privato piu' sotto) - serve al .ino
+  // per avanzare la connessione telnet/il fetch POTA-SOTA in sottofondo
+  // anche quando questo pannello non e' quello a schermo (vedi loop()),
+  // cosi' il widget home "Ultimi spot Cluster/POTA" si popola da solo
+  // invece di restare vuoto finche' non si visita il pannello Cluster.
+  void tick() { pump(); }
+
   void draw(M5Canvas &canvas) override {
     pump();
 
@@ -133,17 +140,25 @@ public:
       return;
     }
 
-    // Riga spot
+    // v2.12: barra Su/Giu per scorrere la lista spot (vedi drawSpotList())
     auto filtered = filteredSpots();
+    if (hit(x, y, navUpX_, navUpY_, navBtnW_, navBtnH_)) { if (clusterScroll_ > 0) clusterScroll_--; return; }
+    if (hit(x, y, navDnX_, navDnY_, navBtnW_, navBtnH_)) {
+      if (clusterScroll_ + visibleRows_ < (int) filtered.size()) clusterScroll_++;
+      return;
+    }
+
+    // Riga spot
     int row = (y - listY_) / rowH_;
-    if (y >= listY_ && row >= 0 && row < (int) filtered.size() && row < MAX_ROWS) {
+    if (y >= listY_ && row >= 0 && row < visibleRows_ && clusterScroll_ + row < (int) filtered.size()) {
       // v1.90: si ricorda QUALE spot (nominativo + frequenza), non la sua
       // posizione: i nuovi spot entrano in cima alla lista e prima facevano
       // scivolare la selezione su un altro spot - "Vai in QRG" mandava la
       // radio sulla frequenza sbagliata.
-      selCall_ = filtered[(size_t) row].call;
-      selFreqKHz_ = filtered[(size_t) row].freqKHz;
-      selMode_ = filtered[(size_t) row].mode;   // v2.xx: serve a "Vai in QRG" per il modo (vedi sotto)
+      size_t i = (size_t) (clusterScroll_ + row);
+      selCall_ = filtered[i].call;
+      selFreqKHz_ = filtered[i].freqKHz;
+      selMode_ = filtered[i].mode;   // v2.xx: serve a "Vai in QRG" per il modo (vedi sotto)
       return;
     }
 
@@ -222,7 +237,16 @@ private:
   static constexpr size_t kMaxSpots_ = 400;
 
   int lastW_ = 1060;
-  static constexpr int MAX_ROWS = 12;
+  // v2.12 fix: prima un tetto fisso (12 righe, oltre mai visibili e nessun
+  // modo di scorrere - segnalato dall'utente: "non ho modo di scorrere
+  // verso il basso quindi vedo solo gli ultimi 12 spot"). Ora il numero di
+  // righe si calcola dall'altezza reale del pannello (vedi drawSpotList()),
+  // con una barra Su/Giu per il resto - stesso schema di panel_contest.h.
+  static constexpr int MAX_ROWS = 12;   // tetto storico, non piu' usato per il disegno: vedi visibleRows_
+  int visibleRows_ = 12;
+  int clusterScroll_ = 0;
+  int navUpX_ = 0, navUpY_ = 0, navDnX_ = 0, navDnY_ = 0;
+  static constexpr int navBtnW_ = 90, navBtnH_ = 32;
   int editingField_ = -1;
   String buf_;
 
@@ -610,9 +634,19 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString("Ora   Nominativo   Freq.kHz  Banda  Spotter        Commento", 20, listY_ - 26);
 
+    // v2.12 fix: righe calcolate dall'altezza reale del pannello, riservando
+    // 44px in fondo per la barra Su/Giu - prima un tetto fisso (MAX_ROWS=12)
+    // nascondeva senza possibilita' di scorrimento qualunque spot oltre il
+    // 12simo (segnalato dall'utente).
+    visibleRows_ = (canvas.height() - listY_ - 44) / rowH_;
+    if (visibleRows_ < 3) visibleRows_ = 3;
+    int maxScroll = (int) filtered.size() > visibleRows_ ? (int) filtered.size() - visibleRows_ : 0;
+    if (clusterScroll_ > maxScroll) clusterScroll_ = maxScroll;
+    if (clusterScroll_ < 0) clusterScroll_ = 0;
+
     int y = listY_;
-    for (size_t i = 0; i < filtered.size() && (int) i < MAX_ROWS && y + rowH_ <= canvas.height(); i++) {
-      const ClusterSpot &s = filtered[i];
+    for (int r = 0; r < visibleRows_ && clusterScroll_ + r < (int) filtered.size(); r++) {
+      const ClusterSpot &s = filtered[(size_t) (clusterScroll_ + r)];
       bool sel = selFreqKHz_ > 0 && s.call == selCall_ && fabs(s.freqKHz - selFreqKHz_) < 0.05;
       uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
       if (sel) canvas.fillRect(16, y - 4, canvas.width() - 32, rowH_ - 4, Theme::COL_ACCENT_DIM);
@@ -626,6 +660,25 @@ private:
     if (filtered.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.drawString("Nessuno spot (ancora non connesso, o nessuno spot per questi filtri).", 20, y);
+    }
+
+    // v2.12: barra Su/Giu + contatore, sotto l'ultima riga visibile.
+    navUpX_ = 20; navUpY_ = listY_ + visibleRows_ * rowH_ + 6;
+    navDnX_ = navUpX_ + navBtnW_ + 12; navDnY_ = navUpY_;
+    bool canUp = clusterScroll_ > 0;
+    bool canDn = clusterScroll_ + visibleRows_ < (int) filtered.size();
+    canvas.fillRoundRect(navUpX_, navUpY_, navBtnW_, navBtnH_, 6, canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("^ Su", navUpX_ + 12, navUpY_ + 8);
+    canvas.fillRoundRect(navDnX_, navDnY_, navBtnW_, navBtnH_, 6, canDn ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    canvas.setTextColor(canDn ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.drawString("Giu v", navDnX_ + 6, navDnY_ + 8);
+    if (!filtered.empty()) {
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString(String(clusterScroll_ + 1) + "-" + String(min((int) filtered.size(), clusterScroll_ + visibleRows_)) +
+                             " di " + String((int) filtered.size()),
+                         navDnX_ + navBtnW_ + 20, navDnY_ + 8);
     }
   }
 

@@ -647,8 +647,14 @@ private:
   // bottone "Pulisci testo" (x=440) stava sopra la riga WPM/Tono (da x=260).
   static constexpr int aStartX_ = 20, aSrcX_ = 200, aToneX_ = 460;
   static constexpr int aSrcW_ = 240, aToneW_ = 200;
-  static constexpr int aSensMinusX_ = 20, aSensPlusX_ = 90, aClearX_ = 230;
-  static constexpr int aInfoX_ = 390;
+  // v2.12: l'etichetta "Sensibilita'" e' stata spostata dalla riga sopra
+  // (dove si sovrapponeva al tasto Avvia di riga 1) alla riga 2 stessa,
+  // a sinistra dei tasti -/+: c'e' spazio orizzontale a sufficienza su
+  // schermo Tab5. Tutto il resto della riga 2 e' stato spostato a destra
+  // della stessa quantita' per fargli posto (vedi drawAssist()).
+  static constexpr int aSensLabelX_ = 20;
+  static constexpr int aSensMinusX_ = 150, aSensPlusX_ = 220, aClearX_ = 360;
+  static constexpr int aInfoX_ = 520;
 
   // v2.1x: scheda TX della scheda Assist (sotto il testo decodificato) -
   // arma/disarma, nominativo DX voltato, 5 macro (quella proposta/attiva
@@ -729,14 +735,19 @@ private:
   // Trainer snella, richiesta esplicita dell'utente). Ogni etichetta usa un
   // offset "-28" e ogni riga ha almeno 12px di margine libero da quella
   // sopra, stessa disciplina della correzione overlap precedente.
-  static constexpr int modeRowY_ = 110;
+  // v2.12: +30px su tutte le righe della scheda Impostazioni - l'etichetta
+  // "Modo esercizio" (disegnata a modeRowY_-28) cadeva a y=82, dentro la
+  // barra delle schede (tabY_=60/tabH_=40 -> fino a y=100), sovrapponendosi
+  // al testo del tab "Trainer". Spostando l'intera colonna in blocco si
+  // mantiene invariata la spaziatura fra le righe sottostanti.
+  static constexpr int modeRowY_ = 140;
   static constexpr int modeX_ = 20;
-  static constexpr int catRowY_ = 180, catChipW_ = 190;
+  static constexpr int catRowY_ = 210, catChipW_ = 190;   // v2.12: +30, vedi nota su modeRowY_
   static constexpr int catChip0X_ = 20, catChip1X_ = 230, catChip2X_ = 440, catChip3X_ = 650;
   static constexpr int wpmY_ = 260;
   static constexpr int wpmMinusX_ = 20, wpmPlusX_ = 180;          // vel. carattere
   static constexpr int effMinusX_ = 400, effPlusX_ = 560;          // v1.97: spaziatura
-  static constexpr int volRowY_ = 340;
+  static constexpr int volRowY_ = 370;   // v2.12: +30, vedi nota su modeRowY_
   static constexpr int volMinusX_ = 20, volPlusX_ = 180;           // volume
   static constexpr int durMinusX_ = 400, durPlusX_ = 560;          // v2.1x: durata sessione (s)
   static constexpr int settRow2Y_ = 420;
@@ -744,13 +755,13 @@ private:
   static constexpr int keyModeX_ = 320, keyModeW_ = 260;           // v2.1x: modo keyer paddle (ciclico)
   static constexpr int keySwapX_ = 620, keySwapW_ = 220;           // v2.1x: inverti paddle
   // v1.98: riga "Caratteri custom" - mai per Koch.
-  static constexpr int customRowY_ = 500;
+  static constexpr int customRowY_ = 530;   // v2.12: +30, vedi nota su modeRowY_
   static constexpr int customToggleX_ = 20, customToggleW_ = 220;
   static constexpr int customFieldX_ = 260, customFieldW_ = 420;
 
   // v2.1x: "Dati per le macro CW" (Nome/QTH/RIG/ANT/PWR/RST/rif. SOTA) -
   // 7 campi compatti in una riga sola, sotto "Caratteri custom".
-  static constexpr int qsoRowY_ = 580;
+  static constexpr int qsoRowY_ = 610;   // v2.12: +30, vedi nota su modeRowY_ (ultima riga: 610+40=650, entro i ~664px disponibili)
   static constexpr int qsoFieldW_ = 130;
   static constexpr int qsoFieldX_[7] = {20, 160, 300, 440, 580, 720, 860};
   static constexpr const char *qsoFieldLabel_[7] = {"Nome", "QTH", "RIG", "ANT", "PWR", "RST", "Rif. SOTA"};
@@ -840,7 +851,7 @@ private:
       info += "  -  livello: " + String(kochLevel_) + " caratteri (" + String(kKochOrder).substring(0, kochLevel_) + ")";
     else if (useCustomChars_ && customChars_.length() > 0)
       info += "  -  custom attivo: " + customChars_;   // v1.98
-    canvas.drawString(info, 20, 100);
+    canvas.drawString(info, 20, 112);   // v2.12: +12px, era troppo aderente al bordo inferiore delle schede (tabY_+tabH_=100)
 
     // v2.1x: seconda riga - stato sessione (durata/OK/ER/velocita'), PORTATO
     // da drawTrainHeader() della Cardputer ("%d/%dWPM ... T:%lds OK:%d ER:%d").
@@ -854,7 +865,7 @@ private:
     } else {
       info2 = "Tocca Ascolta per iniziare una sessione di " + String(durationSec_) + "s  -  serie corrette di fila: " + String(streak_);
     }
-    canvas.drawString(info2, 20, 136);   // v2.1x: piu' staccata dalla riga sopra (era 122, +14px)
+    canvas.drawString(info2, 20, 148);   // v2.12: +12px, segue lo spostamento della riga sopra
 
     canvas.fillRoundRect(listenX_, listenY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
@@ -917,7 +928,7 @@ private:
     int y2 = aRowY_ + 56;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Sensibilita'", aSensMinusX_, y2 - 20);
+    canvas.drawString("Sensibilita'", aSensLabelX_, y2 + 10);   // v2.12: ora sulla riga 2, non piu' sopra (si sovrapponeva al tasto Avvia)
     canvas.fillRoundRect(aSensMinusX_, y2, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("-", aSensMinusX_ + 20, y2 + 10);

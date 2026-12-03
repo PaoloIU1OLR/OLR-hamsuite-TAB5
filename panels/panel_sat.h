@@ -228,7 +228,10 @@ public:
 
   // Richiamato dal main loop del .ino, sempre (come Loop/Rotore): ricerca passaggi in
   // background e inseguimento continuo del rotore quando serve.
-  void tick() {
+  // v2.12: budgetMs inoltrato a satcore::predTick() - il .ino passa un
+  // valore piu' alto quando Satelliti/Radar non sono la vista attiva (vedi
+  // nota su predTick() in sat_core.h).
+  void tick(unsigned long predBudgetMs = 4) {
     time_t tn = time(nullptr);
     if (!satcore::clockSet()) {
       if (tn > 1700000000L) satcore::setClockFromUnix(tn);
@@ -253,7 +256,7 @@ public:
         satcore::predStart();
       }
     }
-    satcore::predTick();
+    satcore::predTick(predBudgetMs);
     satcore::rotorTrackTick();
     if (radio_) satdop::step(*radio_);
   }
@@ -275,6 +278,8 @@ private:
   bool favLoaded_ = false;   // v2.04: favOnly_ caricato da OlrConfig una volta sola
   bool satSelected_ = false;
   bool dropdownOpen_ = false;
+  int ddScroll_ = 0;   // v2.12: offset di scorrimento della tendina (vedi drawDropdown()/onTouchDropdown())
+  static constexpr int ddRowsMax_ = 9;   // v2.12: righe visibili fisse nella tendina, oltre si scorre
   String statusMsg_;
   uint32_t statusColor_ = Theme::COL_TEXT_DIM;
 
@@ -286,6 +291,7 @@ private:
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   Rect hdr_, searchBtn_, tleBtn_, favBtn_, radarBtn_, selector_, ddList_;
+  Rect ddNavUp_, ddNavDn_;   // v2.12: bottoni Su/Giu della tendina
   Rect dataCard_, polarCard_, rotorCard_, dopplerCard_, logCard_;
   int statusX_ = 0, statusY_ = 0;
   // righe toccabili dentro le card (ricalcolate ad ogni layout(), come dentro Loop/Rotore)
@@ -308,8 +314,13 @@ private:
 
     int selY = hdr_.y + hdr_.h + 22;
     selector_ = {M, selY, w - 2 * M, 52};
-    int ddRows = passCount_ < 8 ? (passCount_ > 0 ? passCount_ : 1) : 8;
-    ddList_ = {M, selector_.y + selector_.h + 4, w - 2 * M, ddRows * 44 + 12};
+    // v2.12 fix: altezza FISSA a ddRowsMax_ righe (prima variava con
+    // passCount_, capping comunque a 8 senza alcun modo di vedere il resto -
+    // segnalato dall'utente: "dovrebbero essere 13+Demo ma vedo solo 7 [..]
+    // non ho possibilita' di scorrere"). Ora c'e' sempre spazio per una
+    // barra Su/Giu in fondo (vedi drawDropdown()) quando le righe non
+    // ci stanno tutte.
+    ddList_ = {M, selector_.y + selector_.h + 4, w - 2 * M, ddRowsMax_ * 44 + 36 + 48};
 
     int row1Y = selector_.y + selector_.h + 16;
     bool sideBySide = (w - 2 * M) >= 760;
@@ -387,9 +398,15 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.drawString("Satellite        AOS (tra)      Durata     El.max", ddList_.x + 16, ddList_.y + 8);
-    int rowsVisible = (ddList_.h - 36) / 44;
-    for (int r = 0; r < rowsVisible && r < passCount_; r++) {
-      const satcore::Pass &p = satcore::passes()[passIdx_[r]];
+    int rowsVisible = ddRowsMax_;
+    // v2.12: clamp dello scorrimento - cambia se la lista si accorcia/allunga
+    // (es. dopo un "Cerca passaggi" o quando un passaggio scade).
+    int maxScroll = passCount_ > rowsVisible ? passCount_ - rowsVisible : 0;
+    if (ddScroll_ > maxScroll) ddScroll_ = maxScroll;
+    if (ddScroll_ < 0) ddScroll_ = 0;
+    for (int r = 0; r < rowsVisible && ddScroll_ + r < passCount_; r++) {
+      int i = ddScroll_ + r;
+      const satcore::Pass &p = satcore::passes()[passIdx_[i]];
       const satcore::Sat &s = satcore::sats()[p.sat];
       int ry = ddList_.y + 32 + r * 44;
       bool inProgress = now >= p.aos && now <= p.los;
@@ -405,15 +422,40 @@ private:
       canvas.drawString(fmtDur((long) p.los - (long) p.aos), ddList_.x + 460, ry + 8);
       canvas.drawString(String(p.maxEl, 0), ddList_.x + 620, ry + 8);
     }
+
+    // v2.12: barra Su/Giu in fondo alla tendina, sempre visibile (disabilitata
+    // quando non c'e' altro da scorrere in quella direzione) - stesso schema
+    // gia' usato in panel_contest.h per l'elenco contest.
+    int footY = ddList_.y + 36 + rowsVisible * 44 + 4;
+    bool canUp = ddScroll_ > 0;
+    bool canDn = ddScroll_ + rowsVisible < passCount_;
+    ddNavUp_ = {ddList_.x + 16, footY, 150, 40};
+    ddNavDn_ = {ddList_.x + ddList_.w - 166, footY, 150, 40};
+    canvas.fillRoundRect(ddNavUp_.x, ddNavUp_.y, ddNavUp_.w, ddNavUp_.h, 6,
+                          canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString("^ Su", ddNavUp_.x + 16, ddNavUp_.y + 10);
+    canvas.fillRoundRect(ddNavDn_.x, ddNavDn_.y, ddNavDn_.w, ddNavDn_.h, 6,
+                          canDn ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    canvas.setTextColor(canDn ? Theme::COL_BG : Theme::COL_TEXT_DIM);
+    canvas.drawString("Giu v", ddNavDn_.x + 10, ddNavDn_.y + 10);
+    canvas.setTextColor(Theme::COL_TEXT_DIM);
+    String counter = passCount_ > 0
+                          ? (String(ddScroll_ + 1) + "-" + String(min(ddScroll_ + rowsVisible, passCount_)) + " di " + String(passCount_))
+                          : "";
+    canvas.drawString(counter, ddList_.x + ddList_.w / 2 - 60, footY + 10);
   }
 
   void onTouchDropdown(int x, int y) {
     if (!UI::hit(x, y, ddList_)) { dropdownOpen_ = false; return; }
-    int rowsVisible = (ddList_.h - 36) / 44;
-    for (int r = 0; r < rowsVisible && r < passCount_; r++) {
+    if (UI::hit(x, y, ddNavUp_)) { if (ddScroll_ > 0) ddScroll_--; return; }
+    if (UI::hit(x, y, ddNavDn_)) { if (ddScroll_ + ddRowsMax_ < passCount_) ddScroll_++; return; }
+    int rowsVisible = ddRowsMax_;
+    for (int r = 0; r < rowsVisible && ddScroll_ + r < passCount_; r++) {
       int ry = ddList_.y + 32 + r * 44;
       if (UI::hit(x, y, ddList_.x + 8, ry, ddList_.w - 16, 40)) {
-        selectPass(passIdx_[r]);
+        selectPass(passIdx_[ddScroll_ + r]);
         dropdownOpen_ = false;
         return;
       }
@@ -628,8 +670,13 @@ private:
     if (!rotornow::isPaired()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Non agganciato - vai nel pannello Rotore per il pairing, se vuoi puntarlo.",
-                         rotorCard_.x + 16, y);
+      // 03/12/2026 fix: drawString() senza limite di larghezza faceva uscire
+      // questa frase (lunga) dal bordo destro della card "Rotore" quando il
+      // pannello e' nel layout a 3 colonne affiancate (card larga ~1/3
+      // schermo) - segnalato dall'utente come "scritte grigie che escono dal
+      // contorno dei riquadri". drawFit() la accorcia con ".." se necessario.
+      Theme::drawFit(canvas, "Non agganciato - vai nel pannello Rotore per il pairing, se vuoi puntarlo.",
+                      rotorCard_.x + 16, y, rotorCard_.w - 32);
       return;
     }
 
@@ -709,7 +756,11 @@ private:
     if (!radio_ || !radio_->isConnected()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Radio non collegata - vai in Settaggi per il Doppler automatico.", dopplerCard_.x + 16, y);
+      // 03/12/2026 fix: stessa correzione della card "Rotore" (vedi sopra) -
+      // testo lungo senza limite di larghezza usciva dal riquadro "Radio
+      // (Doppler)" in layout a 3 colonne.
+      Theme::drawFit(canvas, "Radio non collegata - vai in Settaggi per il Doppler automatico.",
+                      dopplerCard_.x + 16, y, dopplerCard_.w - 32);
       return;
     }
     int xi = satcore::trkXpCount() > 0 ? satcore::trkXpIndex(satcore::trkXp() % satcore::trkXpCount()) : -1;
@@ -760,8 +811,11 @@ private:
       canvas.drawString("RX " + String(lastRxHz_ / 1e6, 4) + " MHz   TX " + String(lastTxHz_ / 1e6, 4) + " MHz",
                          logCard_.x + 16, y);
     } else {
-      canvas.drawString("Frequenze non disponibili (nessun transponder o Doppler non calcolabile).",
-                         logCard_.x + 16, y);
+      // 03/12/2026 fix: stessa correzione della card "Rotore"/"Radio
+      // (Doppler)" (vedi sopra) - frase lunga senza limite di larghezza
+      // usciva dal riquadro "Log QSO" in layout a 3 colonne.
+      Theme::drawFit(canvas, "Frequenze non disponibili (nessun transponder o Doppler non calcolabile).",
+                      logCard_.x + 16, y, logCard_.w - 32);
     }
     y += 30;
     logBtn_ = {logCard_.x + 16, y, logCard_.w - 32 > 220 ? 220 : logCard_.w - 32, 48};
@@ -769,7 +823,16 @@ private:
     UI::button(canvas, logBtn_, "Log QSO rapido", enabled ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
     if (logPanel_ == nullptr) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("(Log non collegato)", logBtn_.x + logBtn_.w + 16, y + 16);
+      // 03/12/2026 fix: "(Log non collegato)" era disegnata a fianco del
+      // bottone (logBtn_.x + logBtn_.w + 16) senza limite di larghezza - con
+      // la card stretta della vista a 3 colonne il bottone (fino a 220px) +
+      // 16px di margine lasciava pochissimo spazio prima del bordo destro, e
+      // la scritta usciva dal riquadro. Ora e' limitata allo spazio residuo
+      // nella card (o nascosta del tutto se non ce n'e' abbastanza).
+      int remainingW = logCard_.x + logCard_.w - 16 - (logBtn_.x + logBtn_.w + 16);
+      if (remainingW > 20) {
+        Theme::drawFit(canvas, "(Log non collegato)", logBtn_.x + logBtn_.w + 16, y + 16, remainingW);
+      }
     }
   }
 

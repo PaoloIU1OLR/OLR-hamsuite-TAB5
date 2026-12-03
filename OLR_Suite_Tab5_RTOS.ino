@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.11 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.12 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1348,6 +1348,60 @@
 // (corretto lo stesso giorno: la prima versione si limitava ad avvisare l'utente
 // di mettere lui FM/RTTY, insufficiente se si parte da USB/LSB come segnalato).
 //
+// v2.12 (03/12/2026): quattordici segnalazioni dell'utente dopo la prova sul campo del
+// fork RTOS (soprattutto Satelliti, Cluster, CW Trainer/Assist, Loop, Rotore, Spettro).
+// - sat_core.h: budget di ricerca passaggi (predTick()) ora parametrico - 15ms quando
+//   Satelliti/Radar non sono la vista attiva (prima sempre 4ms fissi), per velocizzare
+//   "Prossimo satellite" in Home senza rallentare il touch quando quei due pannelli
+//   sono davvero a schermo (li' restano throttlati come prima, vedi isHeavyPanel()).
+// - sat_core.h: corretto refreshDemoPassEntry() - all'array passaggi pieno (50, con 13+
+//   satelliti reali puo' capitare) lo slot del satellite Demo veniva scartato per
+//   sempre invece di riusare lo slot piu' vecchio (come gia' fa addPass() per i
+//   satelliti veri): root cause del Demo "non lo vedo mai" segnalato dall'utente.
+// - panel_sat.h: dropdown satelliti ora scorrevole (era fissa a 8 righe) con barra
+//   Su/Giu e contatore, stesso schema gia' usato in panel_contest.h/panel_cluster.h -
+//   prima oltre il 7°-8° satellite in elenco non si vedevano piu' (serviva anche a
+//   mostrare il Demo, che finiva sempre fuori). drawRotorCard()/drawDopplerCard()/
+//   drawLogCard() ora usano Theme::drawFit() invece di drawString() senza limite di
+//   larghezza per le scritte di stato grigie, che uscivano dal bordo dei 3 riquadri in
+//   basso quando il pannello e' nel layout stretto a 3 colonne affiancate.
+// - panel_cluster.h: elenco spot ora scorrevole (stessa barra Su/Giu) - prima fisso ai
+//   soli ultimi 12 spot. Aggiunto tick() pubblico che avanza pump() (telnet+POTA/SOTA)
+//   da OLR_Suite_Tab5_RTOS.ino ad ogni giro invece che solo dentro draw(): il widget
+//   home "Ultimi spot Cluster" restava vuoto all'avvio finche' non si visitava il
+//   pannello Cluster e si tornava indietro.
+// - panel_cw.h: tre sovrapposizioni di testo corrette (Trainer: etichetta "Modo:"
+//   troppo vicina alla barra schede; Assist: etichetta "Sensibilita'" spostata sulla
+//   riga dei bottoni -/+ invece che sopra al bottone "Avvia"; Settaggi: righe
+//   rialzate per non finire sotto la barra schede all'altezza di "Modo esercizio").
+//   La sorgente "sempre solo Microfono/705" (USB non selezionabile) resta IN STUDIO:
+//   gia' strumentata con log diagnostici (vedi radio_icom705.h, usbFindAudio()) da una
+//   segnalazione precedente, serve un log seriale reale da USB collegato per capire
+//   cosa manca nell'enumerazione - nessuna modifica di codice senza quel dato.
+// - panel_loop.h: corretto un bug reale nell'Accordo automatico (ROS) - atTxStartMs_
+//   non veniva mai azzerato in atStart(), quindi dal secondo tentativo in poi (oltre
+//   25s dal primo) il tetto di sicurezza TUNE_WALL_MS scattava subito, bloccando la
+//   vera lettura ROS: esattamente il sintomo "il motore gira ma non controlla piu' il
+//   ROS, va in TX" segnalato dall'utente. Aggiunto anche un riquadro con la frequenza
+//   letta dalla radio via USB accanto al bottone "Accorda" (richiesta esplicita), e
+//   corrette le due righe di stato che si sovrapponevano al bottone.
+// - panel_loop.h: la WiFi.disconnect() di onExit() (uscita dal pannello) e' ora
+//   rimandata al giro di tick() successivo invece di essere chiamata a meta' del
+//   cambio schermata - tentativo di correggere la "schermata azzurra con ridisegno
+//   dell'interfaccia" segnalata ad ogni ingresso/uscita dal pannello Loop.
+//   *** DA VERIFICARE SU HARDWARE REALE ***, nessun modo di riprodurre un glitch
+//   grafico legato al bus WiFi/SDIO senza il Tab5 vero davanti.
+// - panel_rotor.h: i valori AZ/EL di "Comando manuale" e il trim di "Calibrazione
+//   meccanica" sono ora nel titolo della card invece che su una riga a parte che
+//   finiva dietro ai bottoni +/- (card troppo strette nel layout affiancato per
+//   aggiungere una riga senza far traboccare le card sotto).
+// - panel_spectrum.h: il controllo "Guadagno" (e il bottone "Accendi/Spegni scope")
+//   usavano coordinate assolute pensate per lo schermo intero a 1280px, mentre il
+//   resto del pannello (grafico, waterfall, elenco spot) si adatta gia' da tempo alla
+//   larghezza vera del canvas (v2.08-RTOSexp16) - nel layout a doppio pannello/piu'
+//   stretto finivano disegnati oltre il bordo destro visibile. Ora si allineano a
+//   destra rispetto alla larghezza reale del canvas.
+//
 // Librerie richieste (Arduino IDE, scheda "M5Tab5"):
 //   - M5Unified  >= 0.3.0
 //   - M5GFX      >= 0.3.0
@@ -2169,7 +2223,24 @@ void loop() {
   // invece l'aggancio WiFi/polling HTTP in loopPanel.tick()/rotorPanel.tick() (vedi quei file).
   loopPanel.tick();
   rotorPanel.tick();
-  satPanel.tick();   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+  // v2.12: budget di ricerca satelliti piu' alto (15ms) quando Satelliti/Radar
+  // non sono la vista attiva - quei due pannelli sono gia' throttlati a parte
+  // (isHeavyPanel()/kHeavyPanelIntervalMs qui sotto), quindi il rischio di
+  // rallentare il touch che aveva motivato il budget ridotto (vedi predTick()
+  // in sat_core.h) riguarda solo quando sono davvero a schermo.
+  bool satOrRadarOpen = activePanel[0] == PANEL_SAT || activePanel[0] == PANEL_RADAR ||
+                        activePanel[1] == PANEL_SAT || activePanel[1] == PANEL_RADAR;
+  satPanel.tick(satOrRadarOpen ? 4 : 15);   // ricerca passaggi in background + inseguimento rotore durante un passaggio
+  // v2.12 fix: pump() del Cluster (telnet + fetch POTA/SOTA) veniva chiamato
+  // SOLO dentro ClusterPanel::draw(), quindi solo quando quel pannello era
+  // davvero a schermo - segnalato dall'utente: il widget home "Ultimi spot
+  // Cluster/POTA" restava vuoto all'avvio finche' non si visitava il
+  // pannello Cluster e si tornava in Home. Ora avanza sempre in sottofondo,
+  // come gli altri pannelli sopra - pump() si auto-limita gia' di suo
+  // (un tentativo di connessione telnet ogni 10s al massimo, fetch API
+  // POTA/SOTA ogni 10 minuti), quindi chiamarlo ad ogni giro di loop() e'
+  // economico quanto le altre tick() qui sopra.
+  clusterPanel.tick();
   logbackup::pump(config);   // v1.5x: avanza la coda di upload del backup log (non bloccante, max 1 tentativo/30s)
 
   // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su

@@ -316,7 +316,24 @@ inline void refreshDemoPassEntry() {
     for (int i = 0; i < nPasses(); i++) if (passes()[i].sat == (uint8_t)di) { slot = i; break; }
     uint32_t now = nowEpoch();
     if (slot >= 0 && passes()[slot].los >= now) return;
-    if (slot < 0) { if (nPasses() >= MAX_PASSES) return; slot = nPasses()++; }
+    if (slot < 0) {
+        // v2.12 fix: con molti satelliti reali (l'utente ne ha 13, ciascuno
+        // puo' avere piu' passaggi in 24h) passes()[] puo' riempirsi fino a
+        // MAX_PASSES=50 - prima, in quel caso, il DEMO veniva scartato
+        // SEMPRE e basta ("return" qui sotto, a differenza di addPass() che
+        // sfratta invece l'ultimo/piu' lontano se il nuovo passaggio e' piu'
+        // vicino), anche se il suo AOS (sempre ~15s da ora) e' quasi certamente
+        // il piu' vicino di tutta la lista - causa segnalata dall'utente
+        // ("il demo non lo vedo mai"). Ora, se l'array e' pieno, sfratta
+        // l'ultimo (AOS piu' lontano) esattamente come fa addPass().
+        if (nPasses() >= MAX_PASSES) {
+            int last = 0;
+            for (int i = 1; i < nPasses(); i++) if (passes()[i].aos > passes()[last].aos) last = i;
+            slot = last;
+        } else {
+            slot = nPasses()++;
+        }
+    }
     double saveTca = demoTca();
     double aos = nowT() + 15.0;
     demoTca() = aos + DEMO_DUR / 2.0;
@@ -534,10 +551,22 @@ inline void predStart() {
 // giri (la ricerca finisce in piu' tempo, ma senza rallentare cosi' tanto
 // l'interfaccia nel frattempo - compreso il rischio di perdere tocchi brevi,
 // vedi nota su handleTouch()/M5.Touch piu' sotto nel .ino).
-inline void predTick() {
+//
+// v2.12: budget ora parametrico (prima fisso a 4ms sempre) - segnalato
+// dall'utente che la ricerca completa richiede ora "circa 5 minuti", troppo
+// lenta. Da quando esiste il throttling dei pannelli pesanti (v2.06,
+// isHeavyPanel()/kHeavyPanelIntervalMs nel .ino: Satelliti/Radar si
+// ridisegnano ~8 volte al secondo anziche' ad ogni giro), il rischio di
+// "quasi raddoppiare il tempo di un fotogramma" che aveva motivato i 4ms
+// esiste solo mentre uno di quei due pannelli e' davvero a schermo - negli
+// altri casi (Home compresa, dove la ricerca parte quasi sempre) il costo
+// per giro e' gia' basso e un budget piu' alto non introduce lo stesso
+// rischio. Il .ino passa un budget maggiore quando Satelliti/Radar non sono
+// la vista attiva (vedi chiamata a satPanel.tick() in loop()).
+inline void predTick(unsigned long budgetMs = 4) {
     if (!predRunning()) return;
     unsigned long t0 = millis();
-    while (millis() - t0 < 4) {
+    while (millis() - t0 < budgetMs) {
         if (predSat_() >= nSats()) {
             refreshDemoPassEntry();
             qsort(passes(), nPasses(), sizeof(Pass), passCmp);

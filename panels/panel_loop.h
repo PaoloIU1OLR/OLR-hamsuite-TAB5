@@ -54,7 +54,25 @@ public:
   void onExit() override {
     if (atState_ != AT_OFF) atAbort("pannello chiuso");   // v2.11: mai lasciare la radio tastata/a potenza ridotta
     loophttp::setScreenActive(false);
-    loophttp::disconnect();
+    // 03/12/2026 fix (schermata azzurra con ridisegno dell'interfaccia,
+    // segnalata dall'utente "ogni volta che ... esco" dalla Loop): qui
+    // onExit() viene chiamato a meta' dello stesso giro di loop() che gestisce
+    // il cambio pannello, PRIMA che il nuovo pannello venga disegnato e messo
+    // a schermo (drawPanelInto()/pushSprite() in OLR_Suite_Tab5_RTOS.ino) -
+    // loophttp::disconnect() pero' chiama WiFi.disconnect(true) in modo
+    // bloccante, e su questo hardware (ESP32-P4 + coprocessore WiFi ESP32-C6
+    // via ESP-Hosted/SDIO) le operazioni WiFi possono fermare il thread
+    // principale per un tempo non trascurabile (stesso bus/co-processore gia'
+    // dietro ai crash SDIO risolti in precedenza, vedi v2.09/v2.10) - se il
+    // blocco capita proprio a cavallo del cambio schermata, il frame che ne
+    // risulta puo' uscire corrotto invece che con il nuovo pannello.
+    // Fix: non disconnettere qui. Si rimanda la vera WiFi.disconnect() al
+    // prossimo giro di tick() (chiamato comunque ad ogni loop(), anche a
+    // pannello non attivo - vedi .ino), cosi' avviene DOPO che lo schermo ha
+    // gia' mostrato il nuovo pannello invece che a meta' della transizione.
+    // *** DA VERIFICARE SU HARDWARE REALE *** (nessun modo di riprodurre il
+    // glitch grafico senza il Tab5 vero davanti).
+    pendingLoopDisconnect_ = true;
   }
 
   void draw(M5Canvas &canvas) override {
@@ -120,6 +138,21 @@ public:
                       strcmp(icomRadio_.transportName(), "USB") == 0;
       UI::button(canvas, atBtn_, atRunning ? "ANNULLA ACCORDO" : "Accorda (ROS)",
                  atRunning ? UI::Btn::DANGER : (canTune ? UI::Btn::PRIMARY : UI::Btn::SECONDARY));
+
+      // v2.12: riquadro frequenza letta dalla radio via USB, accanto al
+      // tasto Accorda - richiesto esplicitamente dall'utente per vedere a
+      // colpo d'occhio su quale QRG sta lavorando l'accordo automatico.
+      canvas.fillRoundRect(atFreqBox_.x, atFreqBox_.y, atFreqBox_.w, atFreqBox_.h, 8, Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(icomRadio_.isConnected() ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      String freqStr = icomRadio_.isConnected()
+                            ? String(icomRadio_.frequencyHz() / 1000000.0, 4) + " MHz"
+                            : "-- MHz";
+      canvas.drawString(freqStr, atFreqBox_.x + 12, atFreqBox_.y + 14);
+
+      // v2.12: lo stato testuale, prima a destra del tasto (dove ora c'e' il
+      // riquadro frequenza, segnalato come sovrapposto dall'utente), e'
+      // sceso sulla riga sotto, a tutta larghezza della card.
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
       String st;
@@ -128,7 +161,7 @@ public:
       else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = "Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)";
       else if (!icomRadio_.isConnected()) st = "IC-705 non collegato";
       else st = "Pronto - modo FM e potenza bassa impostati e ripristinati in automatico";
-      canvas.drawString(st, atBtn_.x + atBtn_.w + 16, atBtn_.y + 12);
+      canvas.drawString(st, atBtn_.x, atBtn_.y + atBtn_.h + 10);
     }
 
     for (int i = 0; i < LOOP_MEM_N; i++) {
@@ -198,6 +231,14 @@ public:
   // Richiamato dal main loop del .ino: avanza l'aggancio WiFi/il polling HTTP e, appena
   // collegata, forza subito un /api/status (memorie+limiti) invece di aspettare 1s.
   void tick() {
+    // 03/12/2026 fix: esegue qui, un giro dopo onExit() (vedi commento li'),
+    // la vera WiFi.disconnect() rimandata per non farla cadere a meta' della
+    // transizione di schermata verso il pannello successivo.
+    if (pendingLoopDisconnect_) {
+      pendingLoopDisconnect_ = false;
+      loophttp::disconnect();
+    }
+
     // 02/12/2026: completa l'aggancio alla Loop rimandato dal tocco su
     // "Connetti" quando il 705 era ancora in WiFi (vedi onTouch()) - si
     // aspetta che il suo netTask sia davvero uscito (busy()==false) prima
@@ -251,12 +292,14 @@ private:
   unsigned long pendingLoopConnectMs_ = 0; // 02/12/2026: vedi onTouch()/tick()
   bool pendingLoopIdleSeen_ = false;       // 03/12/2026: vedi tick() - busy()==false "stabile" da almeno 150ms
   unsigned long pendingLoopIdleMs_ = 0;    // 03/12/2026: vedi tick()
+  bool pendingLoopDisconnect_ = false;     // 03/12/2026: vedi onExit()/tick() - rimanda la WiFi.disconnect() di un giro
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
   Rect hdr_, pairBtn_, posCard_, mvCard_, memCard_;
   Rect stepBtn_, mvMinus_, mvPlus_, zeroBtn_, stopBtn_;
   Rect memGo_[LOOP_MEM_N], memSave_[LOOP_MEM_N];
   Rect atBtn_;        // v2.11
+  Rect atFreqBox_;    // v2.12: riquadro frequenza radio (richiesta esplicita utente)
   int stepIdx_ = 2;  // default 50
 
   // Calcola tutti i rettangoli (card + bottoni) a partire dalla dimensione
@@ -307,13 +350,23 @@ private:
     if (row2H < 100) row2H = 100;  // margine di sicurezza, non dovrebbe capitare a 1280x720
     memCard_ = {M, row2Y, w - 2 * M, row2H};
 
-    atBtn_ = {memCard_.x + 16, memCard_.y + 32, 240, 44};   // v2.11: riga "Accordo automatico"
+    // v2.12 fix: la riga "Accordo automatico" partiva a memCard_.y+32, SOPRA
+    // la spiegazione "Tocca il nome per andare, SALVA..." disegnata da
+    // UI::card() a memCard_.y+50 - il bottone ci veniva disegnato sopra
+    // (sovrapposizione segnalata dall'utente: "due righe scritte che si
+    // sovrappongono e una parte al di sotto del tasto"). Spostata sotto la
+    // spiegazione, con margine.
+    atBtn_ = {memCard_.x + 16, memCard_.y + 80, 240, 44};   // v2.11/v2.12: riga "Accordo automatico"
+    // v2.12: riquadro frequenza letta dalla radio via USB, accanto al
+    // tasto Accorda (richiesta esplicita dell'utente) - vedi drawFreqBox_
+    // in draw().
+    atFreqBox_ = {atBtn_.x + atBtn_.w + 16, atBtn_.y, 180, 44};
 
     int cols = (memCard_.w - 32) / 300; if (cols < 1) cols = 1; if (cols > 4) cols = 4;
     int cellW = (memCard_.w - 32 - (cols - 1) * 16) / cols;
     int goW = cellW * 2 / 3;
     int svW = cellW - goW - 8;
-    int startY = memCard_.y + 60 + 56;   // v2.11: +56 per lasciare spazio al bottone Accorda
+    int startY = atBtn_.y + atBtn_.h + 40;   // v2.12: segue la nuova posizione del bottone Accorda + riga di stato sotto, non piu' un conto fisso
     for (int i = 0; i < LOOP_MEM_N; i++) {
       int col = i % cols, row = i / cols;
       int rx = memCard_.x + 16 + col * (cellW + 16);
@@ -468,6 +521,18 @@ private:
     atTrial_ = TS_BASELINE;
     savedPowerLevel_ = -1;
     savedModeValid_ = false;
+    // v2.12 fix: atTxStartMs_ NON veniva mai azzerato dopo il primo accordo
+    // (ne' qui ne' in atAbort()/a fine AT_DONE_FLASH) - al secondo tentativo
+    // restava il timestamp della primissima tastata della sessione, quindi
+    // il controllo "tempo massimo superato" in cima ad atTick() (TUNE_WALL_MS
+    // = 25s) scattava SUBITO al primo tick dopo AT_WAIT_COARSE (ogni
+    // tentativo successivo al primo avviene quasi certamente piu' di 25s
+    // dopo), interrompendo l'accordo prima ancora di arrivare alla prima
+    // lettura ROS - il motore si era pero' gia' mosso (sendGoto() appena
+    // sotto e' gia' partito) ed era ancora in movimento quando lo stato e'
+    // tornato AT_OFF: da qui "il motore gira ma non verifica piu' il ROS"
+    // segnalato dall'utente dal secondo tentativo in poi.
+    atTxStartMs_ = 0;
     atStatusMsg_ = "Spostamento grezzo in corso...";
     atPhaseMs_ = millis();
     loophttp::sendGoto(coarsePos);

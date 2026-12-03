@@ -62,6 +62,7 @@ public:
   }
 
   void draw(M5Canvas &canvas) override {
+    lastCanvasW_ = canvas.width();   // v2.12 fix: vedi nota su lastCanvasW_ piu' sotto
     canvas.fillScreen(Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_TITLE);
@@ -144,7 +145,7 @@ public:
   }
 
   void onTouch(int x, int y) override {
-    if (hit(x, y, toggleX_, toggleY_, toggleW_, toggleH_)) {
+    if (hit(x, y, toggleX(), toggleY_, toggleW_, toggleH_)) {
       if (!icom_ || !icom_->isConnected()) return;
       scopeOn_ = !scopeOn_;
       icom_->setScopeOn(scopeOn_);
@@ -156,8 +157,8 @@ public:
     // livello"): il byte 0-255 che arriva dalla radio (vedi nota a inizio
     // file, mai confermato il significato esatto) viene semplicemente
     // moltiplicato prima di disegnare, non e' un problema del protocollo.
-    if (hit(x, y, gainMinusX_, gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ - 0.25f); return; }
-    if (hit(x, y, gainPlusX_, gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ + 0.25f); return; }
+    if (hit(x, y, gainMinusX(), gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ - 0.25f); return; }
+    if (hit(x, y, gainPlusX(), gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ + 0.25f); return; }
   }
 
 private:
@@ -165,6 +166,30 @@ private:
   ClusterPanel *cluster_;
   bool scopeOn_ = false;
   uint32_t lastSeq_ = 0;
+
+  // 03/12/2026 fix: "il campo Guadagno esce dalla pagina a destra" (segnalato
+  // dall'utente). toggleX_/gainMinusX_/gainPlusX_ erano costanti assolute
+  // (900/1060) pensate per lo schermo intero a 1280px - a differenza del
+  // resto del pannello, che usa sempre canvas.width() (vedi availW/plotW piu'
+  // sopra, nota v2.08-RTOSexp16), questi controlli non si adattavano quando
+  // il canvas e' piu' stretto (vista doppio-pannello/affiancata), finendo
+  // disegnati oltre il bordo destro visibile. Ora si allineano a destra
+  // rispetto alla larghezza vera del canvas, memorizzata qui ad ogni draw()
+  // e riusata da onTouch() (che non riceve il canvas) per calcolare le
+  // stesse coordinate usate per il disegno.
+  int lastCanvasW_ = 1280;
+
+  int toggleX() const {
+    int x = lastCanvasW_ - 20 - toggleW_;
+    return x < 240 ? 240 : x;   // non sovrapporre il titolo a sinistra su canvas molto stretti
+  }
+  int gainPlusX() const {
+    int x = lastCanvasW_ - 20 - gainBtnW_;
+    return x < 400 ? 400 : x;
+  }
+  int gainMinusX() const {
+    return gainPlusX() - gainBtnW_ - 120;   // 120px per l'etichetta "Guadagno X.XXx" fra i due bottoni
+  }
 
   // v2.08-RTOSexp16: lo sprite del waterfall viene (ri)creato alla
   // larghezza/altezza reali dell'area disponibile (vedi ensureWaterfall()),
@@ -194,7 +219,7 @@ private:
   uint8_t g_raw_[RAW_MAX];
   int     g_rawLen_ = 0;
 
-  static constexpr int toggleX_ = 900, toggleY_ = 20, toggleW_ = 200, toggleH_ = 40;
+  static constexpr int toggleY_ = 20, toggleW_ = 200, toggleH_ = 40;
 
   // v2.xx: guadagno applicato al livello 0-255 prima di disegnare traccia e
   // waterfall - di fabbrica a 2.0 (invece di 1.0) perche' il livello grezzo
@@ -203,7 +228,6 @@ private:
   // 0.5-6.0 - *** valori scelti a occhio, da affinare sul campo ***.
   float gain_ = 2.0f;
   static constexpr int gainY_ = 70, gainBtnW_ = 40, gainBtnH_ = 36;
-  static constexpr int gainMinusX_ = 900, gainPlusX_ = 1060;
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -223,23 +247,25 @@ private:
   }
 
   void drawToggle(M5Canvas &canvas, bool connected) {
+    int tx = toggleX();
     uint32_t col = !connected ? Theme::COL_SIDEBAR_BG : (scopeOn_ ? Theme::COL_OK : Theme::COL_ACCENT_DIM);
-    canvas.fillRoundRect(toggleX_, toggleY_, toggleW_, toggleH_, 8, col);
+    canvas.fillRoundRect(tx, toggleY_, toggleW_, toggleH_, 8, col);
     canvas.setTextColor(connected ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(scopeOn_ ? "Spegni scope" : "Accendi scope", toggleX_ + 14, toggleY_ + 12);
+    canvas.drawString(scopeOn_ ? "Spegni scope" : "Accendi scope", tx + 14, toggleY_ + 12);
   }
 
   void drawGainControl(M5Canvas &canvas) {
-    canvas.fillRoundRect(gainMinusX_, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
-    canvas.fillRoundRect(gainPlusX_, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
+    int gMinus = gainMinusX(), gPlus = gainPlusX();
+    canvas.fillRoundRect(gMinus, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(gPlus, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("-", gainMinusX_ + 16, gainY_ + 8);
-    canvas.drawString("+", gainPlusX_ + 14, gainY_ + 8);
+    canvas.drawString("-", gMinus + 16, gainY_ + 8);
+    canvas.drawString("+", gPlus + 14, gainY_ + 8);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     String lbl = "Guadagno " + String(gain_, 2) + "x";
-    canvas.drawCenterString(lbl, gainMinusX_ + gainBtnW_ + (gainPlusX_ - gainMinusX_ - gainBtnW_) / 2, gainY_ + 8);
+    canvas.drawCenterString(lbl, gMinus + gainBtnW_ + (gPlus - gMinus - gainBtnW_) / 2, gainY_ + 8);
   }
 
   // Legge l'ultimo sweep arrivato (se nuovo) e aggiorna il buffer locale +
