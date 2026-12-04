@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.25
+# OLR Suite Tab5 — v2.26
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -123,6 +123,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.26** (04/12/2026) — Schermata d'avvio grafica: le icone delle funzioni si accendono man mano che i moduli partono, con la fase reale dell'avvio.
 - **v2.25** (04/12/2026) — Home **a icone** tipo app: un riquadro colorato per ogni funzione con lo stato dal vivo; dentro le funzioni barra laterale a sole icone (Home, funzioni, rotazione, doppio pannello).
 - **v2.24** (04/12/2026) — Nuova schermata principale a 5 riquadri toccabili (anche in verticale).
 - **v2.23** (04/12/2026) — Tolto il pannello Contest (calendario WA7BNM). Il modo Contest del Log resta.

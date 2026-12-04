@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.25
+# OLR Suite Tab5 — v2.26
 
 *Versione italiana: [README.md](README.md)*
 
@@ -123,6 +123,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.26** (04/12/2026) — Graphic boot screen: the function icons light up as each module starts, with the real boot phase shown.
 - **v2.25** (04/12/2026) — **App-style icon home**: one coloured tile per function with live status; inside each function a slim icon sidebar (Home, functions, rotation, split view).
 - **v2.24** (04/12/2026) — New home screen with 5 tappable tiles (portrait too).
 - **v2.23** (04/12/2026) — Contest panel (WA7BNM calendar) removed. The Log's Contest mode stays.

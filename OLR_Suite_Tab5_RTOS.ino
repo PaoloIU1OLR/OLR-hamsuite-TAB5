@@ -1,4 +1,9 @@
-// OLR Suite Tab5 - v2.25 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.26 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.26 (04/12/2026): schermata d'avvio grafica (drawSplashInto()/bootStep()): titolo, le 8
+// icone delle funzioni che si accendono una alla volta durante l'avvio, waterfall decorativo,
+// barra con la fase reale (configurazione, radio, Loop/rotore, WiFi, orologio). Nessuna pausa
+// aggiunta, nessuna bitmap. Il canvas parte gia' nel verso giusto (computeRotation()).
 //
 // v2.25 (04/12/2026): Home "tipo app del cellulare" (richiesta dell'utente): 8 riquadri uguali,
 // uno per funzione (Logbook, Cluster/POTA, CW, Waterfall, Satelliti, Loop, Rotore, Settaggi),
@@ -2293,6 +2298,84 @@ static unsigned long g_lastDrawMsB = 0;
 #define OLR_HAS_SPLASH_IMAGE 1
 #endif
 #endif
+// v2.26 (richiesta utente): schermata d'avvio grafica nello stile della Home a icone - titolo,
+// le 8 icone delle funzioni con i loro colori (si "accendono" una alla volta man mano che i
+// moduli partono), un pezzo di waterfall con la traccia dello spettro in basso e una barra con la
+// fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
+// su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
+// non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
+#define OLR_FW_VERSION "v2.26"
+static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
+  int sw = g.width(), sh = g.height();
+  bool portrait = sh > sw;
+  g.fillScreen(Theme::COL_BG);
+  // --- waterfall in basso (bande fisse, niente rumore casuale: identico ad ogni avvio)
+  int wfH = sh * 22 / 100, wfY = sh - wfH;
+  g.fillRect(0, wfY, sw, wfH, 0x0B1A2E);
+  for (int r = 0; r < wfH; r += 6) {
+    uint32_t c = ((r / 6) % 3 == 0) ? 0x123A63 : ((r / 6) % 3 == 1 ? 0x0F2E52 : 0x0D2845);
+    g.fillRect(0, wfY + r, sw, 3, c);
+  }
+  int cx = sw / 2;
+  g.fillRect(cx - sw / 50 - 10, wfY, sw / 25, wfH, 0x2D6FD6);   // segnale forte al centro
+  g.fillRect(cx - 6, wfY, 8, wfH, 0xFFB020);
+  g.fillRect(sw * 22 / 100, wfY, 8, wfH, 0x1E4A66);
+  g.fillRect(sw * 69 / 100, wfY, 12, wfH, 0x1E4A66);
+  g.fillRect(sw * 77 / 100, wfY, 6, wfH, 0x6A3C14);
+  // --- traccia dello spettro appena sopra
+  static const int8_t px[] = {0, 9, 15, 22, 24, 34, 41, 43, 44, 45, 47, 56, 65, 69, 71, 77, 78, 88, 100};
+  static const int8_t py[] = {2, 4, 3, 18, 3, 6, 2, 58, 68, 56, 4, 7, 3, 22, 5, 13, 4, 6, 3};
+  for (int i = 0; i + 1 < (int) sizeof(px); i++) {
+    int x0 = sw * px[i] / 100, x1 = sw * px[i + 1] / 100;
+    int y0 = wfY - 2 - py[i] * wfH / 140, y1 = wfY - 2 - py[i + 1] * wfH / 140;
+    Icons::tline(g, x0, y0, x1, y1, 3, Theme::COL_ACCENT);
+  }
+  // --- titolo
+  int ty = portrait ? sh * 18 / 100 : sh * 12 / 100;
+  g.setFont(&fonts::FreeMonoBold24pt7b);
+  g.setTextSize(portrait ? 1.0f : 1.3f);
+  int w1 = g.textWidth("OLR Suite "), w2 = g.textWidth("Tab5");
+  int tx = (sw - w1 - w2) / 2;
+  g.setTextColor(Theme::COL_TEXT);
+  g.drawString("OLR Suite ", tx, ty);
+  g.setTextColor(Theme::COL_ACCENT2);
+  g.drawString("Tab5", tx + w1, ty);
+  int y = ty + g.fontHeight() + 14;
+  Theme::applyFont(g);
+  g.setTextSize(Theme::TXT_BODY);
+  g.setTextColor(Theme::COL_TEXT_DIM);
+  String sub = config.callsign.length() ? String(config.callsign + "  -  ") : String("");
+  sub += "QRP  -  POTA  -  Sat  -  CW";
+  g.drawString(sub, (sw - g.textWidth(sub)) / 2, y);
+  y += g.fontHeight() + (portrait ? 60 : 36);
+  // --- le 8 icone (stesso ordine e colori della Home); spente = grigie
+  static const uint8_t ic[8] = {Icons::LOG, Icons::CLUSTER, Icons::CW, Icons::WATERFALL, Icons::SAT, Icons::LOOP, Icons::ROTOR, Icons::SETTINGS};
+  static const uint32_t col[8] = {Icons::C_LOG, Icons::C_CLUSTER, Icons::C_CW, Icons::C_WF, Icons::C_SAT, Icons::C_LOOP, Icons::C_ROTOR, Icons::C_SETTINGS};
+  int perRow = portrait ? 4 : 8;
+  int isz = portrait ? 120 : 96, gap = portrait ? 30 : 28;
+  for (int i = 0; i < 8; i++) {
+    int r = i / perRow, c = i % perRow;
+    int x = (sw - (perRow * isz + (perRow - 1) * gap)) / 2 + c * (isz + gap);
+    Icons::badge(g, ic[i], x, y + r * (isz + gap), isz, i < lit ? col[i] : 0x2A3038);
+  }
+  y += (portrait ? 2 : 1) * (isz + gap) + 4;
+  g.setTextSize(Theme::TXT_SMALL);
+  const char *rad = "IC-705  -  QMX  -  Loop  -  Rotore az/el";
+  g.drawString(rad, (sw - g.textWidth(rad)) / 2, y);
+  // --- barra di avanzamento + fase + versione
+  int bw = portrait ? sw * 70 / 100 : sw * 44 / 100, bx = (sw - bw) / 2;
+  int by = wfY - (portrait ? 230 : 150);
+  if (by < y + 50) by = y + 50;
+  g.fillRoundRect(bx, by, bw, 14, 7, Theme::COL_PANEL2);
+  int fw = stepTot > 0 ? bw * stepNum / stepTot : 0;
+  if (fw > 0) g.fillRoundRect(bx, by, fw, 14, 7, Theme::COL_ACCENT2);
+  g.setTextSize(Theme::TXT_BODY);
+  g.setTextColor(Theme::COL_TEXT);
+  g.drawString(label, bx, by + 26);
+  g.setTextColor(Theme::COL_TEXT_DIM);
+  g.drawString(OLR_FW_VERSION, bx + bw - g.textWidth(OLR_FW_VERSION), by + 26);
+}
+
 void drawBootSplash() {
   M5.Display.setRotation((computeRotation(0) + 3) % 4);   // 04/12 (2a prova): con 2 usciva capovolto di 180
   M5.Display.fillScreen(Theme::COL_BG);
@@ -2303,14 +2386,17 @@ void drawBootSplash() {
     return;
   }
 #endif
-  M5.Display.setTextColor(Theme::COL_ACCENT, Theme::COL_BG);
-  M5.Display.setFont(&fonts::FreeMonoBold18pt7b);
-  M5.Display.drawCenterString("OLR Suite", M5.Display.width() / 2, M5.Display.height() / 2 - 40);
-  M5.Display.setFont(&fonts::FreeMonoBold12pt7b);
-  M5.Display.drawCenterString("Tab5", M5.Display.width() / 2, M5.Display.height() / 2 + 6);
-  M5.Display.setTextColor(Theme::COL_TEXT_DIM, Theme::COL_BG);
-  Theme::applyFont(M5.Display);
-  M5.Display.drawCenterString("Avvio / Starting...", M5.Display.width() / 2, M5.Display.height() / 2 + 60);   // v2.20: neutro, la lingua non e' ancora letta
+  drawSplashInto(M5.Display, 0, 0, 6, "Avvio / Starting...");   // v2.20: neutro, la lingua non e' ancora letta
+}
+
+// v2.26: passo successivo dell'avvio (dopo applyRotation(), quindi nel canvas + pushSprite).
+static void bootStep(int stepNum, const char *label) {
+#ifdef OLR_HAS_SPLASH_IMAGE
+  return;   // con l'immagine personalizzata resta quella
+#endif
+  static const int litBy[7] = {0, 2, 3, 5, 6, 7, 8};
+  drawSplashInto(canvas, litBy[stepNum > 6 ? 6 : stepNum], stepNum, 6, label);
+  canvas.pushSprite(0, 0);
 }
 
 // v2.20: scelta della lingua al PRIMO avvio (nessun file di configurazione sulla SD) -
@@ -2390,7 +2476,7 @@ void setup() {
   bool cfgFound = configLoad(config);
   M5.Display.setBrightness(config.brightness);
   g_lastActivityMs = millis();   // v2.1x: il conteggio per lo spegnimento display parte da qui, non da zero
-  applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
+  applyRotation(computeRotation(0)); // v2.26: subito nel verso giusto (config gia' letto), cosi' la schermata d'avvio non si gira a meta'
   // v2.20: lingua - al primo avvio (nessun file di config) la si chiede e si salva
   // subito il file; altrimenti vale quella salvata (default italiano).
   if (!cfgFound) {
@@ -2398,8 +2484,10 @@ void setup() {
     configSave(config);
   }
   I18n::en() = (config.lang == 1);
+  bootStep(1, T("Configurazione letta", "Configuration loaded"));   // v2.26
   radioLink.setCivAddr(config.radioCivAddr);
   setActiveRadioType(config.radioType);   // v0.90: IC-705 o QMX/RedCorner, da SD
+  bootStep(2, T("Radio", "Radio"));   // v2.26
 
   // Pairing Loop/Rotore salvato su SD (novità v0.81): solo lo stato in memoria,
   // nessun accesso WiFi/ESP-NOW qui (lo fa espnow_loop_rotor_init(), chiamato
@@ -2424,12 +2512,15 @@ void setup() {
   rotornow::azReverse() = config.rotorAzReverse;
   rotorhttp::azReverse() = config.rotorAzReverse;   // v2.09
 
+  bootStep(3, T("Loop e rotore", "Loop and rotator"));   // v2.26
   bool kbdOk = Keyboard5.begin();
   (void) kbdOk; // se assente, TextInput mostra in automatico la tastiera touch
 
   // radioLink e' appena costruito (radioMode di default, non ancora
   // collegato): radioBusy e' comunque falso qui, non serve calcolarlo.
+  bootStep(4, T("Collegamento WiFi...", "Connecting WiFi..."));   // v2.26: la fase piu' lunga
   WifiMgr::connectBestKnown(config, false);
+  bootStep(5, T("Orologio", "Clock"));   // v2.26
   clockTick();   // v1.90: avvia NTP se il WiFi e' gia' su (altrimenti lo fara' loop() appena c'e')
 
   // v2.00-RTOS (esperimento): avvia il task dedicato alla lettura touch -
@@ -2443,6 +2534,7 @@ void setup() {
   // solo M5.update() + un confronto + un xQueueSend.
   g_touchQueue = xQueueCreate(8, sizeof(TouchTapEvt));
   xTaskCreatePinnedToCore(inputPollTask, "touchPoll", 3072, nullptr, 2, &g_inputTaskHandle, 0);
+  bootStep(6, T("Pronto", "Ready"));   // v2.26: tutte le icone accese, poi loop() disegna la Home
 }
 
 // 03/12/2026: tempi per fase del giro di loop() (diagnostica del "giro schermo
