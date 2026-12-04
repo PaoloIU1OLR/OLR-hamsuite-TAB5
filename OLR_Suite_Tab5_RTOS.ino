@@ -3,7 +3,8 @@
 // v2.27 (04/12/2026): DIAGNOSTICA TEMPORANEA delle pause del waterfall IC-705 (~5 s di
 // movimento, 1-2 s fermo, senza disconnessioni): riga gialla in basso a destra nel waterfall
 // + monitor seriale (vedi diagTick() in panels/panel_spectrum.h). Corretto anche il riavvio in
-// doppio pannello quando si chiude un pannello toccando la sua icona (drawPanelInto()).
+// doppio pannello quando si chiude un pannello toccando la sua icona (drawPanelInto()) e,
+// nella schermata d.avvio, le righe del waterfall ora cadono sotto i picchi dello spettro.
 //
 // v2.26 (04/12/2026): schermata d'avvio grafica (drawSplashInto()/bootStep()): titolo, le 8
 // icone delle funzioni che si accendono una alla volta durante l'avvio, waterfall decorativo,
@@ -2325,15 +2326,17 @@ static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot,
     uint32_t c = ((r / 6) % 3 == 0) ? 0x123A63 : ((r / 6) % 3 == 1 ? 0x0F2E52 : 0x0D2845);
     g.fillRect(0, wfY + r, sw, 3, c);
   }
-  int cx = sw / 2;
-  g.fillRect(cx - sw / 50 - 10, wfY, sw / 25, wfH, 0x2D6FD6);   // segnale forte al centro
-  g.fillRect(cx - 6, wfY, 8, wfH, 0xFFB020);
-  g.fillRect(sw * 22 / 100, wfY, 8, wfH, 0x1E4A66);
-  g.fillRect(sw * 69 / 100, wfY, 12, wfH, 0x1E4A66);
-  g.fillRect(sw * 77 / 100, wfY, 6, wfH, 0x6A3C14);
-  // --- traccia dello spettro appena sopra
-  static const int8_t px[] = {0, 9, 15, 22, 24, 34, 41, 43, 44, 45, 47, 56, 65, 69, 71, 77, 78, 88, 100};
-  static const int8_t py[] = {2, 4, 3, 18, 3, 6, 2, 58, 68, 56, 4, 7, 3, 22, 5, 13, 4, 6, 3};
+  // segnali: stesse x dei picchi della traccia qui sotto (v2.27: prima non coincidevano)
+  struct Sig { uint8_t xPct; uint8_t wPx; uint32_t col; uint32_t core; };
+  static const Sig sig[] = {{22, 10, 0x1E4A66, 0}, {44, 44, 0x2D6FD6, 0xFFB020}, {69, 14, 0x1E4A66, 0}, {77, 8, 0x6A3C14, 0}};
+  for (const Sig &q : sig) {
+    int sx = sw * q.xPct / 100;
+    g.fillRect(sx - q.wPx / 2, wfY, q.wPx, wfH, q.col);
+    if (q.core) g.fillRect(sx - 4, wfY, 8, wfH, q.core);
+  }
+  // --- traccia dello spettro appena sopra (picchi a 22, 44, 69, 77 %)
+  static const int8_t px[] = {0, 9, 15, 20, 22, 24, 34, 41, 43, 44, 45, 47, 56, 65, 67, 69, 71, 75, 77, 79, 88, 100};
+  static const int8_t py[] = {2, 4, 3, 5, 18, 4, 6, 2, 30, 68, 30, 4, 7, 3, 5, 22, 5, 4, 13, 4, 6, 3};
   for (int i = 0; i + 1 < (int) sizeof(px); i++) {
     int x0 = sw * px[i] / 100, x1 = sw * px[i + 1] / 100;
     int y0 = wfY - 2 - py[i] * wfH / 140, y1 = wfY - 2 - py[i + 1] * wfH / 140;
