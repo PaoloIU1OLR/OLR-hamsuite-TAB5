@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.15
+# OLR Suite Tab5 — v2.16
 
 Suite radioamatoriale di **IU1OLR** per **M5Stack Tab5** (ESP32-P4, touch 5"
 1280×720, 32 MB PSRAM, tastiera fisica A164 opzionale). È il porting/redesign
@@ -117,6 +117,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.16** (04/12/2026) — Satellite DEMO con Dati/Vista polare/traccia; memorie Loop tutte visibili.
 - **v2.15** (04/12/2026) — Waterfall: Split, VFO A/B, A=B, altro VFO / TX in split.
 - **v2.14** (04/12/2026) — Waterfall IC-705 rifatto: più veloce, stile 705/JTDX, tocco per sintonizzare, barra radio con Modo/Filtro/Span/AGC/Preamp-ATT/NB/NR/Potenza.
 - **v2.13** (04/12/2026) — CW Assist funzionante da WiFi/microfono/USB con task dedicato, WiFi stabile nei cambi di rete, push schermo via PPA, spot POTA/SOTA filtrabili.

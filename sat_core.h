@@ -315,7 +315,12 @@ inline void refreshDemoPassEntry() {
     int slot = -1;
     for (int i = 0; i < nPasses(); i++) if (passes()[i].sat == (uint8_t)di) { slot = i; break; }
     uint32_t now = nowEpoch();
-    if (slot >= 0 && passes()[slot].los >= now) return;
+    // v2.16 fix: la posizione del DEMO (demoLook()) si calcola solo con demoTca() impostato -
+    // prima veniva impostato solo per un istante qui sotto e poi rimesso a 0, quindi "Dati
+    // satellite", "Vista polare" e la traccia del passaggio restavano sempre vuoti per il DEMO
+    // (segnalato dall'utente). Ora demoTca() segue sempre il passaggio DEMO in lista, anche
+    // quello ricaricato dalla cache su SD dopo un riavvio.
+    if (slot >= 0 && passes()[slot].los >= now) { demoTca() = (double) passes()[slot].tca; return; }
     if (slot < 0) {
         // v2.12 fix: con molti satelliti reali (l'utente ne ha 13, ciascuno
         // puo' avere piu' passaggi in 24h) passes()[] puo' riempirsi fino a
@@ -334,12 +339,10 @@ inline void refreshDemoPassEntry() {
             slot = nPasses()++;
         }
     }
-    double saveTca = demoTca();
     double aos = nowT() + 15.0;
-    demoTca() = aos + DEMO_DUR / 2.0;
+    demoTca() = aos + DEMO_DUR / 2.0;   // v2.16: resta impostato (vedi sopra)
     sgp4lite::Look La, Lm, Ll;
     demoLook(aos, La); demoLook(aos + DEMO_DUR / 2.0, Lm); demoLook(aos + DEMO_DUR, Ll);
-    demoTca() = saveTca;
     Pass &p = passes()[slot];
     memset(&p, 0, sizeof(p));
     p.sat = (uint8_t)di;
@@ -615,6 +618,14 @@ inline int passBuildView(int *idx, bool favOnly) {
 // Primo passaggio (anche basso) di un satellite da adesso: per il tracking.
 inline bool findNextPass(int si, Pass &p) {
     if (!sats()[si].hasTle || !clockSet() || !qthOk()) return false;
+    // v2.16: per il DEMO il passaggio e' quello sintetico gia' in lista (stesso AOS/LOS
+    // mostrati nel selettore), non una ricerca nel tempo sul modello simulato.
+    if (sats()[si].norad == DEMO_NORAD) {
+        refreshDemoPassEntry();
+        for (int i = 0; i < nPasses(); i++)
+            if (passes()[i].sat == (uint8_t) si) { p = passes()[i]; return p.los > 0; }
+        return false;
+    }
     double t = nowEpoch() - 1.0, prevT = t;
     bool inPass = false, first = true, done = false;
     Pass cur; memset(&cur, 0, sizeof(cur)); memset(&p, 0, sizeof(p));

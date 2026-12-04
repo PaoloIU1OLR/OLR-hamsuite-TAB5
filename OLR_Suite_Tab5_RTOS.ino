@@ -1,4 +1,10 @@
-// OLR Suite Tab5 - v2.15 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.16 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.16 (04/12/2026): (1) satellite DEMO senza "Dati satellite"/"Vista polare"/traccia -
+// demoTca() veniva rimesso a 0 subito dopo aver creato il passaggio, quindi demoLook() non
+// dava mai una posizione (sat_core.h: ora resta impostato, e findNextPass() usa il passaggio
+// DEMO gia' in lista). (2) Loop: memorie 6-7 fuori dal fondo pagina - griglia a 4 colonne
+// quando c'e' spazio e passo righe adattato all'altezza disponibile (panels/panel_loop.h).
 //
 // v2.15 (04/12/2026): barra radio del Waterfall IC-705 + SPLIT on/off (CI-V 0F), VFO A/B
 // (07 00/01), A=B (07 A0) e frequenza dell'altro VFO (25 01) - in split e' la TX, segnata

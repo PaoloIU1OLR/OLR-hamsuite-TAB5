@@ -362,17 +362,28 @@ private:
     // in draw().
     atFreqBox_ = {atBtn_.x + atBtn_.w + 16, atBtn_.y, 180, 44};
 
-    int cols = (memCard_.w - 32) / 300; if (cols < 1) cols = 1; if (cols > 4) cols = 4;
+    // v2.16 fix: "memorie 6 e 7 escono dal fondo della pagina" (segnalato dall'utente) -
+    // con 3 colonne le 8 memorie andavano su 3 righe da 64 px fissi, oltre il bordo della
+    // card. Ora si usano 4 colonne appena le celle restano larghe almeno 230 px, e il passo
+    // delle righe si adatta allo spazio che resta davvero sotto la riga "Accordo".
+    int cols = 4;
+    while (cols > 1 && (memCard_.w - 32 - (cols - 1) * 16) / cols < 230) cols--;
     int cellW = (memCard_.w - 32 - (cols - 1) * 16) / cols;
     int goW = cellW * 2 / 3;
     int svW = cellW - goW - 8;
-    int startY = atBtn_.y + atBtn_.h + 40;   // v2.12: segue la nuova posizione del bottone Accorda + riga di stato sotto, non piu' un conto fisso
+    int startY = atBtn_.y + atBtn_.h + 36;   // v2.12: segue la posizione del bottone Accorda + riga di stato sotto
+    int rows = (LOOP_MEM_N + cols - 1) / cols;
+    int availH = (memCard_.y + memCard_.h - 10) - startY;
+    int pitch = rows > 0 ? availH / rows : 64;
+    if (pitch > 64) pitch = 64;
+    if (pitch < 40) pitch = 40;
+    int btnH = pitch - 8;
     for (int i = 0; i < LOOP_MEM_N; i++) {
       int col = i % cols, row = i / cols;
       int rx = memCard_.x + 16 + col * (cellW + 16);
-      int ry = startY + row * 64;
-      memGo_[i]   = {rx, ry, goW, 52};
-      memSave_[i] = {rx + goW + 8, ry, svW, 52};
+      int ry = startY + row * pitch;
+      memGo_[i]   = {rx, ry, goW, btnH};
+      memSave_[i] = {rx + goW + 8, ry, svW, btnH};
     }
   }
 
