@@ -95,6 +95,7 @@ static const int     CIV_MAX = 64;  // alzato da 40 a 64 (v1.06): margine per i
                                      // vedi blocco SCOPE/WATERFALL piu' sotto) -
                                      // i comandi normali restano piccoli (<=12 byte)
 static volatile uint32_t g_rxFrames = 0;
+static volatile uint32_t g_serPkts = 0, g_scopeParts = 0;   // v2.27 diagnostica waterfall: pacchetti UDP CI-V e pezzi di scope ricevuti
 static const char*       g_appName = "OLR Suite Tab5";   // nome mostrato dalla radio (max 16)
 // audio
 static AudioSink         g_audioSink = nullptr;
@@ -602,6 +603,7 @@ static double civBcdToHzN(const uint8_t* bcd, int nBytes) {
 
 // f = frame CI-V completo (FE FE to from 27 00 ...FD); len = sua lunghezza.
 static void handleScopeFrame(const uint8_t* f, int len) {
+    g_scopeParts = g_scopeParts + 1;   // v2.27 diagnostica
     if (len < 9) return;                        // troppo corto per campi 1-3
     uint8_t part = f[7], total = f[8];
     bool firstPart = (part <= 1);                // alcuni modelli numerano da 00, altri da 01
@@ -673,7 +675,7 @@ static void netTask(void*) {
             while (xQueueReceive(g_txq, m, 0) == pdTRUE) serialSendCiv(m + 1, m[0]);
             int n;
             while ((n = recvT(s_ctrl.sock, rx, sizeof(rx), 0)) > 0) { s_lastCtrlRx = millis(); handleRx(s_ctrl, rx, n, false); }
-            while ((n = recvT(s_ser.sock, rx, sizeof(rx), 0)) > 0) { s_lastSerRx = millis(); handleRx(s_ser, rx, n, true); }
+            while ((n = recvT(s_ser.sock, rx, sizeof(rx), 0)) > 0) { s_lastSerRx = millis(); g_serPkts = g_serPkts + 1; handleRx(s_ser, rx, n, true); }
             if (s_aud.sock >= 0) {
                 static uint8_t arx[1600];
                 int guard = 0;
@@ -1302,6 +1304,8 @@ static bool recvCiv(uint8_t* f, uint8_t& len) {
 // questo file - nel peggiore dei casi un singolo sweep letto a meta' si
 // vede come un fotogramma col rumore, accettabile per un display dal vivo.
 static uint32_t scopeSeq() { return g_scopeSeq; }
+static uint32_t serPkts() { return g_serPkts; }        // v2.27 diagnostica
+static uint32_t scopeParts() { return g_scopeParts; }  // v2.27 diagnostica
 static int scopeData(uint8_t* out, int maxLen) {
     int n = g_scopeLen;
     if (n > maxLen) n = maxLen;

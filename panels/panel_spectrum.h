@@ -83,6 +83,7 @@ public:
 
     bool newData = false;
     if (connected && scopeOn_) newData = pollScope();
+    diagTick(newData);   // v2.27
 
     // Ridisegno solo quando serve (vedi nota v2.14 a inizio file). Il canvas
     // del pannello e' persistente: se non lo tocchiamo resta l'ultimo frame.
@@ -131,6 +132,7 @@ public:
     }
 
     drawRadioBar(canvas);
+    if (scopeOn_) drawDiag(canvas);   // v2.27
     if (popup_ != POP_NONE) drawPopup(canvas);
   }
 
@@ -923,6 +925,47 @@ private:
   // S-meter ogni giro (250 ms), piu' UNA delle altre letture a rotazione: cosi'
   // la barra resta allineata anche ai cambi fatti a mano sul 705, senza
   // intasare il CI-V (circa 8 richieste al secondo).
+  // ---- v2.27: diagnostica delle pause del waterfall (segnalate dall'utente: ~5 s di
+  // movimento e 1-2 s fermo). Ogni 2 s: sweep completi ricevuti, pausa piu' lunga tra due
+  // sweep, pacchetti CI-V arrivati dalla radio, pezzi di scope, giro piu' lungo del
+  // programma (tempo tra due chiamate a draw()). Se la pausa e' lunga ma il giro no, la
+  // radio/rete smette di mandare; se il giro e' lungo, e' il Tab5 che resta occupato.
+  // Stampato anche sul monitor seriale. Da togliere quando la causa e' trovata.
+  unsigned long dgWin0_ = 0, dgLastCall_ = 0, dgLastSweep_ = 0;
+  uint32_t dgSweeps_ = 0, dgPkt0_ = 0, dgPart0_ = 0, dgLoopMax_ = 0, dgGapMax_ = 0;
+  String dgText_;
+  void diagTick(bool newData) {
+    unsigned long now = millis();
+    if (dgLastCall_ && now - dgLastCall_ > dgLoopMax_) dgLoopMax_ = now - dgLastCall_;
+    dgLastCall_ = now;
+    if (newData) {
+      if (dgLastSweep_ && now - dgLastSweep_ > dgGapMax_) dgGapMax_ = now - dgLastSweep_;
+      dgLastSweep_ = now;
+      dgSweeps_++;
+    }
+    if (dgWin0_ == 0) { dgWin0_ = now; dgPkt0_ = icom705::serPkts(); dgPart0_ = icom705::scopeParts(); return; }
+    if (now - dgWin0_ < 2000) return;
+    float sec = (now - dgWin0_) / 1000.0f;
+    uint32_t pk = icom705::serPkts() - dgPkt0_, pa = icom705::scopeParts() - dgPart0_;
+    char b[160];
+    snprintf(b, sizeof(b), "diag  sweep/s %.1f  pausa max %lums  pacchetti/s %.0f  pezzi/s %.0f  giro max %lums",
+             dgSweeps_ / sec, (unsigned long) dgGapMax_, pk / sec, pa / sec, (unsigned long) dgLoopMax_);
+    dgText_ = b;
+    Serial.println(b);
+    dgWin0_ = now; dgPkt0_ = icom705::serPkts(); dgPart0_ = icom705::scopeParts();
+    dgSweeps_ = 0; dgLoopMax_ = 0; dgGapMax_ = 0;
+    dirty_ = true;
+  }
+  void drawDiag(M5Canvas &canvas) {
+    if (!dgText_.length()) return;
+    canvas.setTextSize(Theme::TXT_SMALL);
+    int w = canvas.textWidth(dgText_) + 12, h = canvas.fontHeight() + 6;
+    int x = wfR_.x + wfR_.w - w - 4, y = wfR_.y + wfR_.h - h - 4;
+    canvas.fillRect(x, y, w, h, 0x000000);
+    canvas.setTextColor(Theme::COL_WARN);
+    canvas.drawString(dgText_, x + 6, y + 3);
+  }
+
   unsigned long lastPollMs_ = 0;
   int pollIdx_ = 0;
   void pollRadio() {

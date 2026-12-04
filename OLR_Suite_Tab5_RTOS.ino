@@ -1,4 +1,8 @@
-// OLR Suite Tab5 - v2.26 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.27 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.27 (04/12/2026): DIAGNOSTICA TEMPORANEA delle pause del waterfall IC-705 (~5 s di
+// movimento, 1-2 s fermo, senza disconnessioni): riga gialla in basso a destra nel waterfall
+// + monitor seriale (vedi diagTick() in panels/panel_spectrum.h). Nessun'altra modifica.
 //
 // v2.26 (04/12/2026): schermata d'avvio grafica (drawSplashInto()/bootStep()): titolo, le 8
 // icone delle funzioni che si accendono una alla volta durante l'avvio, waterfall decorativo,
@@ -2304,7 +2308,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.26"
+#define OLR_FW_VERSION "v2.27"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;
