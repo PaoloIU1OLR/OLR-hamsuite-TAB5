@@ -8,12 +8,14 @@ touch/large-screen redesign of the OLR Suite QRP born on the Cardputer ADV:
 POTA/SOTA logging, DX cluster, CW, waterfall, satellites, magnetic loop and
 rotator, with the IC-705 connected over WiFi or USB.
 
-The interface is available in **English and Italian**: the language is chosen
-on first start (when no configuration file exists) and can be changed later
-in Settings → *Lingua / Language* (applies after restart).
+> 🌍 **Multilingual: English / Italiano** — the whole interface is available in
+> English and Italian. The language is chosen on first start (when no
+> configuration file exists) and can be changed later in Settings →
+> *Lingua / Language* (applies after restart).
 
 > **Quick install:** the suite is available **OTA through M5Burner**:
 > https://burner.m5stack.com/5CTM9F
+> A ready binary is also in the [`releases/`](releases/) folder (full image, flash at address 0x0).
 
 > **Videos:** YouTube channel [@iu1olr](https://www.youtube.com/@iu1olr) — on the Tab5:
 > [Loop autotune with M5Stack Tab5 and Icom 705](https://youtu.be/znwqM6CqEFM) ·

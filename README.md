@@ -2,6 +2,9 @@
 
 *English version: [README_EN.md](README_EN.md)*
 
+> 🌍 **Multilingua: Italiano / English** — l'interfaccia è disponibile in italiano e in inglese.
+> Al primo avvio si sceglie la lingua; poi si cambia in Settaggi → *Lingua / Language*.
+
 Suite radioamatoriale di **IU1OLR** per **M5Stack Tab5** (ESP32-P4, touch 5"
 1280×720, 32 MB PSRAM, tastiera fisica A164 opzionale). È il porting/redesign
 pensato per il touch e lo schermo grande della OLR Suite QRP nata sul
@@ -10,6 +13,7 @@ magnetica e rotore, con IC-705 collegato via WiFi o USB.
 
 > **Installazione rapida:** la suite è disponibile in **OTA tramite M5Burner**:
 > https://burner.m5stack.com/5CTM9F
+> Binario pronto anche nella cartella [`releases/`](releases/) (immagine completa da flashare all'indirizzo 0x0).
 
 > **Video:** canale YouTube [@iu1olr](https://www.youtube.com/@iu1olr) — sul Tab5:
 > [Autotune Loop con M5Stack Tab5 e Icom 705](https://youtu.be/znwqM6CqEFM) ·
