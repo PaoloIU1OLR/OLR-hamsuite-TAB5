@@ -1,4 +1,13 @@
-// OLR Suite Tab5 - v2.23 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.24 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.24 (04/12/2026): nuova schermata principale a 5 riquadri TOCCABILI (richiesta dell'utente):
+// Attivazione di oggi (QSO, barra verso i 10 QSO POTA, ultima ora, ultimi nominativi -> Log),
+// Radio (frequenza, modo, banda, S-meter, collegamento -> Waterfall; non collegata -> Settaggi),
+// Ora e sole (UTC, locale, alba/tramonto calcolati dal locatore, batteria con autonomia stimata),
+// Spot (sulla banda della radio se collegata -> Cluster), Prossimo satellite (-> Satelliti).
+// Griglia 3+2 in orizzontale; in verticale 2 colonne (sidebar ridotta) o 1 colonna.
+// Nessun accesso a rete/SD in piu': tutti i dati sono gia' in memoria (home_extra.h = solo
+// calcoli locali). LogPanel::homeSummary() carica il log del giorno anche senza aprire il Log.
 //
 // v2.23 (04/12/2026): tolto il pannello "Contest" (calendario WA7BNM) su richiesta dell'utente
 // ("poco utile"): via panel_contest.h, contest_core.h, contestcal.h, voce di menu e oggetto.
@@ -1478,6 +1487,7 @@
 #include "qmx.h"
 #include "radio_qmx_link.h"
 #include "espnow_loop_rotor.h"
+#include "home_extra.h"   // v2.24: alba/tramonto e stima batteria per la home (solo calcolo locale)
 #include "http_loop_rotor.h"   // v2.09: trasporto HTTP per i pannelli manuali Loop/Rotore (vedi quel file)
 #include "esp_sntp.h"   // v1.90: notifica di sincronizzazione NTP avvenuta (per salvare l'ora nell'RTC del Tab5)
 #include "freertos/FreeRTOS.h"   // v2.00-RTOS (esperimento)
@@ -1828,6 +1838,8 @@ static void inputPollTask(void *) {
   }
 }
 
+static void updateHomeInfo();               // v2.24: definita piu' sotto
+
 void handleTouch() {
   TouchTapEvt t;
   if (xQueueReceive(g_touchQueue, &t, 0) != pdTRUE) return;   // v2.00-RTOS: niente di nuovo in coda
@@ -1882,7 +1894,14 @@ void handleTouch() {
     return;
   }
 
-  if (activePanel[0] < 0 && activePanel[1] < 0) return; // home: niente da toccare
+  if (activePanel[0] < 0 && activePanel[1] < 0) {   // v2.24: home a riquadri toccabili
+    int ti = dashboard.hitTestHome(t.x, t.y);
+    if (ti >= 0) {
+      int tg = dashboard.tileTarget(ti);
+      if (tg >= 0) selectPanel(tg);
+    }
+    return;
+  }
   if (t.y < Theme::TOPBAR_H) return; // sotto la barra di stato, non sopra (v0.83, già gestita sopra)
 
   int localX = t.x - dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
@@ -1968,24 +1987,163 @@ static void clockTick() {
   }
 }
 
-// v1.90: contenuto dei due widget della home (prima "(da portare)").
-// Aggiornato una volta al secondo, solo quando la home e' visibile.
+// v2.24: Home a 5 riquadri toccabili (richiesta dell'utente, 04/12/2026): Attivazione di
+// oggi, Radio, Ora e sole, Spot, Prossimo satellite. Aggiornata una volta al secondo, solo
+// quando la home e' visibile. Tutti i dati sono gia' in memoria (nessun accesso a rete).
+static String homeBandOf(double khz) {   // stesse stringhe di ClusterPanel::bandFromFreq (spot.band)
+  if (khz >= 1810 && khz <= 2000) return "160m";
+  if (khz >= 3500 && khz <= 4000) return "80m";
+  if (khz >= 5300 && khz <= 5410) return "60m";
+  if (khz >= 7000 && khz <= 7300) return "40m";
+  if (khz >= 10100 && khz <= 10150) return "30m";
+  if (khz >= 14000 && khz <= 14350) return "20m";
+  if (khz >= 18068 && khz <= 18168) return "17m";
+  if (khz >= 21000 && khz <= 21450) return "15m";
+  if (khz >= 24890 && khz <= 24990) return "12m";
+  if (khz >= 28000 && khz <= 29700) return "10m";
+  if (khz >= 50000 && khz <= 54000) return "6m";
+  if (khz >= 144000 && khz <= 148000) return "2m";
+  if (khz >= 430000 && khz <= 440000) return "70cm";
+  return "";
+}
+static String homeFreqTxt(double hz) {
+  uint32_t h = (uint32_t) (hz + 0.5);
+  char b[24];
+  snprintf(b, sizeof(b), "%lu.%03lu.%03lu", (unsigned long) (h / 1000000), (unsigned long) (h / 1000 % 1000), (unsigned long) (h % 1000));
+  return String(b);
+}
+
 static void updateHomeInfo() {
-  String sat[Dashboard::HOME_LINES], spots[Dashboard::HOME_LINES];
-  int ns = 0, nsp = 0;
-  // v2.1x: con la cache su SD (sat_core.h::loadPassesCache(), caricata una
-  // volta all'avvio da panel_sat.h::prepare()) qui c'e' quasi sempre gia' un
-  // elenco noto da mostrare, anche subito dopo un riavvio - prima si restava
-  // sempre su "Ricerca passaggi... X%" per tutta la ricerca (segnalato
-  // dall'utente come lentissimo e ripetuto identico ad ogni avvio). Mentre la
-  // ricerca gira in background (predRunning()) si mostra SOLO la percentuale
-  // e non l'elenco - passes()/nPasses() vengono svuotati e ricostruiti un
-  // satellite alla volta da predTick() nel frattempo, mostrarli live
-  // sarebbe un elenco incompleto che cambia a scatti, non un vero "dato
-  // vecchio ma stabile". Da ferma, insieme all'elenco si vede anche da
-  // quanto e' stato calcolato (richiesto esplicitamente dall'utente:
-  // "indicando quanto e' vecchio quel dato") - il tasto "Cerca passaggi" nei
-  // pannelli Satelliti/Radar resta il modo per forzare un ricalcolo.
+  HomeTile t[5];
+  time_t nowT = time(nullptr);
+  bool clockOk = nowT > StatusBar::NTP_SANE_EPOCH;
+  struct tm u; gmtime_r(&nowT, &u);
+
+  // ---- 1) Attivazione di oggi -> Log
+  {
+    HomeTile &k = t[0];
+    k.target = PANEL_LOG;
+    int total = 0, lastHour = 0, nCalls = 0;
+    String first, last, calls[3];
+    logPanel.homeSummary(total, first, last, lastHour, calls, nCalls, 3);
+    bool act = config.logActivation && config.myPota.length();
+    if (act) {
+      k.title = String(T("Attivazione ", "Activation ")) + config.myPota;
+      k.big = String(total) + " / 10 QSO";
+      k.bar = total / 10.0f;
+      k.barCol = total >= 10 ? Theme::COL_OK : Theme::COL_WARN;
+      k.bigCol = total >= 10 ? Theme::COL_OK : Theme::COL_TEXT;
+      if (total >= 10) k.add(T("Attivazione valida!", "Activation valid!"), Theme::COL_OK);
+    } else {
+      k.title = T("QSO di oggi", "Today's QSOs");
+      k.big = String(total) + " QSO";
+    }
+    if (total > 0) {
+      k.add(String(T("Ultima ora: ", "Last hour: ")) + lastHour + " QSO", Theme::COL_TEXT);
+      if (first.length() == 4)
+        k.add(String(T("In aria dalle ", "On air since ")) + first.substring(0, 2) + ":" + first.substring(2) + " UTC");
+      String c;
+      for (int i = 0; i < nCalls; i++) { if (i) c += "  "; c += calls[i]; }
+      k.add(String(T("Ultimi: ", "Last: ")) + c, Theme::COL_ACCENT);
+    } else {
+      k.add(T("Nessun QSO ancora - tocca per il Log", "No QSOs yet - tap for the Log"));
+    }
+  }
+
+  // ---- 2) Radio -> Waterfall della radio attiva (o Settaggi se non collegata)
+  RadioLink *rl = activeRadioLink();
+  double radioHz = (rl && rl->isConnected()) ? rl->frequencyHz() : 0;
+  {
+    HomeTile &k = t[1];
+    k.title = "Radio";
+    if (rl && rl->isConnected()) {
+      k.target = (config.radioType == 0) ? PANEL_SPECTRUM705 : PANEL_SPECTRUM_QMX;
+      k.title = String(config.radioType == 0 ? "IC-705" : (config.radioType == 1 ? "QMX" : "RedCorner")) + "  (" + rl->transportName() + ")";
+      k.big = radioHz > 0 ? homeFreqTxt(radioHz) : String("---.---.---");
+      k.bigCol = Theme::COL_ACCENT;
+      String band = homeBandOf(radioHz / 1000.0);
+      String m = rl->modeName();
+      k.add(String(T("Modo: ", "Mode: ")) + (m.length() ? m : String("?")) + (band.length() ? String(String("   ") + band) : String("")), Theme::COL_TEXT);
+      if (config.radioType == 0) {
+        int sm = radioLink.sMeterRaw();
+        if (sm >= 0) {
+          String sTxt = sm <= 120 ? String("S") + (sm * 9 / 120) : String("S9+") + ((sm - 120) * 60 / 121);
+          k.add(String("S-meter: ") + sTxt, Theme::COL_OK);
+        }
+      }
+      k.add(T("Tocca per il Waterfall", "Tap for the Waterfall"));
+    } else {
+      k.target = PANEL_SETTINGS;
+      k.big = "---";
+      k.bigCol = Theme::COL_TEXT_DIM;
+      k.add(T("Radio non collegata", "Radio not connected"), Theme::COL_WARN);
+      k.add(T("Tocca per Settaggi > Radio", "Tap for Settings > Radio"));
+    }
+  }
+
+  // ---- 3) Ora e sole (non toccabile)
+  double lat = 0, lon = 0;
+  bool locOk = satcore::locToLatLon(config.locator.c_str(), lat, lon);
+  double riseH = -1, setH = -1;
+  bool sunOk = clockOk && locOk && sunTimes(u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, lat, lon, riseH, setH);
+  {
+    HomeTile &k = t[2];
+    k.title = T("Ora e sole", "Time and sun");
+    char b[24];
+    if (clockOk) { snprintf(b, sizeof(b), "%02d:%02d:%02d UTC", u.tm_hour, u.tm_min, u.tm_sec); k.big = b; }
+    else { k.big = "--:--:--"; k.bigCol = Theme::COL_TEXT_DIM; }
+    if (clockOk) {
+      time_t lt = nowT + (time_t) config.utcOffsetMin * 60;
+      struct tm l; gmtime_r(&lt, &l);
+      snprintf(b, sizeof(b), "%02d:%02d  %02d/%02d/%04d", l.tm_hour, l.tm_min, l.tm_mday, l.tm_mon + 1, l.tm_year + 1900);
+      k.add(String(T("Locale ", "Local ")) + b, Theme::COL_TEXT);
+    }
+    if (sunOk) {
+      double off = config.utcOffsetMin / 60.0;
+      k.add(String(T("Alba ", "Sunrise ")) + fmtHourMin(fmod(riseH + off + 24.0, 24.0)) + T("   Tramonto ", "   Sunset ") +
+                fmtHourMin(fmod(setH + off + 24.0, 24.0)) + T(" (loc.)", " (loc.)"),
+            Theme::COL_WARN);
+    } else if (!locOk) {
+      k.add(T("Alba/tramonto: imposta il locatore", "Sunrise/sunset: set the locator"));
+    }
+    int lvl = M5.Power.getBatteryLevel();
+    bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+    int left = batt::minutesLeft(lvl, chg);
+    if (lvl >= 0) {
+      String bt = String(T("Batteria ", "Battery ")) + lvl + "%";
+      if (chg) bt += T("  (in carica)", "  (charging)");
+      else if (left >= 0) bt += String(T("  ~", "  ~")) + (left / 60) + "h" + (left % 60 < 10 ? "0" : "") + (left % 60) + T(" rimaste", " left");
+      k.add(bt, lvl <= 20 && !chg ? Theme::COL_ERR : Theme::COL_TEXT_DIM);
+    }
+  }
+
+  // ---- 4) Spot -> Cluster (sulla banda della radio, se collegata)
+  {
+    HomeTile &k = t[3];
+    k.target = 1;   // Cluster/POTA-SOTA
+    String band = homeBandOf(radioHz / 1000.0);
+    k.title = band.length() ? String(String(T("Spot ", "Spots ")) + band + T(" (banda radio)", " (radio band)")) : String(T("Ultimi spot", "Latest spots"));
+    const auto &sp = clusterPanel.spots();
+    for (size_t i = 0; i < sp.size() && k.n < HomeTile::MAXL; i++) {
+      const ClusterSpot &c = sp[i];
+      if (!spotViewVisible(c)) continue;   // filtro spot POTA/SOTA (vedi panel_cluster.h)
+      if (band.length() && c.band != band) continue;
+      String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
+      k.add(c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag,
+            c.isPota ? Theme::COL_OK : (c.isSota ? Theme::COL_WARN : Theme::COL_TEXT));
+    }
+    if (k.n == 0) k.add(sp.empty() ? T("Nessuno spot (Cluster non collegato?)", "No spots (Cluster not connected?)")
+                                   : T("Nessuno spot con questi filtri", "No spots with these filters"));
+  }
+
+  // ---- 5) Prossimo satellite -> Satelliti
+  {
+    HomeTile &k = t[4];
+    k.target = PANEL_SAT;
+    k.title = T("Prossimo satellite", "Next satellite");
+    static const int kSatLines = HomeTile::MAXL;
+    String sat[kSatLines];
+    int ns = 0;
   if (!satcore::clockSet()) {
     sat[ns++] = T("Orologio non sincronizzato", "Clock not synchronized");
   } else if (satcore::predRunning()) {
@@ -2003,7 +2161,7 @@ static void updateHomeInfo() {
     }
     int before = ns;
     uint32_t now = satcore::nowEpoch();
-    for (int i = 0; i < n && ns < Dashboard::HOME_LINES; i++) {
+    for (int i = 0; i < n && ns < kSatLines; i++) {
       const satcore::Pass &p = satcore::passes()[idx[i]];
       const satcore::Sat &s = satcore::sats()[p.sat];
       long toAos = (long) p.aos - (long) now;
@@ -2015,16 +2173,10 @@ static void updateHomeInfo() {
     }
     if (ns == before) sat[ns++] = satcore::qthOk() ? T("Nessun passaggio (apri Satelliti)", "No passes (open Satellites)") : T("Locatore non impostato (Settaggi)", "Locator not set (Settings)");
   }
-  const auto &sp = clusterPanel.spots();
-  for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {
-    const ClusterSpot &c = sp[i];
-    if (!spotViewVisible(c)) continue;   // 04/12/2026: filtro spot POTA/SOTA (vedi panel_cluster.h)
-    String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
-    spots[nsp++] = c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag;
+    for (int i = 0; i < ns; i++) k.add(sat[i], i == 0 ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
   }
-  if (nsp == 0) spots[nsp++] = (spotViewMode() == 0 || sp.empty()) ? T("Nessuno spot (Cluster non collegato?)", "No spots (Cluster not connected?)")
-                                                                    : T("Nessuno spot (filtro attivo: pannello Waterfall)", "No spots (filter active: Waterfall panel)");
-  dashboard.setHomeInfo(sat, ns, spots, nsp);
+
+  dashboard.setHomeTiles(t, 5);
 }
 
 // v1.90: canvas dei pannelli tenuti in vita tra un frame e l'altro. Prima
@@ -2445,6 +2597,9 @@ void loop() {
   if (activePanel[0] < 0 && activePanel[1] < 0) {   // v1.90: home visibile -> aggiorna i widget (1 volta/s)
     static unsigned long lastHomeMs = 0;
     if (millis() - lastHomeMs > 1000) { lastHomeMs = millis(); updateHomeInfo(); }
+    // v2.24: S-meter del 705 per il riquadro Radio (2 letture/s, solo con la home visibile)
+    static unsigned long lastSmMs = 0;
+    if (config.radioType == 0 && radioLink.isConnected() && millis() - lastSmMs > 500) { lastSmMs = millis(); radioLink.requestSMeter(); }
   }
 
   // v2.1x: con il display spento si salta l'intera composizione/disegno del

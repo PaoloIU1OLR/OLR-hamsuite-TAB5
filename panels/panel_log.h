@@ -69,7 +69,32 @@ public:
 
   const char *name() const override { return "Light QRP Log"; }
 
-  void onEnter() override {
+  // v2.24: riepilogo della giornata per il riquadro "Attivazione" della Home - carica il file
+  // ADIF del giorno anche se il Log non e' mai stato aperto (stessa regola di onEnter()).
+  // total = QSO di oggi; firstHHMM/lastHHMM = orari UTC del primo/ultimo; lastHour = QSO negli
+  // ultimi 60 minuti; lastCalls = ultimi nominativi (piu' recente per primo).
+  void homeSummary(int &total, String &firstHHMM, String &lastHHMM, int &lastHour, String *lastCalls, int &nCalls, int maxCalls) {
+    ensureLoaded();
+    total = (int) entries_.size();
+    firstHHMM = total ? entries_.front().timeUtc : String("");
+    lastHHMM = total ? entries_.back().timeUtc : String("");
+    nCalls = 0;
+    for (int i = total - 1; i >= 0 && nCalls < maxCalls; i--) lastCalls[nCalls++] = entries_[(size_t) i].call;
+    lastHour = 0;
+    time_t now = time(nullptr);
+    struct tm t; gmtime_r(&now, &t);
+    int nowMin = t.tm_hour * 60 + t.tm_min;
+    for (auto &e : entries_) {
+      if (e.timeUtc.length() < 4) continue;
+      int m = e.timeUtc.substring(0, 2).toInt() * 60 + e.timeUtc.substring(2, 4).toInt();
+      int d = nowMin - m;
+      if (d >= 0 && d < 60) lastHour++;
+    }
+  }
+
+  void onEnter() override { ensureLoaded(); }
+
+  void ensureLoaded() {
     // v1.90: si ricarica anche se nel frattempo e' cambiato il giorno UTC o
     // l'orologio si e' sincronizzato (prima: caricato una sola volta, quindi
     // se il Log veniva aperto prima dell'NTP restava agganciato a

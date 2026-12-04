@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.23
+# OLR Suite Tab5 — v2.24
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -30,7 +30,7 @@ un task FreeRTOS dedicato, decoder CW in un task proprio. Il vecchio fork
 
 | Voce menu | Cosa fa |
 |---|---|
-| **Home** | Barra di stato (UTC/locale, WiFi, CAT, batteria), widget "Prossimo satellite" e "Ultimi spot" sempre aggiornati in sottofondo |
+| **Home** | 5 riquadri toccabili: **Attivazione di oggi** (QSO, barra verso i 10 QSO POTA, ultimi nominativi → Log), **Radio** (frequenza, modo, S-meter → Waterfall), **Ora e sole** (UTC/locale, alba/tramonto dal locatore, batteria con autonomia stimata), **Spot** sulla banda della radio (→ Cluster), **Prossimo satellite** (→ Satelliti) |
 | **Light QRP Log** | Log veloce per attivazioni: nominativo grande con dupe-check, RST in pile-up (Invio: Nominativo → RST TX → RST RX → salva), modo a bottoni (letto dal 705 se collegato), frequenza → banda automatica, attivazione POTA/SOTA mia o del corrispondente, lookup **QRZ.com** automatico, modo Contest (scambio + progressivo), correzione/cancellazione QSO, ADIF su SD + backup |
 | **Cluster / POTA-SOTA** | Telnet DX cluster (riconnessione automatica, `sh/dx 30`) + spot **POTA/SOTA dalle API** pubbliche nella stessa lista (refresh 10 min); filtri banda/modo/solo POTA-SOTA; **Vai in QRG** imposta frequenza e modo da bandplan; lista scorrevole |
 | **CW** | **Trainer** (Caratteri, Gruppi da 5, Nominativi, Koch; Farnsworth, volume, caratteri custom), **Assist** (decoder CW da WiFi 705 / microfono Tab5 / USB, evidenzia nominativi, macro di risposta trasmesse dalla radio via CI-V 0x17, testo libero), **TX paddle** (keyer iambic A/B su Grove, solo allenamento locale: Libero, Esercizio, Frase, QSO simulato), Impostazioni |
@@ -123,6 +123,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.24** (04/12/2026) — Nuova schermata principale a 5 riquadri toccabili (anche in verticale).
 - **v2.23** (04/12/2026) — Tolto il pannello Contest (calendario WA7BNM). Il modo Contest del Log resta.
 - **v2.22** (04/12/2026) — **Tracking col rotore via WiFi**: dal pannello Satelliti il passaggio completo viene inviato al rotore (/api/passload), con scambio automatico del WiFi radio ↔ rotore.
 - **v2.21** (04/12/2026) — Traduzione inglese completata: CW, Cluster, Satelliti, Radar, Loop, Rotore, Contest, QMX.

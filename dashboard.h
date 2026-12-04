@@ -24,6 +24,23 @@
 #include <ctype.h>   // v1.99: toupper() per shortLabel()
 #include "theme.h"
 
+// v2.24: un riquadro della Home (6 in tutto). Il contenuto lo prepara il .ino (updateHomeInfo()),
+// qui solo disegno e tocco. target = pannello da aprire toccandolo (indice in panels[]),
+// -1 = non toccabile, -2 = azione speciale gestita dal .ino (es. aggiorna propagazione).
+struct HomeTile {
+  static constexpr int MAXL = 6;
+  String title;
+  String big;                      // riga grande (frequenza, ora, "7 / 10 QSO"...), vuota = nessuna
+  uint32_t bigCol = 0xE8EEF2;
+  float bar = -1;                  // 0..1 = barra di avanzamento sotto la riga grande, <0 = nessuna
+  uint32_t barCol = 0x4FE080;
+  String lines[MAXL];
+  uint32_t lineCol[MAXL] = {};
+  int n = 0;
+  int target = -1;
+  void add(const String &s, uint32_t c = 0x7E8A93) { if (n < MAXL) { lines[n] = s; lineCol[n] = c; n++; } }
+};
+
 struct SidebarItem {
   const char *label;
   int panelIndex;
@@ -134,25 +151,42 @@ public:
     // v1.90: i due widget non sono piu' segnaposto "(da portare)" - il
     // contenuto lo prepara il .ino (homeSat_/homeSpots_, vedi setHomeInfo()),
     // che ha accesso a satcore:: e alla lista spot del Cluster; qui solo disegno.
+    // v2.24: Home a riquadri toccabili (5: 3+2 in orizzontale; in verticale 2 colonne o 1).
     if (selA < 0 && selB < 0) {
-      int areaW = sw - sbw - 40;
-      bool stacked = areaW < 760;   // schermo in verticale: uno sotto l'altro
-      int colW = stacked ? areaW : (areaW - 10) / 2;
-      int x1 = sbw + 20, y1 = top + 20;
-      int x2 = stacked ? x1 : x1 + colW + 10, y2 = stacked ? y1 + 250 : y1;
-      drawWidget(canvas, x1, y1, colW, 230, T("Prossimo satellite", "Next satellite"), homeSat_, homeSatCount_);
-      drawWidget(canvas, x2, y2, colW, 230, T("Ultimi spot Cluster/POTA", "Latest Cluster/POTA spots"), homeSpots_, homeSpotCount_);
+      const int G = 14;
+      int ax = sbw + G, ay = top + G, aw = sw - sbw - 2 * G, ah = sh - top - 2 * G;
+      // 3 colonne in orizzontale; in verticale 2 colonne se c'e' spazio (sidebar ridotta),
+      // altrimenti una colonna sola da 6 riquadri (richiesta utente: impaginazione verticale).
+      int cols = (aw >= 760) ? 3 : (aw >= 560 ? 2 : 1);
+      int n = tileCount_ > 0 ? tileCount_ : 1;
+      int rows = (n + cols - 1) / cols;
+      int th = (ah - (rows - 1) * G) / rows;
+      for (int i = 0; i < n; i++) {
+        int c = i % cols, r = i / cols;
+        int inRow = (n - r * cols) < cols ? (n - r * cols) : cols;   // l'ultima fila incompleta si allarga
+        int tw = (aw - (inRow - 1) * G) / inRow;
+        tileX_[i] = ax + c * (tw + G); tileY_[i] = ay + r * (th + G); tileW_[i] = tw; tileH_ = th;
+        drawTile(canvas, tiles_[i], tileX_[i], tileY_[i], tw, th);
+      }
+      homeLaidOut_ = true;
+    } else {
+      homeLaidOut_ = false;
     }
   }
 
-  // v1.90: righe dei due widget della home (max HOME_LINES ciascuno).
-  static constexpr int HOME_LINES = 6;
-  void setHomeInfo(const String *sat, int satCount, const String *spots, int spotCount) {
-    homeSatCount_ = satCount < HOME_LINES ? satCount : HOME_LINES;
-    homeSpotCount_ = spotCount < HOME_LINES ? spotCount : HOME_LINES;
-    for (int i = 0; i < homeSatCount_; i++) homeSat_[i] = sat[i];
-    for (int i = 0; i < homeSpotCount_; i++) homeSpots_[i] = spots[i];
+  static constexpr int HOME_TILES = 6;
+  void setHomeTiles(const HomeTile *t, int n) {
+    tileCount_ = n < HOME_TILES ? n : HOME_TILES;
+    for (int i = 0; i < HOME_TILES; i++) tiles_[i] = (i < tileCount_) ? t[i] : HomeTile();
   }
+  // Indice del riquadro toccato (coordinate schermo), -1 se nessuno.
+  int hitTestHome(int x, int y) const {
+    if (!homeLaidOut_) return -1;
+    for (int i = 0; i < tileCount_; i++)
+      if (x >= tileX_[i] && x < tileX_[i] + tileW_[i] && y >= tileY_[i] && y < tileY_[i] + tileH_) return i;
+    return -1;
+  }
+  int tileTarget(int i) const { return (i >= 0 && i < HOME_TILES) ? tiles_[i].target : -1; }
 
   void setSplitMode(bool on) { splitMode_ = on; }
   bool splitMode() const { return splitMode_; }
@@ -191,8 +225,44 @@ public:
 private:
   bool splitMode_ = false;
   bool collapsed_ = false;   // v1.99
-  String homeSat_[HOME_LINES], homeSpots_[HOME_LINES];
-  int homeSatCount_ = 0, homeSpotCount_ = 0;
+  HomeTile tiles_[6];
+  int tileX_[6] = {}, tileY_[6] = {}, tileW_[6] = {}, tileH_ = 0, tileCount_ = 0;
+  bool homeLaidOut_ = false;
+
+  void drawTile(M5Canvas &canvas, const HomeTile &t, int x, int y, int w, int h) {
+    canvas.fillRoundRect(x, y, w, h, 12, Theme::COL_PANEL_BG);
+    canvas.drawRoundRect(x, y, w, h, 12, t.target != -1 ? Theme::COL_BORDER : Theme::COL_PANEL_BG);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.setTextColor(Theme::COL_ACCENT2);
+    Theme::drawFit(canvas, t.title, x + 16, y + 12, w - 50);
+    if (t.target != -1) {   // segno ">" = riquadro toccabile
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.drawString(">", x + w - 24, y + 12);
+    }
+    int cy = y + (h < 230 ? 34 : 40);
+    if (t.big.length()) {
+      float sz = (h < 230) ? Theme::TXT_FIELD : Theme::TXT_HUGE;   // riquadri bassi (verticale a 1 colonna): testo grande ridotto
+      canvas.setTextSize(sz);
+      while (canvas.textWidth(t.big) > w - 32 && sz > 1.0f) { sz -= 0.2f; canvas.setTextSize(sz); }
+      canvas.setTextColor(t.bigCol);
+      canvas.drawString(t.big, x + 16, cy);
+      cy += canvas.fontHeight() + 8;
+    }
+    if (t.bar >= 0) {
+      float b = t.bar > 1 ? 1 : t.bar;
+      canvas.fillRoundRect(x + 16, cy, w - 32, 12, 6, Theme::COL_PANEL2);
+      if (b > 0) canvas.fillRoundRect(x + 16, cy, (int) ((w - 32) * b), 12, 6, t.barCol);
+      cy += 22;
+    }
+    canvas.setTextSize(Theme::TXT_SMALL);
+    int lh = canvas.fontHeight() + 6;
+    for (int i = 0; i < t.n; i++) {
+      if (cy + lh > y + h - 6) break;
+      canvas.setTextColor(t.lineCol[i]);
+      Theme::drawFit(canvas, t.lines[i], x + 16, cy, w - 32);
+      cy += lh;
+    }
+  }
 
   static constexpr int kToggleH = 40;   // v1.99: altezza della maniglia apri/chiudi
 
@@ -228,22 +298,5 @@ private:
     return s;
   }
 
-  void drawWidget(M5Canvas &canvas, int x, int y, int w, int h, const char *title, const String *lines, int n) {
-    canvas.fillRoundRect(x, y, w, h, 12, Theme::COL_PANEL_BG);
-    canvas.drawRoundRect(x, y, w, h, 12, Theme::COL_BORDER);
-    canvas.setTextColor(Theme::COL_ACCENT2);
-    canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(title, x + 20, y + 16);
-    if (n <= 0) {
-      canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString(T("(nessun dato)", "(no data)"), x + 20, y + 52);
-      return;
-    }
-    // prima riga in evidenza, le altre normali
-    for (int i = 0; i < n; i++) {
-      canvas.setTextColor(i == 0 ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
-      canvas.setTextSize(i == 0 ? Theme::TXT_BODY : Theme::TXT_SMALL);
-      Theme::drawFit(canvas, lines[i], x + 20, y + 52 + (i == 0 ? 0 : 14 + i * 26), w - 40);
-    }
-  }
+
 };

@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.23
+# OLR Suite Tab5 — v2.24
 
 *Versione italiana: [README.md](README.md)*
 
@@ -32,7 +32,7 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 
 | Menu item | What it does |
 |---|---|
-| **Home** | Status bar (UTC/local time, WiFi, CAT, battery), "Next satellite" and "Latest spots" widgets updated in the background |
+| **Home** | 5 tappable tiles: **Today's activation** (QSOs, progress to the 10 POTA QSOs, last calls → Log), **Radio** (frequency, mode, S-meter → Waterfall), **Time and sun** (UTC/local, sunrise/sunset from the locator, battery with estimated runtime), **Spots** on the radio's band (→ Cluster), **Next satellite** (→ Satellites) |
 | **Light QRP Log** | Fast logging for activations: big callsign field with dupe check, pile-up flow (Enter: Callsign → RST TX → RST RX → save), mode buttons (read from the 705 when connected), frequency → band, my POTA/SOTA activation or the worked station's reference, automatic **QRZ.com** lookup, Contest mode (exchange + serial), edit/delete QSOs, ADIF on SD + backup |
 | **Cluster / POTA-SOTA** | Telnet DX cluster (auto reconnect, `sh/dx 30`) + **POTA/SOTA spots from the public APIs** in the same list (10 min refresh); band/mode/POTA-SOTA filters; **Go to QRG** sets frequency and mode from the band plan; scrollable list |
 | **CW** | **Trainer** (Characters, 5-groups, Callsigns, Koch; Farnsworth, volume, custom characters), **Assist** (CW decoder from 705 WiFi / Tab5 microphone / USB, callsign highlighting, reply macros sent by the radio via CI-V 0x17, free text), **TX paddle** (iambic A/B keyer on Grove, local practice only: Free, Exercise, Phrase, simulated QSO), Settings |
@@ -123,6 +123,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.24** (04/12/2026) — New home screen with 5 tappable tiles (portrait too).
 - **v2.23** (04/12/2026) — Contest panel (WA7BNM calendar) removed. The Log's Contest mode stays.
 - **v2.22** (04/12/2026) — **Rotator tracking over WiFi**: from the Satellites panel the full pass is sent to the rotator (/api/passload), with automatic WiFi switching radio ↔ rotator.
 - **v2.21** (04/12/2026) — English translation completed: CW, Cluster, Satellites, Radar, Loop, Rotator, Contest, QMX.
