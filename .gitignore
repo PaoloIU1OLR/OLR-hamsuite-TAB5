@@ -8,3 +8,7 @@ build/
 # Sono backup locali, non sorgenti - niente da versionare qui, il git log
 # stesso e' già lo storico delle versioni.
 _versions/
+
+# Binari pronti da flashare/M5Burner: unica eccezione a *.bin
+!releases/
+!releases/*.bin
