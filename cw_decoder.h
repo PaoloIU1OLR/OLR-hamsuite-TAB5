@@ -502,4 +502,91 @@ private:
     }
 };
 
+// 03/12/2026: PORTATO dal Cardputer (cwdecoder.h v2.8) per la Demo di CW Assist.
+// ---------------------------------------------------------------------------
+//  Generatore di CW di prova (per la modalita' demo e per le prove sul PC)
+//  Il testo si trasforma in un elenco di tratti (tono / silenzio, in ms) e si ripete.
+// ---------------------------------------------------------------------------
+struct Synth {
+    float fs = 8000, hz = 600, wpm = 20, eff = 20, amp = 8000, noiseAmp = 1500, jitter = 0;
+    float qsbDepth = 0, qsbHz = 0.2f;            // evanescenza: profondita' 0..1 e frequenza
+    float wordUnits = 7;                         // pausa tra parole (7 = standard, a mano spesso 5)
+    float letterUnits = 3;                       // pausa tra caratteri (3 = standard, a mano spesso di piu')
+    static const int NEV = 1600;
+    uint16_t evMs[NEV];
+    uint8_t evOn[NEV];
+    int nEv = 0, ev = 0;
+    uint32_t passes = 0;   // 03/12/2026 (Tab5): giri completi del testo, per fermare la Demo dopo uno
+    int remain = 0;
+    float ph = 0, gain = 0, qph = 0;
+    uint32_t rnd = 12345;
+
+    float frand() { rnd = rnd * 1664525u + 1013904223u; return ((rnd >> 8) & 0xFFFF) / 65535.0f; }
+    float grand() { float s = 0; for (int i = 0; i < 6; i++) s += frand(); return (s - 3.0f) * 1.41f; }
+
+    void add(float units, bool on, bool space) {
+        if (nEv >= NEV) return;
+        float d = 1200.0f / wpm;
+        if (space && eff < wpm) d = (60000.0f / eff - 31.0f * d) / 19.0f;    // Farnsworth
+        float ms = units * d;
+        if (jitter > 0) ms *= 1.0f + jitter * grand();
+        if (ms < 5) ms = 5;
+        if (ms > 60000) ms = 60000;
+        evMs[nEv] = (uint16_t)ms;
+        evOn[nEv] = on;
+        nEv++;
+    }
+
+    void set(const char* t) {
+        // 03/12/2026 (Tab5): ev parte da -1 - prima il primo tratto (la prima
+        // linea della "C" di CQ) veniva saltato e la demo iniziava con "Q CQ".
+        nEv = 0; ev = -1; remain = 0; passes = 0;
+        add(14, false, true);   // 03/12/2026 (Tab5): breve silenzio iniziale, il decoder stima il rumore prima della prima lettera
+        for (const char* p = t; *p; p++) {
+            if (*p == ' ') { add(wordUnits - letterUnits, false, true); continue; }   // 3 gia' messi + 4 = 7
+            if (*p == '|') { add(60, false, true); continue; }    // pausa lunga (cambio di passaggio)
+            const char* c = morseOf(*p);
+            if (!c) continue;
+            for (int i = 0; c[i]; i++) {
+                add(c[i] == '.' ? 1 : 3, true, false);
+                add(1, false, false);
+            }
+            add(letterUnits - 1, false, true);                     // 1 + 2 = 3 tra caratteri
+        }
+        add(14, false, true);                                      // pausa prima di ripetere
+    }
+
+    void render(int16_t* out, int n) {
+        float dphi = 2.0f * PI_F * hz / fs;
+        float ramp = 1.0f / (0.005f * fs);                         // fronti di 5 ms
+        bool on = false;
+        for (int i = 0; i < n; i++) {
+            if (nEv == 0) { out[i] = (int16_t)(noiseAmp * grand()); continue; }
+            while (remain <= 0) {
+                ev = ev + 1;
+                if (ev >= nEv) { ev = 0; passes++; }
+                remain = (int)(evMs[ev] * fs / 1000.0f);
+            }
+            on = evOn[ev];
+            remain--;
+            if (on) { gain += ramp; if (gain > 1) gain = 1; }
+            else { gain -= ramp; if (gain < 0) gain = 0; }
+            ph += dphi;
+            if (ph > 2 * PI_F) ph -= 2 * PI_F;
+            float g = 0.5f - 0.5f * cosf(PI_F * gain);
+            float a = amp;
+            if (qsbDepth > 0) {
+                qph += 2.0f * PI_F * qsbHz / fs;
+                if (qph > 2 * PI_F) qph -= 2 * PI_F;
+                a *= 1.0f - qsbDepth * (0.5f + 0.5f * sinf(qph));
+            }
+            float v = a * g * sinf(ph) + noiseAmp * grand();
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            out[i] = (int16_t)v;
+        }
+    }
+};
+
+
 } // namespace cwdec

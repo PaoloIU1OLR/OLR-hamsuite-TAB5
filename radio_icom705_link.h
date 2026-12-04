@@ -145,6 +145,15 @@ public:
         // f[6] = filtro (non serve al Log, si ignora).
         const char *name = civModeToName(f[5]);
         if (name[0]) modeName_ = name;
+        modeCode_ = f[5];   // 03/12/2026: codice grezzo per CW Assist (CW=03, CW-R=07)
+        gotAnyFrame_ = true;
+      } else if (len >= 9 && f[4] == 0x14 && f[5] == 0x09) {
+        // 03/12/2026 (CW Assist): pitch CW della radio (0x14 0x09, 0000-0255
+        // BCD -> 300..900 Hz) - PORTATO da civParse() di cwassist.h
+        // (Cardputer): il decoder cerca il tono vicino a questo valore.
+        int lv = bcdMeter(&f[6]);
+        int hz = 300 + (lv * 600 + 127) / 255;
+        cwPitchHz_ = (hz + 2) / 5 * 5;
         gotAnyFrame_ = true;
       } else if (len >= 8 && f[4] == 0x16 && f[5] == 0x47) {
         // v2.1x: risposta/eco del break-in (0x16 0x47), sia alla query fatta
@@ -279,6 +288,16 @@ public:
     uint8_t frame[6] = {0xFE, 0xFE, civAddr_, myAddr_, 0x04, 0xFD};
     return icom705::sendCiv(frame, sizeof(frame));
   }
+
+  // 03/12/2026 (CW Assist): pitch CW della radio e codice modo grezzo,
+  // come sul Cardputer (radioPitch/radioMode in cwassist.h).
+  bool requestCwPitch() { uint8_t s = 0x09; return sendRawCiv(0x14, &s, 1); }
+  int cwPitchHz() const { return cwPitchHz_; }   // 0 = non ancora letto
+  int modeCode() const { return modeCode_; }     // -1 = non ancora letto
+  bool modeIsCw() const { return modeCode_ == 0x03 || modeCode_ == 0x07; }
+  // diagnostica audio di rete (sessione UDP audio, porta data dalla radio - di solito 50003)
+  bool netAudioReady() const { return icom705::audioReady(); }
+  uint32_t netAudioPackets() const { return icom705::g_audPkts; }
 
   // v2.1x: codice modo CI-V (usato sia nelle risposte 0x04 sia nei broadcast
   // 0x01) -> nome mostrato nel Log. 0x02=AM e 0x07=CW-R dedotti dalla
@@ -562,6 +581,8 @@ private:
   double freqHz_ = 0;
   String modeName_;   // v2.1x: vedi modeName()/civModeToName()
   int cwBkin_ = -1;   // v2.1x: ultimo stato break-in letto (0x16 0x47), -1 = non ancora letto
+  int cwPitchHz_ = 0; // 03/12/2026: pitch CW (0x14 0x09)
+  int modeCode_ = -1; // 03/12/2026: codice modo CI-V grezzo
 
   // v2.11 (Accordatore Loop): meter ROS, PTT, livello di potenza.
   int swrRaw_ = 0; bool swrValid_ = false; unsigned long swrMs_ = 0;

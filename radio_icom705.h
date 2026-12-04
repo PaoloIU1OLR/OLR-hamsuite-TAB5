@@ -354,9 +354,11 @@ static bool doConnect() {
     g_state = ST_WIFI;
     if (WiFi.status() != WL_CONNECTED || (g_cfg.mode == MODE_AP && WiFi.SSID() != String(g_cfg.ssid))) {
         if (g_cfg.mode == MODE_NET) { fail(E_WIFI); return false; }      // nel modo rete il WiFi lo apre il programma
-        WiFi.disconnect(true);
-        vTaskDelay(pdMS_TO_TICKS(100));
+        // 04/12/2026: mai spegnere la radio WiFi (wifioff=true) per riaccenderla subito:
+        // su Tab5 passa dal coprocessore C6 via SDIO e puo' mandare in reboot.
         WiFi.mode(WIFI_STA);
+        WiFi.disconnect(false);
+        vTaskDelay(pdMS_TO_TICKS(300));
         WiFi.begin(g_cfg.ssid, g_cfg.wpass);
         uint32_t t0 = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000 && !g_stop) vTaskDelay(pdMS_TO_TICKS(100));
@@ -699,7 +701,9 @@ static void netTask(void*) {
         teardown(false);
     }
     if (g_stop) { g_state = ST_IDLE; g_err = E_NONE; }
-    if (g_cfg.mode == MODE_AP) { WiFi.disconnect(true); WiFi.mode(WIFI_OFF); }
+    // 04/12/2026: niente WIFI_OFF (reboot su Tab5, vedi doConnect()); si stacca solo la rete,
+    // WifiMgr riaggancia la rete di casa dopo il periodo di quiete (vedi .ino).
+    if (g_cfg.mode == MODE_AP) { WiFi.disconnect(false); }
     g_task = nullptr;
     vTaskDelete(nullptr);
 }

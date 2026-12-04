@@ -1,10 +1,30 @@
-# OLR Suite Tab5 — v1.94
+# OLR Suite Tab5 — v2.13
 
 Porting/redesign della OLR Suite QRP (nata per il Cardputer ADV) sul
 **M5Stack Tab5** (ESP32-P4, schermo touch 5" 1280×720, 32MB PSRAM, tastiera
 fisica A164 via I2C). Il Tab5 non e' ancora arrivato (previsto ~10 giorni
 dal 20/11/2026): tutto da v0.20 in poi e' scritto "alla cieca", senza test
 su hardware reale — solo la v0.1 era stata compilata live sul PC.
+
+## Novità v2.13 (04/12/2026) — CW Assist, WiFi stabile, UI veloce
+
+**CW Assist (decoder CW)**
+- Decodifica funzionante da **WiFi AP del 705** (audio UDP), **microfono del Tab5** e **USB**; frequenza del tono e modo (CW/CW-R) letti dalla radio via CI-V (0x14 0x09, 0x04).
+- Decodifica in un **task FreeRTOS dedicato** (indipendente dai tempi del disegno): niente più audio perso e testo spazzatura quando lo schermo è lento.
+- **Demo** integrata (CW sintetico con nominativi) per provare il decoder; si ferma dopo un giro.
+- Microfono: conflitto I2S Speaker/Mic risolto, scelta del canale (auto/sin/des) toccando la riga diagnostica, diagnostica a schermo per WiFi/USB/mic.
+- A capo del testo decodificato calcolato sulla larghezza reale del font.
+- Un **locatore** (es. JN35AB) non viene più scambiato per un nominativo.
+- La sorgente **USB** è sempre selezionabile; se la radio non è collegata via cavo il pannello spiega cosa fare.
+
+**Stabilità WiFi**
+- Eliminati i riavvii legati a connessione/disconnessione (Loop, Rotore, sessione WiFi del 705): il WiFi non viene più spento e riacceso (ESP-Hosted/SDIO), con 4 s di quiete prima della riconnessione alla rete di casa.
+
+**Interfaccia**
+- Push dello schermo con **PPA** (rotazione hardware): ~49 ms invece di ~750 ms; touch molto più reattivo. Disattivabile con `OLR_PPA_PUSH 0`.
+- Tastiera fisica: riprova ogni 3 s con test I2C leggero (niente più rallentamenti a tastiera assente).
+- Splash di avvio in **orizzontale**; immagine opzionale con `splash_image.h` (PNG).
+- **Spot POTA/SOTA** meno invasivi: pulsante a 3 stati (tutti / senza POTA-SOTA / nessuno) su Spettro e Home, etichette sul grafico senza sovrapposizioni.
 
 ## Novità v1.90 (28/11/2026) — revisione generale del codice prima dell'arrivo del Tab5
 

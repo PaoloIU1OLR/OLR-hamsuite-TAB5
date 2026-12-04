@@ -68,6 +68,7 @@
 //   specifica del Cardputer ADV, non ha senso sul Tab5 (vedi
 //   cw_assist_audio.h).
 #pragma once
+#include <vector>
 #include "../panel_base.h"
 #include "../theme.h"
 #include "../config.h"
@@ -127,6 +128,8 @@ public:
     qsoEditField_ = -1;       // v2.1x
     autoNextPending_ = false;   // v2.1x: si esce dal pannello, niente auto-continua in sospeso al rientro
     txAutoNextPending_ = false; // v2.1x: idem per un bersaglio TX in sospeso
+    decRun_ = false;
+    { DecLock lk(decMux_); cwassist::demoSet(false, nullptr, 600.0f); }   // 03/12/2026
     if (cwassist::isRunning()) { cwassist::stop(); assistOn_ = false; }
     if (cwTx_.armed()) cwTx_.arm(false);   // v2.1x: si esce dal pannello, TX sempre disarmata per sicurezza
   }
@@ -148,6 +151,11 @@ public:
     // "vero" fino al prossimo rilascio: innocuo (il tono si ferma comunque
     // al rilascio), ma si esce dalla TX solo quando il paddle e' libero per
     // evitare di lasciare un tono acceso a schermo cambiato.
+    // 03/12/2026: l'ascolto CW Assist si svuota ad OGNI frame, qualunque
+    // scheda sia aperta (prima solo dentro drawAssist(): sulla scheda TX o
+    // Impostazioni l'anello da 0,5 s traboccava e l'audio andava perso).
+    pumpAssist();
+
     if (tab_ == 0) drawTrainer(canvas);
     else if (tab_ == 1) drawAssist(canvas);
     else if (tab_ == 2) drawTx(canvas);
@@ -189,6 +197,13 @@ public:
     if (hit(x, y, aStartX_, aRowY_, 160, 44)) { toggleAssist(); return; }
     if (hit(x, y, aSrcX_, aRowY_, aSrcW_, 44)) { toggleSource(); return; }
     if (hit(x, y, aToneX_, aRowY_, aToneW_, 44)) { cycleToneMode(); return; }
+    if (hit(x, y, aDemoX_, aRowY_, aDemoW_, 44)) { toggleDemo(); return; }
+    // 03/12/2026: tocco sulla riga diagnostica del microfono = cambia canale (auto/sin/des)
+    if (!cwassist::demoActive() && cwassist::source() == cwassist::SRC_MIC && y >= aRowY_ + 100 && y <= aRowY_ + 140 && x < 1100) {
+      cwassist::cycleMicChannelMode();
+      { DecLock lk(decMux_); decoder_.begin(8000.0f, 600.0f, charWpm_); }   // ripartenza pulita della stima di velocita'
+      return;
+    }
     int y2 = aRowY_ + 56;
     if (hit(x, y, aSensMinusX_, y2, 50, 40)) { adjSens(-1); return; }
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
@@ -201,7 +216,7 @@ public:
       // di velocita' verso l'alto; una volta "sporca" restava cosi' per tutta la sessione (il
       // decoder non si re-inizializzava mai dopo la primissima volta). "Pulisci testo" ora da'
       // anche un ripartenza pulita della velocita' senza dover spegnere/riaccendere il microfono.
-      decoder_.begin(8000.0f, 600.0f, charWpm_);
+      { DecLock lk(decMux_); decoder_.begin(8000.0f, 600.0f, charWpm_); }
       return;
     }
 
@@ -618,6 +633,24 @@ private:
   cwdec::Decoder decoder_;
   bool decoderInit_ = false;
   bool assistOn_ = false;
+  // 03/12/2026: decodifica in un task FreeRTOS dedicato (decTaskBody()),
+  // non piu' dentro draw(): sul Tab5 un giro di schermo puo' superare mezzo
+  // secondo e l'audio in coda traboccava (pezzi persi -> testo senza senso,
+  // verificato con la Demo). decMux_ protegge decoder_ tra task e UI.
+  SemaphoreHandle_t decMux_ = nullptr;
+  TaskHandle_t decTask_ = nullptr;
+  volatile bool decRun_ = false;
+  char decOut_[256];
+  volatile uint32_t decOutW_ = 0, decOutR_ = 0;
+  unsigned long lastPumpMs_ = 0, gapWinMs_ = 0;
+  uint32_t gapMax_ = 0, gapMaxShown_ = 0;
+  // 03/12/2026: allineamento al Cardputer (cwassist.h radioService()/
+  // applyDecoderSettings()): pitch CW e modo letti dalla radio, ricerca del
+  // tono scelta dall'utente ("vicino" diventa "auto" se la radio non e' in CW).
+  int userToneMode_ = cwdec::Decoder::TONE_NEAR;
+  unsigned long lastModePollMs_ = 0, lastPitchPollMs_ = 0, lastDiagMs_ = 0;
+  uint32_t diagPktPrev_ = 0, diagPushPrev_ = 0;
+  int diagPktRate_ = 0, diagSampleRate_ = 0;
   String assistText_;
   String assistAttr_;   // v2.1x: attributo per carattere, parallelo ad assistText_ (vedi cw_smart.h)
   static constexpr int ASSIST_TEXT_MAX = 600; // tiene solo la coda piu' recente
@@ -647,6 +680,7 @@ private:
   // bottone "Pulisci testo" (x=440) stava sopra la riga WPM/Tono (da x=260).
   static constexpr int aStartX_ = 20, aSrcX_ = 200, aToneX_ = 460;
   static constexpr int aSrcW_ = 240, aToneW_ = 200;
+  static constexpr int aDemoX_ = 680, aDemoW_ = 140;   // 03/12/2026: pulsante Demo
   // v2.12: l'etichetta "Sensibilita'" e' stata spostata dalla riga sopra
   // (dove si sovrapponeva al tasto Avvia di riga 1) alla riga 2 stessa,
   // a sinistra dei tasti -/+: c'e' spazio orizzontale a sufficienza su
@@ -902,7 +936,6 @@ private:
   }
 
   void drawAssist(M5Canvas &canvas) {
-    pumpAssist();
 
     // riga 1: avvia/ferma, sorgente, modo tono
     canvas.fillRoundRect(aStartX_, aRowY_, 160, 44, 8, assistOn_ ? Theme::COL_OK : Theme::COL_ACCENT);
@@ -922,7 +955,7 @@ private:
     canvas.fillRoundRect(aToneX_, aRowY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     const char *toneLabels[3] = {"Tono: fisso", "Tono: vicino", "Tono: auto"};
-    canvas.drawString(toneLabels[decoder_.toneMode() % 3], aToneX_ + 10, aRowY_ + 12);
+    canvas.drawString(toneLabels[userToneMode_ % 3], aToneX_ + 10, aRowY_ + 12);
 
     // riga 2: sensibilita', WPM stimato, pulisci
     int y2 = aRowY_ + 56;
@@ -946,24 +979,60 @@ private:
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.drawString(info, aInfoX_, y2 + 10);
 
+    {   // 03/12/2026: pulsante Demo (riga 1, a destra di "Tono")
+      bool d = cwassist::demoActive();
+      canvas.fillRoundRect(aDemoX_, aRowY_, aDemoW_, 44, 6, d ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      canvas.setTextColor(d ? Theme::COL_PANEL_BG : Theme::COL_TEXT);
+      canvas.drawString(d ? "Demo: ON" : "Demo", aDemoX_ + 12, aRowY_ + 12);
+    }
     canvas.fillRoundRect(aClearX_, y2, 140, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("Pulisci testo", aClearX_ + 10, y2 + 10);
 
     // stato collegamento (rilevante per le sorgenti 705, WiFi o USB)
     canvas.setTextSize(Theme::TXT_SMALL);
-    if (wifiSrc) {
+    if (cwassist::demoActive()) {
+      canvas.setTextColor(Theme::COL_ACCENT);
+      canvas.drawString("DEMO: CW sintetico 22 WPM, 600 Hz - audio vero escluso   giro schermo max: " +
+                        String(gapMaxShown_) + " ms   persi: " + String(cwassist::diagOverflows()),
+                        20, aRowY_ + 112);
+    } else if (wifiSrc) {
       bool connected = radio_ && radio_->isConnected();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
-      canvas.drawString(connected ? "IC-705 collegata - audio in arrivo via WiFi"
-                                   : "IC-705 non collegata (vedi Settaggi) - niente audio",
-                         20, aRowY_ + 112);
+      // 03/12/2026: diagnostica vera (come "pk/s" sul Cardputer) invece del
+      // solo "collegata": sessione audio UDP pronta?, pacchetti/s ricevuti,
+      // campioni/s a 8 kHz arrivati al decoder (atteso ~8000), pitch letto.
+      if (!connected) {
+        canvas.drawString("IC-705 non collegata (vedi Settaggi) - niente audio", 20, aRowY_ + 112);
+      } else {
+        bool aud = radio_->netAudioReady();
+        if (!aud || diagPktRate_ == 0 || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
+        canvas.drawString(String("Audio WiFi: ") + (aud ? "sessione OK" : "sessione NON aperta") +
+                          "   pacchetti/s: " + String(diagPktRate_) +
+                          "   campioni/s: " + String(diagSampleRate_) +
+                          "   pitch radio: " + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
+                          "   modo: " + (radio_->modeCode() < 0 ? String("?") : (radio_->modeIsCw() ? String("CW") : String("non CW"))) +
+                          "   persi: " + String(cwassist::diagOverflows()),
+                          20, aRowY_ + 112);
+      }
     } else if (usbSrc) {
       bool connected = radio_ && radio_->isConnected() && radio_->usbAudioAvailable();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
-      canvas.drawString(connected ? "IC-705 collegata - audio in arrivo via USB (*** da verificare ***)"
-                                   : "IC-705 non collegata via USB o audio USB non trovato - niente audio",
-                         20, aRowY_ + 112);
+      if (!connected) {
+        canvas.drawString((cfg_.radioMode != 2)
+                              ? "USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia"
+                              : "IC-705 non collegata via USB o audio USB non trovato - niente audio", 20, aRowY_ + 112);
+      } else {
+        // 03/12/2026: stessa diagnostica del WiFi - se campioni/s resta 0 lo
+        // streaming isocrono non consegna nulla (vedi log seriale [usbFindAudio]).
+        if (!radio_->usbAudioEnabled() || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
+        canvas.drawString(String("Audio USB: ") + (radio_->usbAudioEnabled() ? "streaming attivo" : "streaming NON attivo") +
+                          "   " + String(radio_->usbAudioSampleRateHz()) + " Hz" +
+                          "   campioni/s: " + String(diagSampleRate_) +
+                          "   pitch radio: " + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
+                          "   persi: " + String(cwassist::diagOverflows()),
+                          20, aRowY_ + 112);
+      }
     } else {
       // v2.08-RTOSexp21: al posto del placeholder fisso, diagnostica vera
       // letta da cwassist:: - risponde alla domanda "perche' non decodifica
@@ -981,11 +1050,16 @@ private:
       } else {
         uint32_t blocks = cwassist::micDiagBlocks();
         int ch = cwassist::micDiagChannel();
-        micLine = "Microfono Tab5 - " + String(cwassist::micDiagRateHz()) + " Hz " +
-                  (cwassist::micDiagStereo() ? "stereo" : "mono") +
-                  "   blocchi: " + String(blocks) +
-                  "   canale: " + (ch < 0 ? "?" : (ch == 0 ? "sin" : "des")) +
-                  "   livello: " + String((int) cwassist::micDiagLevelDb()) + " dB";
+        // 03/12/2026: livello di ENTRAMBI i canali + scelta canale (tocco su questa riga:
+        // auto -> sin -> des), per capire quale porta davvero il CW.
+        int cm = cwassist::micChannelMode();
+        micLine = "Mic " + String(cwassist::micDiagRateHz()) + " Hz x" + String(cwassist::micDiagMag()) +
+                  "  blocchi: " + String(blocks) +
+                  "  sin: " + String((int) cwassist::micDiagLevelDbL()) + " dB" +
+                  "  des: " + String((int) cwassist::micDiagLevelDbR()) + " dB" +
+                  "  canale [tocca]: " + (cm == 0 ? "auto" : (cm == 1 ? "SIN" : "DES")) +
+                  (ch < 0 ? "" : (ch == 0 ? " (sin)" : " (des)")) +
+                  "  persi: " + String(cwassist::diagOverflows());
         if (blocks == 0) canvas.setTextColor(Theme::COL_WARN); // avviato ma zero blocchi: nessun campione mai arrivato
       }
       canvas.drawString(micLine, 20, aRowY_ + 112);
@@ -1027,31 +1101,65 @@ private:
   // carattere non riconosciuto, tutto il resto normale. Disegna run di
   // caratteri con lo stesso colore in un'unica drawString() per riga
   // (invece di un drawChar() per carattere) per restare leggero.
-  void drawWrappedColored(M5Canvas &canvas, const String &txt, const String &attr, int x, int y, int maxW, int maxLines) {
-    const int charW = Theme::charW(canvas);
-    int perLine = max(10, maxW / charW);
+  // 03/12/2026 (segnalato dall'utente: le 2 righe uscivano dal bordo destro
+  // e tutto il testo scorreva di un carattere a ogni lettera nuova):
+  // - larghezza misurata davvero con textWidth() sul pezzo di riga, non piu'
+  //   "numero caratteri x larghezza di una M" (a dimensione 1.2 l'arrotonda-
+  //   mento si accumulava lungo la riga);
+  // - a capo sulle parole, calcolato dall'inizio del testo: le righe gia'
+  //   piene restano ferme, si sale di una riga solo quando ne inizia una nuova.
+  // Le posizioni di inizio riga si ricalcolano solo quando il testo cambia.
+  std::vector<int> wrapStarts_;
+  size_t wrapLen_ = (size_t) -1;
+  int wrapW_ = -1;
+  String wrapHead_;
+  void rewrap(M5Canvas &canvas, const String &txt, int maxW) {
+    wrapStarts_.clear();
     int n = txt.length();
-    int start = max(0, n - perLine * maxLines);
-    String shown = txt.substring(start);
-    String shownAttr = (attr.length() >= (size_t) n) ? attr.substring(start) : String("");
-    int line = 0;
     int i = 0;
-    while (i < (int) shown.length() && line < maxLines) {
-      int take = min((int) shown.length() - i, perLine);
+    while (i < n) {
+      wrapStarts_.push_back(i);
+      int lastSpace = -1, j = i;
+      while (j < n) {
+        if (canvas.textWidth(txt.substring(i, j + 1)) > maxW) break;
+        if (txt[j] == ' ') lastSpace = j;
+        j++;
+      }
+      if (j >= n) break;
+      if (j == i) j = i + 1;                            // un carattere comunque
+      else if (lastSpace > i) j = lastSpace + 1;        // a capo dopo l'ultimo spazio
+      while (j < n && txt[j] == ' ') j++;               // la riga nuova non inizia con spazi
+      i = j;
+    }
+    wrapLen_ = txt.length();
+    wrapW_ = maxW;
+    wrapHead_ = txt.substring(0, min(16, n));
+  }
+  void drawWrappedColored(M5Canvas &canvas, const String &txt, const String &attr, int x, int y, int maxW, int maxLines) {
+    // ricalcolo solo se il testo e' cambiato (lunghezza o inizio, che cambia
+    // quando si taglia la coda a ASSIST_TEXT_MAX o si pulisce) o la larghezza
+    String head = txt.substring(0, min(16, (int) txt.length()));
+    if (txt.length() != wrapLen_ || maxW != wrapW_ || head != wrapHead_) rewrap(canvas, txt, maxW);
+    int n = txt.length();
+    int nl = (int) wrapStarts_.size();
+    int first = max(0, nl - maxLines);
+    const int lineH = 26;   // come prima: la scheda TX sotto e' posizionata su questo passo
+    for (int l = first; l < nl; l++) {
+      int a = wrapStarts_[l];
+      int b = (l + 1 < nl) ? wrapStarts_[l + 1] : n;
+      while (b > a && txt[b - 1] == ' ' && l + 1 < nl) b--;   // niente spazi in coda alla riga
       int cx = x;
-      int j = 0;
-      while (j < take) {
-        char code = (j + i < (int) shownAttr.length()) ? shownAttr[i + j] : '0';
+      int j = a;
+      while (j < b) {
+        char code = (j < (int) attr.length()) ? attr[j] : '0';
         int k = j;
-        while (k < take && ((k + i < (int) shownAttr.length()) ? shownAttr[i + k] : '0') == code) k++;
+        while (k < b && ((k < (int) attr.length()) ? attr[k] : '0') == code) k++;
         canvas.setTextColor(attrColor(code));
-        String run = shown.substring(i + j, i + k);
-        canvas.drawString(run, cx, y + line * 26);
-        cx += run.length() * charW;
+        String run = txt.substring(j, k);
+        canvas.drawString(run, cx, y + (l - first) * lineH);
+        cx += canvas.textWidth(run);
         j = k;
       }
-      i += take;
-      line++;
     }
   }
   static uint32_t attrColor(char code) {
@@ -1776,27 +1884,95 @@ private:
     txAutoNextAtMs_ = millis() + (txLastCorrect_ ? 900 : 1300);   // un po' piu' lungo della RX: c'e' da rileggere cosa si e' inviato
   }
 
+  // 03/12/2026: PORTATO da radioService()/applyDecoderSettings() del
+  // Cardputer - mancava del tutto sul Tab5: il decoder restava sempre a
+  // 600 Hz "vicino" (finestra 450-750 Hz) anche con pitch della radio
+  // diverso o radio in SSB, dove il Cardputer passa in ricerca automatica.
+  void radioDecoderSync() {
+    unsigned long now = millis();
+    bool fromRadio = cwassist::source() != cwassist::SRC_MIC;
+    if (fromRadio && radio_ && radio_->isConnected()) {
+      if (now - lastModePollMs_ >= 1000) { lastModePollMs_ = now; radio_->requestMode(); }
+      if (now - lastPitchPollMs_ >= 5000 || (radio_->cwPitchHz() == 0 && now - lastPitchPollMs_ >= 1500)) {
+        lastPitchPollMs_ = now;
+        radio_->requestCwPitch();
+      }
+    }
+    bool demo = cwassist::demoActive();
+    DecLock lk(decMux_);
+    float p = (!demo && fromRadio && radio_ && radio_->cwPitchHz() > 0) ? (float) radio_->cwPitchHz() : 600.0f;
+    decoder_.setPitch(p);
+    int m = userToneMode_;
+    if (m == cwdec::Decoder::TONE_NEAR && !demo) {
+      if (!fromRadio) m = cwdec::Decoder::TONE_AUTO;   // microfono: tono piu' forte
+      else if (radio_ && radio_->modeCode() >= 0 && !radio_->modeIsCw()) m = cwdec::Decoder::TONE_AUTO;
+    }
+    if (m != decoder_.toneMode()) decoder_.setToneMode(m);
+
+    if (now - lastDiagMs_ >= 1000) {
+      uint32_t pk = radio_ ? radio_->netAudioPackets() : 0;
+      uint32_t ps = cwassist::diagPushed();
+      diagPktRate_ = (int) (pk - diagPktPrev_);
+      diagSampleRate_ = (int) (ps - diagPushPrev_);
+      diagPktPrev_ = pk; diagPushPrev_ = ps;
+      lastDiagMs_ = now;
+    }
+  }
+
+  struct DecLock {
+    SemaphoreHandle_t m;
+    explicit DecLock(SemaphoreHandle_t x) : m(x) { if (m) xSemaphoreTake(m, portMAX_DELAY); }
+    ~DecLock() { if (m) xSemaphoreGive(m); }
+  };
+
+  static void decTaskEntry(void *arg) { static_cast<CwPanel *>(arg)->decTaskBody(); }
+  void decTaskBody() {
+    int16_t buf[256];
+    char out[64];
+    for (;;) {
+      if (decRun_) {
+        DecLock lk(decMux_);
+        int n, guard = 0;
+        while (guard++ < 64 && (n = cwassist::pull(buf, sizeof(buf) / sizeof(buf[0]))) > 0) {
+          // v2.1x: mentre si trasmette (0x17) non si processa l'audio (sidetone)
+          if (!cwTx_.muted()) decoder_.process(buf, n);
+        }
+        int k = decoder_.read(out, sizeof(out));
+        for (int i = 0; i < k; i++) {
+          if (decOutW_ - decOutR_ < sizeof(decOut_)) { decOut_[decOutW_ % sizeof(decOut_)] = out[i]; decOutW_ = decOutW_ + 1; }
+        }
+      }
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+  void ensureDecTask() {
+    if (!decMux_) decMux_ = xSemaphoreCreateMutex();
+    if (!decTask_) xTaskCreatePinnedToCore(decTaskEntry, "cwdec", 8192, this, 2, &decTask_, 0);
+  }
+
   void pumpAssist() {
     cwTx_.pump();   // v2.1x: la TX avanza anche se l'ascolto e' spento (assistOn_ false)
+    if (!assistOn_) { decRun_ = false; lastPumpMs_ = 0; }
     if (assistOn_) {
-      if (!decoderInit_) { decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
-      int16_t buf[256];
-      int n;
-      while ((n = cwassist::pull(buf, sizeof(buf) / sizeof(buf[0]))) > 0) {
-        // v2.1x: mentre si sta trasmettendo (0x17), non processare l'audio -
-        // se la sorgente e' il 705 stesso il decoder sentirebbe il proprio
-        // sidetone/monitor e lo rimetterebbe nel testo come se fosse
-        // ricevuto - *** DA VERIFICARE AL PRIMO COLLEGAMENTO VERO ***.
-        if (!cwTx_.muted()) decoder_.process(buf, n);
+      ensureDecTask();
+      if (!decoderInit_) { DecLock lk(decMux_); decoder_.begin(8000.0f, 600.0f, charWpm_); decoderInit_ = true; }
+      radioDecoderSync();
+      decRun_ = true;
+      // 03/12/2026: l'audio lo processa decTaskBody(); qui solo i caratteri pronti
+      bool got = false;
+      while (decOutR_ != decOutW_) {
+        char c = decOut_[decOutR_ % sizeof(decOut_)];
+        decOutR_ = decOutR_ + 1;
+        cwSmart_.feedChar(c, assistText_, assistAttr_);
+        lastRxCharMs_ = millis();
+        got = true;
       }
-      char out[64];
-      int k = decoder_.read(out, sizeof(out) - 1);
-      if (k > 0) {
-        out[k] = 0;
-        for (int i = 0; i < k; i++) {
-          cwSmart_.feedChar(out[i], assistText_, assistAttr_);
-          lastRxCharMs_ = millis();
-        }
+      // diagnostica: giro UI piu' lungo nell'ultimo secondo (era la causa dei pezzi persi)
+      unsigned long nowMs = millis();
+      if (lastPumpMs_) { uint32_t g = nowMs - lastPumpMs_; if (g > gapMax_) gapMax_ = g; }
+      lastPumpMs_ = nowMs;
+      if (nowMs - gapWinMs_ >= 1000) { gapMaxShown_ = gapMax_; gapMax_ = 0; gapWinMs_ = nowMs; }
+      if (got) {
         if (assistText_.length() > ASSIST_TEXT_MAX) {
           int cut = assistText_.length() - ASSIST_TEXT_MAX;
           assistText_ = assistText_.substring(cut);
@@ -1812,14 +1988,14 @@ private:
   }
 
   void toggleAssist() {
-    if (assistOn_) { cwassist::stop(); assistOn_ = false; return; }
+    if (assistOn_) { decRun_ = false; { DecLock lk(decMux_); cwassist::demoSet(false, nullptr, 600.0f); } cwassist::stop(); assistOn_ = false; return; }
     // v2.08-RTOSexp23: reinizializza il decoder ad OGNI "Avvia", non solo alla primissima
     // volta (decoderInit_ restava vero per tutto l'avvio del firmware) - una stima di
     // velocita'/pause imparata male durante un ascolto rumoroso (tipicamente il microfono)
     // restava "sporca" anche cambiando sorgente o ripetendo la prova, finche' non si
     // riavviava il Tab5. Vedi anche "Pulisci testo" (stesso reset, senza dover fermare
     // l'ascolto).
-    decoder_.begin(8000.0f, 600.0f, charWpm_);
+    { DecLock lk(decMux_); decoder_.begin(8000.0f, 600.0f, charWpm_); }
     decoderInit_ = true;
     assistOn_ = cwassist::start(cwassist::source());
   }
@@ -1832,17 +2008,35 @@ private:
     cwassist::Source next = (cur == cwassist::SRC_WIFI) ? cwassist::SRC_USB
                            : (cur == cwassist::SRC_USB)  ? cwassist::SRC_MIC
                                                           : cwassist::SRC_WIFI;
-    if (next == cwassist::SRC_USB && !cwassist::usbAvailable()) next = cwassist::SRC_MIC;
+    // 04/12/2026: l'opzione USB non si salta piu' - prima spariva dal ciclo se la radio
+    // non era (ancora) collegata via cavo, e l'utente non aveva modo di sceglierla.
+    // Il pannello spiega cosa manca (vedi riga di diagnostica USB).
     if (assistOn_) assistOn_ = cwassist::start(next); // cambia sorgente "a caldo"
     else cwassist::setSource(next); // solo memorizzata, l'hardware parte al prossimo Avvia
   }
 
+  // 03/12/2026: Demo come sul Cardputer - CW sintetico (22 WPM, rumore,
+  // evanescenza, lieve irregolarita') mandato direttamente al decoder senza
+  // passare da microfono/radio. Se la demo decodifica bene, il decoder e'
+  // a posto e il problema e' nell'audio in ingresso.
+  void toggleDemo() {
+    bool on = !cwassist::demoActive();
+    if (on && !assistOn_) assistOn_ = cwassist::start(cwassist::source());
+    if (on && !assistOn_) return;   // ascolto non avviabile (es. microfono)
+    DecLock lk(decMux_);
+    cwassist::demoSet(on, cfg_.callsign.c_str(), 600.0f);
+    decoder_.begin(8000.0f, 600.0f, charWpm_);
+    assistText_ = ""; assistAttr_ = ""; cwSmart_.reset();
+  }
+
   void cycleToneMode() {
-    int m = (decoder_.toneMode() + 1) % 3;
-    decoder_.setToneMode(m);
+    userToneMode_ = (userToneMode_ + 1) % 3;   // 03/12/2026: scelta utente; quella effettiva la decide radioDecoderSync()
+    DecLock lk(decMux_);
+    decoder_.setToneMode(userToneMode_);
   }
 
   void adjSens(int d) {
+    DecLock lk(decMux_);
     decoder_.setSens(decoder_.sens() + d);
   }
 

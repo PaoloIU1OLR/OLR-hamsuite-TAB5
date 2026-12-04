@@ -1,4 +1,4 @@
-// OLR Suite Tab5 - v2.12 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.13 (fork RTOS, ramo principale del progetto Tab5)
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
@@ -1410,6 +1410,9 @@
 // di config.txt (vedi config.h/.cpp).
 
 #include <M5Unified.h>
+// 03/12/2026: 1 = invio del fotogramma con il PPA hardware (fast_push.h), 0 = vecchio pushSprite()
+#define OLR_PPA_PUSH 1
+#include "fast_push.h"
 #include <SD.h>
 #include <math.h>
 #include <string.h>
@@ -1969,10 +1972,11 @@ static void updateHomeInfo() {
   const auto &sp = clusterPanel.spots();
   for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {
     const ClusterSpot &c = sp[i];
+    if (!spotViewVisible(c)) continue;   // 04/12/2026: filtro spot POTA/SOTA (vedi panel_cluster.h)
     String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
     spots[nsp++] = c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag;
   }
-  if (nsp == 0) spots[nsp++] = "Nessuno spot (Cluster non collegato?)";
+  if (nsp == 0) spots[nsp++] = (spotViewMode() == 0 || sp.empty()) ? "Nessuno spot (Cluster non collegato?)" : "Nessuno spot (filtro attivo: pannello Waterfall)";
   dashboard.setHomeInfo(sat, ns, spots, nsp);
 }
 
@@ -2041,8 +2045,33 @@ static unsigned long g_lastDrawMsB = 0;
 // dopo l'accensione hardware, e resta visibile fino a quando loop() non fa
 // il primo canvas.pushSprite(0,0), che la sovrascrive da solo - nessun
 // flag o "nascondi splash" esplicito necessario.
+// 04/12/2026: lo splash compariva in verticale (rotazione nativa del pannello) mentre
+// l'uso normale e' orizzontale. Ora usa la stessa rotazione che applichera' il resto
+// dell'app (computeRotation(): IMU in Automatica; la modalita' bloccata salvata su SD non
+// e' ancora letta a questo punto, quindi parte dall'orizzontale "dritta" = 2).
+//
+// IMMAGINE AL POSTO DELLA SCRITTA (predisposto): se nella cartella dello sketch esiste
+// "splash_image.h" con
+//     static const uint8_t kSplashPng[] = { ...byte del PNG... };
+//     static const uint32_t kSplashPngLen = sizeof(kSplashPng);
+// viene disegnata (centrata, ridotta se piu' grande dello schermo) al posto del testo.
+// Senza il file, resta la scritta. Il file si genera con un PNG qualunque (es. xxd -i).
+#if defined(__has_include)
+#if __has_include("splash_image.h")
+#include "splash_image.h"
+#define OLR_HAS_SPLASH_IMAGE 1
+#endif
+#endif
 void drawBootSplash() {
+  M5.Display.setRotation((computeRotation(2) + 3) % 4);
   M5.Display.fillScreen(Theme::COL_BG);
+#ifdef OLR_HAS_SPLASH_IMAGE
+  {
+    int sw = M5.Display.width(), sh = M5.Display.height();
+    M5.Display.drawPng(kSplashPng, kSplashPngLen, sw / 2, sh / 2, sw, sh, 0, 0, 1.0f, 0.0f, lgfx::middle_center);
+    return;
+  }
+#endif
   M5.Display.setTextColor(Theme::COL_ACCENT, Theme::COL_BG);
   M5.Display.setFont(&fonts::FreeMonoBold18pt7b);
   M5.Display.drawCenterString("OLR Suite", M5.Display.width() / 2, M5.Display.height() / 2 - 40);
@@ -2130,8 +2159,15 @@ void setup() {
   xTaskCreatePinnedToCore(inputPollTask, "touchPoll", 3072, nullptr, 2, &g_inputTaskHandle, 0);
 }
 
+// 03/12/2026: tempi per fase del giro di loop() (diagnostica del "giro schermo
+// max" ~1,2 s visto in CW Assist): stampati sul seriale insieme a [perf].
+static uint32_t g_ph[9];
+static inline void phMark(int i, uint32_t &t) { uint32_t n = millis(); g_ph[i] = n - t; t = n; }
+
 void loop() {
   unsigned long loopStartMs = millis();   // v1.96: vedi delay() adattivo in fondo a loop()
+  uint32_t phT = loopStartMs;
+  memset(g_ph, 0, sizeof(g_ph));
 
   // v2.00-RTOS (esperimento): M5.update() NON si chiama piu' qui - lo fa
   // in continuazione il task inputPollTask() (vedi sopra handleTouch()),
@@ -2156,6 +2192,7 @@ void loop() {
   // ancora reso asincrono, possibile causa dei blocchi piu' vistosi).
   handleTouch();
   handleKeyboard();
+  phMark(8, phT);   // tocco + tastiera fisica (Tab5 Keyboard, I2C)
 
   // v2.1x: se il display e' acceso e nessuno lo tocca/preme da troppo
   // tempo, lo spegne (vedi sleepDisplayIfIdle()/wakeDisplay() in cima al
@@ -2198,6 +2235,7 @@ void loop() {
   // no-op/svuota-coda economico se icom705:: non e' stato avviato.
   radioLink.update(); // non bloccante: svuota la coda CI-V in arrivo (WiFi o USB)
   activeRadioLink()->update(); // per QmxLink (v1.16): rileva la connessione e fotografa la frequenza
+  phMark(0, phT);   // input + radio
 
   // WiFi di casa: riconnessione automatica in background (novità v0.82),
   // non bloccante - vedi wifi_mgr.h per il perche' non e' la stessa
@@ -2211,9 +2249,22 @@ void loop() {
   // da collegati, finche' l'utente non preme "Disconnetti".
   bool radioUsesOwnWifi = activeRadioLink()->usesOwnWifiNetwork() ||
                            loophttp::isActive() || rotorhttp::isActive();
-  WifiMgr::poll(config, radioUsesOwnWifi);
+  // 03/12/2026 (riavvio Loop -> esci -> Waterfall -> tocco): appena Loop/
+  // Rotore/radio rilasciavano il WiFi, al giro dopo WifiMgr partiva subito
+  // con WiFi.mode()+scansione asincrona e poi WiFi.begin() verso casa, a
+  // ridosso della disconnessione - sul Tab5 (WiFi nel C6 via ESP-Hosted/SDIO)
+  // e' la stessa famiglia di crash gia' vista in v2.09/v2.10. Ora dopo ogni
+  // rilascio si lascia il WiFi fermo per 4 s prima di riagganciare casa.
+  static bool prevWifiBusy = false;
+  static unsigned long wifiQuietUntil = 0;
+  if (prevWifiBusy && !radioUsesOwnWifi) wifiQuietUntil = millis() + 4000;
+  if (millis() - htrx_detail::releasedMs() < 4000 && htrx_detail::releasedMs() != 0)
+    wifiQuietUntil = max(wifiQuietUntil, htrx_detail::releasedMs() + 4000);
+  prevWifiBusy = radioUsesOwnWifi;
+  bool wifiQuiet = (long) (wifiQuietUntil - millis()) > 0;
+  WifiMgr::poll(config, radioUsesOwnWifi || wifiQuiet);
   static unsigned long lastWifiRetryMs = 0;
-  if (!WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {
+  if (!wifiQuiet && !WifiMgr::isConnected() && millis() - lastWifiRetryMs > 20000) {
     lastWifiRetryMs = millis();
     WifiMgr::requestReconnect(config, radioUsesOwnWifi);
   }
@@ -2221,6 +2272,7 @@ void loop() {
   // Pairing/heartbeat di Loop e Rotore (ESP-NOW, muto su Tab5 - solo per il tracciamento
   // automatico di panel_sat.h) vanno avanti comunque; i pannelli manuali Loop/Rotore avanzano
   // invece l'aggancio WiFi/polling HTTP in loopPanel.tick()/rotorPanel.tick() (vedi quei file).
+  phMark(1, phT);   // WiFi di casa
   loopPanel.tick();
   rotorPanel.tick();
   // v2.12: budget di ricerca satelliti piu' alto (15ms) quando Satelliti/Radar
@@ -2241,6 +2293,7 @@ void loop() {
   // POTA/SOTA ogni 10 minuti), quindi chiamarlo ad ogni giro di loop() e'
   // economico quanto le altre tick() qui sopra.
   clusterPanel.tick();
+  phMark(2, phT);   // tick Loop/Rotore/Satelliti/Cluster
   logbackup::pump(config);   // v1.5x: avanza la coda di upload del backup log (non bloccante, max 1 tentativo/30s)
 
   // Persistenza pairing Loop/Rotore su SD (novità v0.81): cfgDirty() scatta su
@@ -2309,7 +2362,9 @@ void loop() {
       if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
     }
     pollInputAgain();   // v2.08: appena prima della fase di disegno vera e propria
+    phMark(3, phT);   // backup log, config, rotazione, orologio
     dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
+    phMark(4, phT);   // barra laterale
 
     int sbw = dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
     if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
@@ -2327,10 +2382,13 @@ void loop() {
       drawPanelInto(g_panelCanvasA, idx, sw - sbw, sh - Theme::TOPBAR_H, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);   // v1.90
     }
 
+    phMark(5, phT);   // pannello/i
     pollInputAgain();   // v2.08: subito prima di comporre/mandare il fotogramma a schermo
     drawTopBar();
     TextInput::draw(canvas, sw, sh);
-    canvas.pushSprite(0, 0);
+    phMark(6, phT);   // barra in alto + tastiera a schermo
+    if (!(OLR_PPA_PUSH && FastPush::push(canvas))) canvas.pushSprite(0, 0);
+    phMark(7, phT);   // invio allo schermo
   }
 
   // v1.96: delay ADATTIVO invece di un fisso delay(20) ad ogni giro - segnalato
@@ -2350,13 +2408,18 @@ void loop() {
   // piu' lento osservato in quella finestra e quale pannello era aperto.
   static unsigned long diagWindowStartMs = 0, diagMaxMs = 0;
   static int diagMaxPanel = -1;   // -1 = home (nessun pannello aperto)
+  static uint32_t diagPh[9];
   if (loopElapsedMs > diagMaxMs) {
+    memcpy(diagPh, g_ph, sizeof(diagPh));
     diagMaxMs = loopElapsedMs;
     diagMaxPanel = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
   }
   if (millis() - diagWindowStartMs > 3000) {
     const char *pname = (diagMaxPanel >= 0) ? panels[diagMaxPanel]->name() : "Home";
     Serial.printf("[perf] giro piu' lento negli ultimi 3s: %lums (pannello: %s)\n", diagMaxMs, pname);
+    Serial.printf("[perf]   tastiera %lu | radio %lu | wifi %lu | tick Loop/Rot/Sat/Cluster %lu | altro %lu | sidebar %lu | pannello %lu | topbar %lu | push %lu ms\n",
+                  (unsigned long) diagPh[8], (unsigned long) diagPh[0], (unsigned long) diagPh[1], (unsigned long) diagPh[2], (unsigned long) diagPh[3],
+                  (unsigned long) diagPh[4], (unsigned long) diagPh[5], (unsigned long) diagPh[6], (unsigned long) diagPh[7]);
     diagWindowStartMs = millis();
     diagMaxMs = 0;
     diagMaxPanel = -1;

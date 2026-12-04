@@ -96,6 +96,10 @@ inline String urlEnc(const char *s) {
 // mai attive insieme: una sola radio STA sul Tab5).
 enum LinkState : uint8_t { LS_IDLE, LS_CONNECTING, LS_CONNECTED, LS_ERROR };
 
+// 03/12/2026: istante in cui Loop o Rotore hanno lasciato il WiFi (disconnect()) -
+// il .ino aspetta qualche secondo da qui prima di far riagganciare la rete di casa
+// a WifiMgr, invece di scansione + WiFi.begin() nello stesso istante.
+inline unsigned long &releasedMs() { static unsigned long v = 0; return v; }
 } // namespace htrx_detail
 
 // ===================== LOOP MAGNETICA (via HTTP) =====================
@@ -135,9 +139,13 @@ inline bool isActive()      { return state() == htrx_detail::LS_CONNECTING || st
 inline void connect(const String &ssid, const String &pass) {
   if (state() == htrx_detail::LS_CONNECTING || state() == htrx_detail::LS_CONNECTED) return;
   WiFi.persistent(false);
-  WiFi.disconnect(true, true);
-  delay(20);
+  // 03/12/2026 (riavvii dopo Loop/Rotore): mai spegnere la radio WiFi
+  // (wifioff=true) per poi riaccenderla subito - su Tab5 ogni spegni/
+  // riaccendi passa per il coprocessore ESP32-C6 via SDIO (ESP-Hosted).
+  // Si resta in STA e si stacca solo la rete corrente.
   WiFi.mode(WIFI_STA);
+  WiFi.disconnect(false, true);
+  delay(20);
   WiFi.begin(ssid.c_str(), pass.c_str());
   state() = htrx_detail::LS_CONNECTING;
   connectStartMs() = millis();
@@ -145,8 +153,9 @@ inline void connect(const String &ssid, const String &pass) {
 }
 inline void disconnect() {
   if (state() == htrx_detail::LS_IDLE) return;
-  WiFi.disconnect(true);
+  WiFi.disconnect(false);   // 03/12/2026: STA resta acceso (vedi connect()) - WifiMgr riaggancia casa dopo una pausa
   state() = htrx_detail::LS_IDLE;
+  htrx_detail::releasedMs() = millis();
 }
 
 inline bool httpGet(const String &path, String &outBody) {
@@ -276,9 +285,13 @@ inline bool isActive()     { return state() == htrx_detail::LS_CONNECTING || sta
 inline void connect(const String &ssid, const String &pass) {
   if (state() == htrx_detail::LS_CONNECTING || state() == htrx_detail::LS_CONNECTED) return;
   WiFi.persistent(false);
-  WiFi.disconnect(true, true);
-  delay(20);
+  // 03/12/2026 (riavvii dopo Loop/Rotore): mai spegnere la radio WiFi
+  // (wifioff=true) per poi riaccenderla subito - su Tab5 ogni spegni/
+  // riaccendi passa per il coprocessore ESP32-C6 via SDIO (ESP-Hosted).
+  // Si resta in STA e si stacca solo la rete corrente.
   WiFi.mode(WIFI_STA);
+  WiFi.disconnect(false, true);
+  delay(20);
   WiFi.begin(ssid.c_str(), pass.c_str());
   state() = htrx_detail::LS_CONNECTING;
   connectStartMs() = millis();
@@ -286,8 +299,9 @@ inline void connect(const String &ssid, const String &pass) {
 }
 inline void disconnect() {
   if (state() == htrx_detail::LS_IDLE) return;
-  WiFi.disconnect(true);
+  WiFi.disconnect(false);   // 03/12/2026: STA resta acceso (vedi connect()) - WifiMgr riaggancia casa dopo una pausa
   state() = htrx_detail::LS_IDLE;
+  htrx_detail::releasedMs() = millis();
 }
 
 inline bool httpGet(const String &path, String &outBody) {

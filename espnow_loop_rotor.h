@@ -104,9 +104,9 @@ inline bool wifiBringUp() {
         return true;
     }
     WiFi.persistent(false);
-    WiFi.disconnect(true, true);
+    WiFi.mode(WIFI_STA);   // 04/12/2026: niente disconnect(wifioff=true) - vedi http_loop_rotor.h
+    WiFi.disconnect(false, true);
     delay(50);
-    WiFi.mode(WIFI_STA);
     delay(50);
     esp_wifi_start();
     delay(50);

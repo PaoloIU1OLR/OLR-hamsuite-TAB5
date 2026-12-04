@@ -83,6 +83,8 @@ bool Tab5Keyboard::begin() {
   // velocita' la tastiera risultasse instabile (caratteri persi/ripetuti),
   // tornare a Wire.setClock(100000) o rimuovere la riga.
   Wire.setClock(400000);
+  // 03/12/2026: tetto ai tempi di attesa I2C (default 50 ms per transazione)
+  Wire.setTimeOut(20);
 
   // v2.1x: FIX bug del mancato riaggancio se l'A164 e' assente all'accensione
   // (segnalato dall'utente 01/12/2026) - Units.add() va chiamato una volta
@@ -125,8 +127,18 @@ bool Tab5Keyboard::begin() {
 void Tab5Keyboard::recheck(bool force) {
   if (present_) return;
   unsigned long now = millis();
-  if (!force && now - lastRetryMs_ < 2000) return;   // non piu' di un tentativo ogni 2s
+  if (!force && now - lastRetryMs_ < 3000) return;   // non piu' di un tentativo ogni 3s
   lastRetryMs_ = now;
+  // 03/12/2026 (misurato: ~300 ms di blocco del loop() ogni 2 s con la
+  // tastiera scollegata): dopo il primo tentativo completo, un ritento
+  // automatico fa solo una "bussata" I2C all'indirizzo dell'A164 (pochi
+  // decimi di ms se nessuno risponde) e rifa' il begin() completo solo se
+  // la tastiera risponde davvero. Con force (apertura di un campo di testo)
+  // si fa sempre il tentativo completo, come prima.
+  if (added_ && !force) {
+    Wire.beginTransmission(unit.address());
+    if (Wire.endTransmission() != 0) return;
+  }
   begin();
 }
 

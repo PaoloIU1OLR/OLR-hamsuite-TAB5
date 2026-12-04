@@ -157,6 +157,7 @@ public:
     // livello"): il byte 0-255 che arriva dalla radio (vedi nota a inizio
     // file, mai confermato il significato esatto) viene semplicemente
     // moltiplicato prima di disegnare, non e' un problema del protocollo.
+    if (hit(x, y, spotBtnX(), gainY_, spotBtnW_, gainBtnH_)) { spotViewMode() = (spotViewMode() + 1) % 3; return; }
     if (hit(x, y, gainMinusX(), gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ - 0.25f); return; }
     if (hit(x, y, gainPlusX(), gainY_, gainBtnW_, gainBtnH_)) { setGain(gain_ + 0.25f); return; }
   }
@@ -187,6 +188,8 @@ private:
     int x = lastCanvasW_ - 20 - gainBtnW_;
     return x < 400 ? 400 : x;
   }
+  static constexpr int spotBtnW_ = 230;
+  int spotBtnX() const { int x = gainMinusX() - 20 - spotBtnW_; return x < 20 ? 20 : x; }   // 04/12/2026: filtro spot
   int gainMinusX() const {
     return gainPlusX() - gainBtnW_ - 120;   // 120px per l'etichetta "Guadagno X.XXx" fra i due bottoni
   }
@@ -257,6 +260,10 @@ private:
 
   void drawGainControl(M5Canvas &canvas) {
     int gMinus = gainMinusX(), gPlus = gainPlusX();
+    canvas.fillRoundRect(spotBtnX(), gainY_, spotBtnW_, gainBtnH_, 6, spotViewMode() == 1 ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+    canvas.setTextColor(Theme::COL_TEXT);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.drawString(spotViewLabel(), spotBtnX() + 12, gainY_ + 8);
     canvas.fillRoundRect(gMinus, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
     canvas.fillRoundRect(gPlus, gainY_, gainBtnW_, gainBtnH_, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
@@ -385,8 +392,9 @@ private:
     if (maxChars < 10) maxChars = 10;
 
     int shown = 0;
-    for (size_t i = 0; i < spots.size() && shown < maxRows; i++, shown++) {
+    for (size_t i = 0; i < spots.size() && shown < maxRows; i++, shown++) {   // shown-- nel corpo se lo spot e' filtrato
       const ClusterSpot &s = spots[i];
+      if (!spotViewVisible(s)) { shown--; continue; }
       uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
       String line = s.timeUtc + " " + s.call + " " + String(s.freqKHz, 1);
       if (s.comment.length()) line += " " + s.comment;
@@ -400,12 +408,18 @@ private:
     if (!cluster_) return;
     double lo, hi;
     if (!currentSpan(lo, hi)) return;
+    int lastLabelX[12]; int nLabels = 0;   // 04/12/2026: niente etichette sovrapposte
     for (const ClusterSpot &s : cluster_->spots()) {
+      if (!spotViewVisible(s)) continue;
       double hz = s.freqKHz * 1000.0;
       if (hz < lo || hz > hi) continue;
       int sx = x + (int) (((hz - lo) / (hi - lo)) * w);
       uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_ACCENT);
       canvas.fillTriangle(sx, y - 1, sx - 5, y - 10, sx + 5, y - 10, col);
+      bool free = nLabels < 12;
+      for (int k = 0; k < nLabels && free; k++) if (abs(lastLabelX[k] - sx) < 80) free = false;
+      if (!free) continue;
+      lastLabelX[nLabels++] = sx;
       canvas.setTextColor(col);
       canvas.setTextSize(Theme::TXT_SMALL);
       canvas.drawString(s.call, sx - 10, y - 24);
@@ -427,6 +441,7 @@ private:
     int tickH = 10;
     if (tickH > h) tickH = h;
     for (const ClusterSpot &s : cluster_->spots()) {
+      if (!spotViewVisible(s)) continue;
       double hz = s.freqKHz * 1000.0;
       if (hz < lo || hz > hi) continue;
       int sx = x + (int) (((hz - lo) / (hi - lo)) * w);

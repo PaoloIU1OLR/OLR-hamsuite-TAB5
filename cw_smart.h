@@ -235,7 +235,21 @@ private:
   }
 
   // ---------------- riconoscimento dei nominativi (PORTATO da cwassist.h) ----------------
+  // 04/12/2026: un locatore Maidenhead (JN35AB: 2 lettere A-R, 2 cifre, 2 lettere A-X,
+  // oppure la forma corta JN35) ha la stessa "forma" di un nominativo (lettere-cifre-
+  // lettere) e veniva votato come nominativo, sostituendo quello vero. Va escluso a monte.
+  static bool isLocator(const String &w) {
+    int n = w.length();
+    if (n != 4 && n != 6 && n != 8) return false;
+    auto up = [](char c) { return (c >= 'a' && c <= 'z') ? (char) (c - 32) : c; };
+    if (up(w[0]) < 'A' || up(w[0]) > 'R' || up(w[1]) < 'A' || up(w[1]) > 'R') return false;
+    if (!isdigit((unsigned char) w[2]) || !isdigit((unsigned char) w[3])) return false;
+    if (n >= 6 && (up(w[4]) < 'A' || up(w[4]) > 'X' || up(w[5]) < 'A' || up(w[5]) > 'X')) return false;
+    if (n == 8 && (!isdigit((unsigned char) w[6]) || !isdigit((unsigned char) w[7]))) return false;
+    return true;
+  }
   static bool isCallsign(const String &wIn) {
+    if (isLocator(wIn)) return false;
     char b[24];
     strncpy(b, wIn.c_str(), sizeof(b) - 1);
     b[sizeof(b) - 1] = 0;
@@ -272,6 +286,7 @@ private:
   static bool callLike(const String &w) {
     int n = w.length(), d = 0, l = 0;
     if (n < 3 || n > 10) return false;
+    if (isLocator(w)) return false;   // 04/12/2026: JN35AB non e' un nominativo
     for (int i = 0; i < n; i++) {
       char c = w[i];
       if (isdigit((unsigned char) c)) d++;

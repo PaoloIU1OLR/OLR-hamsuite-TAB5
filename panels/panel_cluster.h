@@ -46,6 +46,20 @@ struct ClusterSpot {
   String mode;   // v1.90: modo dedotto (commento, o in mancanza piano di banda) - vedi deduceMode()
 };
 
+// 04/12/2026: gli spot POTA/SOTA (centinaia dall'API) riempivano overlay, elenco di
+// Spettro/Waterfall e widget Home ("invasivi"). Filtro SOLO per queste viste (il pannello
+// Cluster mostra sempre tutto, con i suoi filtri): 0=tutti, 1=senza POTA/SOTA (default), 2=nessuno.
+inline uint8_t &spotViewMode() { static uint8_t m = 1; return m; }
+inline bool spotViewVisible(const ClusterSpot &s) {
+  uint8_t m = spotViewMode();
+  if (m == 2) return false;
+  if (m == 1 && (s.isPota || s.isSota)) return false;
+  return true;
+}
+inline const char *spotViewLabel() {
+  switch (spotViewMode()) { case 0: return "Spot: tutti"; case 1: return "Spot: no POTA/SOTA"; default: return "Spot: nessuno"; }
+}
+
 class ClusterPanel : public Panel {
 public:
   // radioSlot: puntatore a UN puntatore RadioLink* (non direttamente alla
