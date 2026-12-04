@@ -122,9 +122,9 @@ public:
     // --- Nota sull'app web del rotore per il tracciamento satellitare vero ---
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Per il tracciamento satellitare automatico (calcolo passaggio, Doppler, centro arco):", "For automatic satellite tracking (pass calculation, Doppler, arc center):"),
+    canvas.drawString(T("Tracking satellitare automatico: pannello Satelliti -> card Rotore -> Invia passaggio (via WiFi).", "Automatic satellite tracking: Satellites panel -> Rotator card -> Send pass (via WiFi)."),
                        noteCard_.x, noteCard_.y);
-    canvas.drawString(T("usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.", "use the rotator's own app, http://192.168.4.1/app from your phone."),
+    canvas.drawString(T("In alternativa: app del rotore, http://192.168.4.1/app dal telefono.", "Alternatively: the rotator's app, http://192.168.4.1/app from your phone."),
                        noteCard_.x, noteCard_.y + 22);
   }
 

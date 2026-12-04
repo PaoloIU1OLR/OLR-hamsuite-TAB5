@@ -717,6 +717,35 @@ inline bool rotorSendPass() {
     return true;
 }
 
+// v2.22: stesso passaggio di rotorSendPass(), ma come testo per l'endpoint HTTP /api/passload
+// del firmware ESPNOW_Rotore_HTTP (il Tab5 non ha ESP-NOW): "<ritardoAOS_ms>,<durata_ms>,<N>;
+// az1,el1;...;azN,elN" con az/el in GRADI SERVO (0..270.0), calibrazione gia' applicata -
+// esattamente la stessa conversione di rotorSendPass() (centro-arco, inversione, trim). Il
+// ritardo all'AOS e' calcolato ADESSO: va mandato subito dopo, il rotore lo conta dalla
+// ricezione. false se manca il passaggio/la durata.
+inline bool rotorPassBody(String &out, float centerAz, bool azRev, int16_t trimAz, int16_t trimEl) {
+    if (!trkPassOk()) return false;
+    double t0 = nowT();
+    double startDelay = trkPass().aos - t0; if (startDelay < 0) startDelay = 0;
+    double duration = trkPass().los - trkPass().aos;
+    if (duration <= 0) return false;
+    if (trkPass().los <= t0) return false;   // passaggio gia' finito
+    out = String((unsigned long) lround(startDelay * 1000.0)) + "," + String((unsigned long) lround(duration * 1000.0)) + "," + String(TRK_PTS);
+    for (int i = 0; i < TRK_PTS; i++) {
+        float az = trkAz(i), el = trkEl(i) < 0 ? 0 : trkEl(i);
+        float diff = fmod(az - centerAz + 540.0f, 360.0f) - 180.0f;
+        if (azRev) diff = -diff;
+        diff = diff < -134.0f ? -134.0f : (diff > 134.0f ? 134.0f : diff);
+        el = el < 0.0f ? 0.0f : (el > 90.0f ? 90.0f : el);
+        int azDeci = 1350 + (int) roundf(diff * 10.0f) + trimAz;
+        int elDeci = 1350 + (int) roundf(el * 10.0f) + trimEl;
+        azDeci = azDeci < 0 ? 0 : (azDeci > 2700 ? 2700 : azDeci);
+        elDeci = elDeci < 0 ? 0 : (elDeci > 2700 ? 2700 : elDeci);
+        out += ";" + String(azDeci / 10.0f, 1) + "," + String(elDeci / 10.0f, 1);
+    }
+    return true;
+}
+
 // Inseguimento continuo GOTO (1 volta al secondo), fallback se non si e' ancora mandato il
 // passaggio intero: utile durante la finestra di calibrazione o se rotorSendPass() non e'
 // stato chiamato. Da richiamare dal loop() quando si e' nel pannello Satelliti.

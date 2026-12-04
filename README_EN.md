@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.21
+# OLR Suite Tab5 — v2.22
 
 *Versione italiana: [README.md](README.md)*
 
@@ -37,7 +37,7 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 | **Cluster / POTA-SOTA** | Telnet DX cluster (auto reconnect, `sh/dx 30`) + **POTA/SOTA spots from the public APIs** in the same list (10 min refresh); band/mode/POTA-SOTA filters; **Go to QRG** sets frequency and mode from the band plan; scrollable list |
 | **CW** | **Trainer** (Characters, 5-groups, Callsigns, Koch; Farnsworth, volume, custom characters), **Assist** (CW decoder from 705 WiFi / Tab5 microphone / USB, callsign highlighting, reply macros sent by the radio via CI-V 0x17, free text), **TX paddle** (iambic A/B keyer on Grove, local practice only: Free, Exercise, Phrase, simulated QSO), Settings |
 | **Magnetic Loop** | Control over **WiFi/HTTP** (the loop's access point): steps, per-band memories, calibration, **automatic tuning** on the lowest SWR read from the 705 (nearest band memory + fine search at low power) |
-| **Az/El Rotator** | Control over **WiFi/HTTP** (the rotator's access point): goto/park, trim, azimuth reverse |
+| **Az/El Rotator** | Control over **WiFi/HTTP** (the rotator's access point): goto/park, trim, azimuth reverse; from the Satellites panel the **full pass is uploaded** (the rotator follows it on its own) |
 | **Satellites** | SGP4/TLE (Celestrak/AMSAT), background pass search with **SD cache**, satellite data, polar view, IC-705 **Doppler** (split/VFO/tones), quick QSO log, DEMO satellite; **Radar** with sky view and pass Gantt chart |
 | **Waterfall** | **IC-705**: CI-V scope in 705/JTDX style with a full radio bar (see below). **QMX**: USB I/Q panadapter with our own FFT |
 | **Contest** | WA7BNM calendar (RSS feed + SD cache) |
@@ -91,8 +91,8 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
   controller shared with flashing/console.
 - **No ESP-NOW**: WiFi goes through the ESP32-C6 co-processor (ESP-Hosted),
   which does not implement it. Loop and Rotator are therefore controlled over
-  WiFi/HTTP by joining their access point; automatic satellite tracking with
-  the rotator (which used ESP-NOW) still has to be ported to HTTP.
+  WiFi/HTTP by joining their access point; satellite tracking with the rotator
+  goes the same way (v2.22: the full pass is loaded via `/api/passload`).
 - There is a single WiFi radio: Loop/Rotator (their AP), IC-705 in AP mode and
   the home network are not simultaneous — the Tab switches between them.
 - FT8 was removed from the suite (v2.12): it lives in the separate FT8Tab5
@@ -125,6 +125,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.22** (04/12/2026) — **Rotator tracking over WiFi**: from the Satellites panel the full pass is sent to the rotator (/api/passload), with automatic WiFi switching radio ↔ rotator.
 - **v2.21** (04/12/2026) — English translation completed: CW, Cluster, Satellites, Radar, Loop, Rotator, Contest, QMX.
 - **v2.20** (04/12/2026) — **Italian / English** interface (round 1): language chosen on first start, then Settings → *Lingua / Language*.
 - **v2.16** (04/12/2026) — DEMO satellite with data/polar view/track; all Loop memories visible.

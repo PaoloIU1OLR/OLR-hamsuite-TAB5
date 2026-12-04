@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.21
+# OLR Suite Tab5 — v2.22
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -35,7 +35,7 @@ un task FreeRTOS dedicato, decoder CW in un task proprio. Il vecchio fork
 | **Cluster / POTA-SOTA** | Telnet DX cluster (riconnessione automatica, `sh/dx 30`) + spot **POTA/SOTA dalle API** pubbliche nella stessa lista (refresh 10 min); filtri banda/modo/solo POTA-SOTA; **Vai in QRG** imposta frequenza e modo da bandplan; lista scorrevole |
 | **CW** | **Trainer** (Caratteri, Gruppi da 5, Nominativi, Koch; Farnsworth, volume, caratteri custom), **Assist** (decoder CW da WiFi 705 / microfono Tab5 / USB, evidenzia nominativi, macro di risposta trasmesse dalla radio via CI-V 0x17, testo libero), **TX paddle** (keyer iambic A/B su Grove, solo allenamento locale: Libero, Esercizio, Frase, QSO simulato), Impostazioni |
 | **Loop Magnetica** | Comando via **WiFi/HTTP** (AP della loop): passi, memorie per banda, calibrazione, **accordo automatico** sul minimo ROS letto dal 705 (memoria di banda più vicina + ricerca fine a bassa potenza) |
-| **Rotore az/el** | Comando via **WiFi/HTTP** (AP del rotore): goto/park, trim, inversione azimut |
+| **Rotore az/el** | Comando via **WiFi/HTTP** (AP del rotore): goto/park, trim, inversione azimut; dal pannello Satelliti **invio del passaggio completo** (il rotore lo segue da solo) |
 | **Satelliti** | SGP4/TLE (Celestrak/AMSAT), passaggi in background con **cache su SD**, dati satellite, vista polare, **Doppler** sull'IC-705 (split/VFO/toni), "Log QSO rapido", satellite DEMO; **Radar** con vista cielo e Gantt dei passaggi |
 | **Waterfall** | **IC-705**: scope CI-V stile 705/JTDX con barra radio completa (vedi sotto). **QMX**: panadapter I/Q USB con FFT nostra |
 | **Contest** | Calendario WA7BNM (feed RSS + cache SD) |
@@ -92,8 +92,8 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
   con flashing/console.
 - **Niente ESP-NOW**: il WiFi passa dal coprocessore ESP32-C6 (ESP-Hosted),
   che non lo implementa. Loop e Rotore si comandano quindi via WiFi/HTTP,
-  agganciandosi al loro access point; il tracking satellitare automatico col
-  rotore (che usava ESP-NOW) resta da portare su HTTP.
+  agganciandosi al loro access point; anche il tracking satellitare col rotore
+  passa da lì (v2.22: il passaggio completo viene caricato via `/api/passload`).
 - Il WiFi è uno solo: Loop/Rotore (loro AP), IC-705 in modo AP e rete di casa
   non sono contemporanei — il Tab passa dall'uno all'altro da solo.
 - FT8 è stato tolto dalla suite (v2.12): resta nel progetto separato FT8Tab5.
@@ -125,6 +125,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.22** (04/12/2026) — **Tracking col rotore via WiFi**: dal pannello Satelliti il passaggio completo viene inviato al rotore (/api/passload), con scambio automatico del WiFi radio ↔ rotore.
 - **v2.21** (04/12/2026) — Traduzione inglese completata: CW, Cluster, Satelliti, Radar, Loop, Rotore, Contest, QMX.
 - **v2.20** (04/12/2026) — Interfaccia **italiano / English** (giro 1: Settaggi, Home, menu, barra di stato, Log, Waterfall): lingua scelta al primo avvio, poi in Settaggi → *Lingua / Language*.
 - **v2.16** (04/12/2026) — Satellite DEMO con Dati/Vista polare/traccia; memorie Loop tutte visibili.
@@ -140,7 +141,7 @@ nella cronologia git.
 
 ## Prossimi passi
 1. Collaudo del Waterfall v2.14–v2.15 sul 705 (comandi CI-V nuovi, span).
-2. Tracking satellitare automatico col rotore via HTTP (endpoint `/api/passload`).
+2. Collaudo del tracking col rotore via WiFi (v2.22) con il passaggio DEMO.
 3. Primo passaggio satellitare vero con Doppler.
 4. Collaudo QMX/RedCorner e panadapter I/Q.
 

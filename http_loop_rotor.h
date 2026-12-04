@@ -362,4 +362,27 @@ inline void goTo(float azDeg, float elDeg) {
 inline void park() { String b; httpGet("/api/park", b); }
 inline void stop() { goTo(remoteAz() / 10.0f, remoteEl() / 10.0f); }
 
+// v2.22: carica un passaggio completo (POST /api/passload, formato in sat_core.h::rotorPassBody()).
+// Da quel momento il rotore lo segue da solo col proprio orologio: nessun ping/keep-alive
+// necessario (lato firmware il timeout di sicurezza non scatta con un passaggio caricato), quindi
+// il Tab5 puo' staccarsi subito e restituire il WiFi alla radio. Risposta attesa "OK <punti>".
+inline bool sendPass(const String &body, String &reply) {
+  HTTPClient http;
+  http.setConnectTimeout(2000);
+  http.setTimeout(4000);
+  if (!http.begin("http://192.168.4.1/api/passload")) { lastError() = "begin() fallito"; return false; }
+  http.addHeader("Content-Type", "text/plain");
+  int code = http.POST(body);
+  reply = (code > 0) ? http.getString() : String("");
+  http.end();
+  netActivity::markEspNow();
+  if (code != 200 || !reply.startsWith("OK")) {
+    lastError() = "HTTP " + String(code) + (reply.length() ? (" " + reply) : String(""));
+    return false;
+  }
+  passActive() = true;
+  lastOkMs() = millis();
+  return true;
+}
+
 } // namespace rotorhttp

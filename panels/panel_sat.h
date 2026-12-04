@@ -46,6 +46,7 @@
 #include "../config.h"
 #include "../radio_icom705_link.h"
 #include "../qso_log.h"
+#include "../http_loop_rotor.h"   // v2.22: invio del passaggio al rotore via WiFi/HTTP (/api/passload)
 #include <M5Unified.h>
 #include <time.h>
 #include <math.h>
@@ -232,6 +233,7 @@ public:
   // valore piu' alto quando Satelliti/Radar non sono la vista attiva (vedi
   // nota su predTick() in sat_core.h).
   void tick(unsigned long predBudgetMs = 4) {
+    rhTick();   // v2.22: invio passaggio al rotore via WiFi (vedi rhTick())
     time_t tn = time(nullptr);
     if (!satcore::clockSet()) {
       if (tn > 1700000000L) satcore::setClockFromUnix(tn);
@@ -287,6 +289,187 @@ private:
   int passCount_ = 0;
 
   float calibTargetAz_ = 0, calibHalfSpan_ = 0;
+
+  // ======================================================================
+  //  v2.22 - PASSAGGIO AL ROTORE VIA WIFI/HTTP (Tab5: niente ESP-NOW)
+  // ----------------------------------------------------------------------
+  // Richiesta dell'utente: inviare l'INTERO passaggio al rotore (come faceva il Cardputer via
+  // ESP-NOW con RCMD_PASS_LOAD) usando lo stesso "escamotage" della Loop: il Tab5 si aggancia
+  // per qualche secondo alla rete AP del rotore (OLR_Rotor), manda il passaggio a /api/passload
+  // e si stacca - da li' il rotore lo segue da solo col proprio orologio. Se l'IC-705 era
+  // collegato in WiFi, prima lo si stacca (come per la Loop: disconnect() immediato e attesa che
+  // il suo task di rete sia uscito) e alla fine lo si ricollega da solo, cosi' il WiFi torna alla
+  // radio per il Doppler. Con la radio via USB il WiFi e' libero e la radio non si tocca.
+  enum RhState { RH_IDLE, RH_RADIO_OFF, RH_CONNECTING, RH_SEND, RH_RELEASE, RH_RADIO_ON, RH_DONE, RH_ERROR };
+  RhState rh_ = RH_IDLE;
+  unsigned long rhMs_ = 0, rhIdleMs_ = 0;
+  bool rhIdleSeen_ = false, rhRadioWasWifi_ = false, rhSentOk_ = false;
+  String rhMsg_;
+
+  bool rhBusy() const { return rh_ != RH_IDLE && rh_ != RH_DONE && rh_ != RH_ERROR; }
+  bool rhNeedCalib() const {
+    return satcore::trkPassOk() && (!rotorhttp::calibrated() || rotorhttp::trackedSatId() != satcore::trkSat());
+  }
+  void rhFail(const String &why) {
+    rotorhttp::disconnect();
+    rhMsg_ = why;
+    rh_ = rhRadioWasWifi_ ? RH_RADIO_ON : RH_ERROR;   // anche in caso d'errore si riaggancia la radio
+    rhSentOk_ = false;
+    rhMs_ = millis();
+  }
+
+  void rhStart() {
+    if (rhBusy() || !satcore::trkPassOk()) return;
+    if (radio_ && satdop::engState() != satdop::ENG_OFF) satdop::disengage(*radio_);
+    rhSentOk_ = false;
+    rhMsg_ = "";
+    rhRadioWasWifi_ = radio_ && cfg_.radioType == 0 && radio_->busy() && strcmp(radio_->transportName(), "WiFi") == 0;
+    if (rhRadioWasWifi_) {
+      radio_->disconnect();   // immediato (niente ripristino: la radio sta per diventare irraggiungibile)
+      rh_ = RH_RADIO_OFF;
+      rhIdleSeen_ = false;
+    } else {
+      if (loophttp::isActive()) loophttp::disconnect();
+      rotorhttp::connect(cfg_.rotorApSsid, cfg_.rotorApPass);
+      rh_ = RH_CONNECTING;
+    }
+    rhMs_ = millis();
+  }
+
+  void rhReconnectRadio() {
+    if (!radio_ || cfg_.radioType != 0) return;
+    icom705::Config c = {};
+    c.mode = cfg_.radioMode;
+    cfg_.radioSsid.toCharArray(c.ssid, sizeof(c.ssid));
+    cfg_.radioWpass.toCharArray(c.wpass, sizeof(c.wpass));
+    cfg_.radioIp.toCharArray(c.ip, sizeof(c.ip));
+    cfg_.radioUser.toCharArray(c.user, sizeof(c.user));
+    cfg_.radioPass.toCharArray(c.pass, sizeof(c.pass));
+    c.audio = (cfg_.radioMode != 2) ? 1 : 0;
+    radio_->setCivAddr(cfg_.radioCivAddr);
+    radio_->setConfig(c);
+    radio_->begin();
+  }
+
+  void rhTick() {
+    unsigned long now = millis();
+    switch (rh_) {
+      case RH_RADIO_OFF: {   // aspetta che il task di rete del 705 sia davvero uscito (come panel_loop.h)
+        bool idle = !radio_->busy();
+        if (idle) { if (!rhIdleSeen_) { rhIdleSeen_ = true; rhIdleMs_ = now; } } else rhIdleSeen_ = false;
+        if ((rhIdleSeen_ && now - rhIdleMs_ > 150) || now - rhMs_ > 2500) {
+          if (loophttp::isActive()) loophttp::disconnect();
+          rotorhttp::connect(cfg_.rotorApSsid, cfg_.rotorApPass);
+          rh_ = RH_CONNECTING; rhMs_ = now;
+        }
+        break;
+      }
+      case RH_CONNECTING:   // rotorhttp::poll() gira gia' da RotorPanel::tick() ad ogni giro di loop()
+        if (rotorhttp::isConnected()) { rh_ = RH_SEND; rhMs_ = now; }
+        else if (rotorhttp::hadError() || now - rhMs_ > 12000)
+          rhFail(String(T("Rotore non raggiunto: ", "Rotator not reached: ")) + rotorhttp::lastError());
+        break;
+      case RH_SEND: {
+        if (now - rhMs_ < 300) break;   // un attimo di assestamento dopo l'aggancio
+        String body, reply;
+        if (!satcore::rotorPassBody(body, rotorhttp::calibCenterAz(), rotorhttp::azReverse(),
+                                    rotorhttp::trimDeciDeg(), rotorhttp::elTrimDeciDeg())) {
+          rhFail(T("Passaggio non valido o gia' terminato", "Pass invalid or already ended"));
+          break;
+        }
+        if (!rotorhttp::sendPass(body, reply)) { rhFail(String(T("Invio fallito: ", "Send failed: ")) + rotorhttp::lastError()); break; }
+        rhSentOk_ = true;
+        rotorhttp::trackedSatId() = satcore::trkSat();
+        rhMsg_ = String(T("Passaggio caricato nel rotore (", "Pass loaded into the rotator (")) + reply + ")";
+        rotorhttp::disconnect();
+        rh_ = rhRadioWasWifi_ ? RH_RADIO_ON : RH_DONE;
+        rhMs_ = now;
+        break;
+      }
+      case RH_RADIO_ON:
+        // modo AP: la rete e' la radio stessa, basta una breve pausa dopo aver lasciato il rotore.
+        // Modo "rete di casa": serve prima che WifiMgr riagganci casa (il .ino attende 4 s di quiete).
+        if (cfg_.radioMode == 1) {
+          if (WifiMgr::isConnected() || now - rhMs_ > 25000) { rhReconnectRadio(); rh_ = rhSentOk_ ? RH_DONE : RH_ERROR; rhMs_ = now; }
+        } else if (now - rhMs_ > 1500) {
+          rhReconnectRadio(); rh_ = rhSentOk_ ? RH_DONE : RH_ERROR; rhMs_ = now;
+        }
+        break;
+      default: break;
+    }
+  }
+
+  String rhStatusText(uint32_t &col) const {
+    col = Theme::COL_TEXT_DIM;
+    switch (rh_) {
+      case RH_RADIO_OFF:  col = Theme::COL_WARN; return T("Libero il WiFi dalla radio...", "Freeing WiFi from the radio...");
+      case RH_CONNECTING: col = Theme::COL_WARN; return String(T("Mi collego al rotore (", "Connecting to the rotator (")) + cfg_.rotorApSsid + ")...";
+      case RH_SEND:       col = Theme::COL_WARN; return T("Invio del passaggio...", "Sending the pass...");
+      case RH_RADIO_ON:   col = Theme::COL_WARN; return rhSentOk_ ? String(T("Caricato - riaggancio la radio...", "Loaded - reconnecting the radio..."))
+                                                                 : String(rhMsg_ + T(" - riaggancio la radio...", " - reconnecting the radio..."));
+      case RH_DONE:       col = Theme::COL_OK;   return rhMsg_ + (rhRadioWasWifi_ ? T(". Radio ricollegata: riaggancia il Doppler.", ". Radio reconnected: re-engage Doppler.") : "");
+      case RH_ERROR:      col = Theme::COL_ERR;  return rhMsg_;
+      default: break;
+    }
+    if (!satcore::trkPassOk()) return T("Nessun passaggio selezionato.", "No pass selected.");
+    if (rhSentOk_) { col = Theme::COL_OK; return T("Passaggio caricato: il rotore lo segue da solo.", "Pass loaded: the rotator follows it on its own."); }
+    return String(T("Rotore via WiFi (rete ", "Rotator via WiFi (network ")) + cfg_.rotorApSsid + ")";
+  }
+
+  void drawRotorCardHttp(M5Canvas &canvas, int y) {
+    int x = rotorCard_.x + 16, w = rotorCard_.w - 32;
+    uint32_t col;
+    String st = rhStatusText(col);
+    canvas.setTextSize(Theme::TXT_SMALL);
+    canvas.setTextColor(col);
+    Theme::drawFit(canvas, st, x, y, w);
+    y += 24;
+    bool needCalib = rhNeedCalib();
+    if (satcore::trkPassOk() && needCalib && !rhBusy()) {
+      canvas.setTextColor(Theme::COL_WARN);
+      Theme::drawFit(canvas, String(T("Ruota il TREPPIEDE: boom verso ", "Turn the TRIPOD: boom towards ")) + String(calibTargetAz_, 0) +
+                         T(" gradi (bussola), poi conferma.", " degrees (compass), then confirm."), x, y, w);
+    }
+    y += 28;
+    int mainW = w * 60 / 100;
+    rotSendBtn_ = {x, y, mainW - 6, 44};
+    rotRecalBtn_ = {x + mainW, y, w - mainW, 44};
+    rotCalibConfirm_ = rotSendBtn_;
+    rotCalibInvert_ = rotRecalBtn_;
+    if (!satcore::trkPassOk()) return;
+    if (rhBusy()) {
+      UI::button(canvas, rotSendBtn_, T("In corso...", "Working..."), UI::Btn::SECONDARY);
+      return;
+    }
+    if (needCalib) {
+      UI::button(canvas, rotSendBtn_, T("Confermato: invia", "Confirmed: send"), UI::Btn::PRIMARY);
+      UI::button(canvas, rotRecalBtn_, T("Inverti AZ", "Reverse AZ"), UI::Btn::SECONDARY);
+      canvas.setTextColor(Theme::COL_TEXT_DIM);
+      canvas.setTextSize(Theme::TXT_SMALL);
+      Theme::drawFit(canvas, rotorhttp::azReverse() ? T("(azimut: invertito)", "(azimuth: reversed)") : T("(azimut: normale)", "(azimuth: normal)"),
+                     x, y + 52, w);
+    } else {
+      UI::button(canvas, rotSendBtn_, rhSentOk_ ? T("Rimanda", "Resend") : T("Invia passaggio", "Send pass"), UI::Btn::PRIMARY);
+      UI::button(canvas, rotRecalBtn_, T("Scalibra", "Uncalibrate"), UI::Btn::WARN);
+    }
+  }
+
+  void onTouchRotorHttp(int x, int y) {
+    if (!satcore::trkPassOk() || rhBusy()) return;
+    if (rhNeedCalib()) {
+      if (UI::hit(x, y, rotCalibConfirm_)) {
+        rotorhttp::calibCenterAz() = calibTargetAz_;
+        rotorhttp::calibrated() = true;
+        rotorhttp::trackedSatId() = satcore::trkSat();
+        rhStart();
+        return;
+      }
+      if (UI::hit(x, y, rotCalibInvert_)) { rotorhttp::azReverse() = !rotorhttp::azReverse(); rotorhttp::cfgDirty() = true; return; }
+    } else {
+      if (UI::hit(x, y, rotSendBtn_)) { rhStart(); return; }
+      if (UI::hit(x, y, rotRecalBtn_)) { rotorhttp::calibrated() = false; rhSentOk_ = false; return; }
+    }
+  }
 
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
@@ -485,6 +668,21 @@ private:
       }
     }
     if (rotornow::isPaired() && satcore::trkPassOk()) satcore::rotorSendPass();
+    // v2.22: rotore via WiFi/HTTP (Tab5: niente ESP-NOW) - stessa regola di calibrazione
+    // (centro-arco piu' di 20 gradi diverso da quello confermato, o satellite diverso), ma
+    // l'invio parte solo col tasto: richiede di cedere il WiFi della radio per qualche secondo.
+    if (!rotornow::isPaired()) {
+      float cAz, cHalf;
+      if (satcore::rotorPassCenterAz(cAz, cHalf)) {
+        bool needCalib = !rotorhttp::calibrated() || rotorhttp::trackedSatId() != satcore::trkSat() ||
+                         fabs(fmod(cAz - rotorhttp::calibCenterAz() + 540.0f, 360.0f) - 180.0f) > 20.0f;
+        calibTargetAz_ = cAz;
+        calibHalfSpan_ = cHalf;
+        if (needCalib) { rotorhttp::calibrated() = false; rotorhttp::trackedSatId() = satcore::trkSat(); }
+      }
+      rhSentOk_ = false;
+      if (rh_ == RH_DONE || rh_ == RH_ERROR) rh_ = RH_IDLE;
+    }
   }
 
   // ---------------- card "Dati satellite" ----------------
@@ -667,6 +865,7 @@ private:
     int y = UI::card(canvas, rotorCard_, T("Rotore", "Rotator"));
     bool needCalib = rotornow::isPaired() && !rotornow::calibrated() && rotornow::trackedSatId() == satcore::trkSat();
 
+    if (!rotornow::isPaired()) { drawRotorCardHttp(canvas, y); return; }
     if (!rotornow::isPaired()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -735,6 +934,7 @@ private:
   }
 
   void onTouchRotor(int x, int y) {
+    if (!rotornow::isPaired()) { onTouchRotorHttp(x, y); return; }   // v2.22
     bool needCalib = rotornow::isPaired() && !rotornow::calibrated() && rotornow::trackedSatId() == satcore::trkSat();
     if (needCalib) {
       if (UI::hit(x, y, rotCalibConfirm_)) {

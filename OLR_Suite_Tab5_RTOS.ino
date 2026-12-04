@@ -1,4 +1,12 @@
-// OLR Suite Tab5 - v2.21 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.22 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.22 (04/12/2026): tracking satellitare col rotore via WiFi/HTTP (il Tab5 non ha ESP-NOW).
+// Pannello Satelliti -> card Rotore: calibrazione del treppiede (centro-arco, come prima) e
+// "Invia passaggio": il Tab5 stacca l'IC-705 se era in WiFi, si aggancia alla rete del rotore,
+// manda i 48 punti a /api/passload (firmware ESPNOW_Rotore_HTTP, angoli servo gia' calibrati),
+// si stacca e ricollega da solo la radio per il Doppler. Il rotore segue il passaggio da solo.
+// Nuovi: sat_core.h::rotorPassBody(), http_loop_rotor.h::rotorhttp::sendPass().
+// *** Da verificare sul campo (passaggio DEMO) ***
 //
 // v2.21 (04/12/2026): italiano/English COMPLETATO (giri 2 e 3) - tradotti CW (Trainer, Assist,
 // TX paddle, Impostazioni, errori macro), Cluster/POTA-SOTA, Satelliti (bussola N/NE/E/SE/S/SW/W/NW
