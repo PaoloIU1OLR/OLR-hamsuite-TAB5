@@ -146,6 +146,7 @@ public:
         const char *name = civModeToName(f[5]);
         if (name[0]) modeName_ = name;
         modeCode_ = f[5];   // 03/12/2026: codice grezzo per CW Assist (CW=03, CW-R=07)
+        if (len >= 8 && f[6] >= 1 && f[6] <= 3) filter_ = f[6];   // v2.14: FIL1/2/3 per il pannello Waterfall
         gotAnyFrame_ = true;
       } else if (len >= 9 && f[4] == 0x14 && f[5] == 0x09) {
         // 03/12/2026 (CW Assist): pitch CW della radio (0x14 0x09, 0000-0255
@@ -199,6 +200,26 @@ public:
         // sapere se il comando PTT/potenza e' stato accettato davvero.
         lastAckOk_ = (f[4] == 0xFB);
         lastAckMs_ = millis();
+        gotAnyFrame_ = true;
+      } else if (len >= 8 && f[4] == 0x16 && (f[5] == 0x12 || f[5] == 0x02 || f[5] == 0x22 || f[5] == 0x40)) {
+        // v2.14 (barra radio del pannello Waterfall): AGC 1/2/3, preamp 0/1/2,
+        // NB 0/1, NR 0/1 - risposte alle letture di requestFunc16().
+        if (f[5] == 0x12) agc_ = f[6];
+        else if (f[5] == 0x02) preamp_ = f[6];
+        else if (f[5] == 0x22) nb_ = f[6];
+        else nr_ = f[6];
+        gotAnyFrame_ = true;
+      } else if (len == 7 && f[4] == 0x0F) {
+        split_ = (f[5] == 0x01) ? 1 : 0;   // v2.15: split (0x00 off, 0x01 on, 0x10-0x12 DUP)
+        gotAnyFrame_ = true;
+      } else if (len >= 12 && f[4] == 0x25 && f[5] == 0x01) {
+        otherFreqHz_ = bcdToHz(&f[6]);     // v2.15: frequenza del VFO non selezionato
+        gotAnyFrame_ = true;
+      } else if (len == 7 && f[4] == 0x11) {
+        att_ = f[5];   // v2.14: attenuatore 00 = OFF, 20 = 20 dB
+        gotAnyFrame_ = true;
+      } else if (len >= 9 && f[4] == 0x15 && f[5] == 0x02) {
+        smeter_ = bcdMeter(&f[6]);   // v2.14: S-meter 0000-0241 (S9 = 120, S9+60 = 241)
         gotAnyFrame_ = true;
       } else if (len >= 3) {
         gotAnyFrame_ = true;
@@ -295,6 +316,92 @@ public:
   int cwPitchHz() const { return cwPitchHz_; }   // 0 = non ancora letto
   int modeCode() const { return modeCode_; }     // -1 = non ancora letto
   bool modeIsCw() const { return modeCode_ == 0x03 || modeCode_ == 0x07; }
+
+  // ---- v2.14: barra radio del pannello Waterfall (panel_spectrum.h) -------
+  // Valori letti dalla radio (-1 = non ancora letto). Le letture partono da
+  // SpectrumPanel::pollRadio() a rotazione, solo mentre il pannello e' aperto.
+  int filterCode() const { return filter_; }      // 1..3 (FIL1..FIL3)
+  int agcCode() const { return agc_; }            // 1 FAST, 2 MID, 3 SLOW
+  int preampCode() const { return preamp_; }      // 0 OFF, 1 P.AMP1, 2 P.AMP2
+  int attCode() const { return att_; }            // 0x00 OFF, 0x20 = 20 dB
+  int nbOn() const { return nb_; }
+  int nrOn() const { return nr_; }
+  int sMeterRaw() const { return smeter_; }       // 0..241
+  int rfPowerCached() const { return rfPowerLevel_; }   // 0..255 (ultimo letto)
+  bool requestSMeter() { uint8_t q = 0x02; return sendRawCiv(0x15, &q, 1); }
+  bool requestFunc16(uint8_t sub) { return sendRawCiv(0x16, &sub, 1); }
+  bool requestAtt() { return sendRawCiv(0x11, nullptr, 0); }
+  // Lettura potenza senza azzerare rfPowerLevelValid_ (quella resta
+  // dell'accordatore Loop, vedi requestRfPowerLevel()).
+  bool requestRfPowerQuiet() { uint8_t q = 0x0A; return sendRawCiv(0x14, &q, 1); }
+  // Modo + filtro (CI-V 0x06). Aggiorna subito la cache locale, cosi' la
+  // barra risponde al tocco senza aspettare la rilettura.
+  bool setModeFilter(uint8_t mode, uint8_t fil) {
+    uint8_t d[2] = {mode, fil};
+    bool ok = sendRawCiv(0x06, d, 2);
+    if (ok) {
+      modeCode_ = mode; filter_ = fil;
+      const char *n = civModeToName(mode);
+      if (n[0]) modeName_ = n;
+    }
+    return ok;
+  }
+  // Funzioni 0x16 (0x12 AGC, 0x02 preamp, 0x22 NB, 0x40 NR).
+  bool setFunc16(uint8_t sub, uint8_t val) {
+    uint8_t d[2] = {sub, val};
+    bool ok = sendRawCiv(0x16, d, 2);
+    if (ok) {
+      if (sub == 0x12) agc_ = val; else if (sub == 0x02) preamp_ = val;
+      else if (sub == 0x22) nb_ = val; else if (sub == 0x40) nr_ = val;
+    }
+    return ok;
+  }
+  bool setAtt(uint8_t v) {
+    bool ok = sendRawCiv(0x11, &v, 1);
+    if (ok) att_ = v;
+    return ok;
+  }
+  // ---- v2.15: Split / VFO A-B per la barra del Waterfall ----
+  int splitOn() const { return split_; }               // -1 non letto, 0 off, 1 on
+  double otherFreqHz() const { return otherFreqHz_; }  // VFO non selezionato (0 = non letto)
+  int vfoSel() const { return vfoSel_; }               // -1 non noto, 0 = A, 1 = B
+  bool requestSplit() { return sendRawCiv(0x0F, nullptr, 0); }
+  bool requestOtherFreq() { uint8_t q = 0x01; return sendRawCiv(0x25, &q, 1); }
+  bool setSplit(bool on) {
+    bool ok = setSplitMode(on ? 0x01 : 0x00);
+    if (ok) split_ = on ? 1 : 0;
+    return ok;
+  }
+  // Seleziona VFO A (0) o B (1) - CI-V 0x07 0x00/0x01. Il 705 non ha una
+  // lettura diretta di "quale VFO e' attivo": lo si ricorda localmente da
+  // quando lo sceglie il Tab (prima e' sconosciuto, -1).
+  bool selectVfo(int ab) {
+    uint8_t d = (uint8_t) (ab ? 0x01 : 0x00);
+    bool ok = sendRawCiv(0x07, &d, 1);
+    if (ok) { vfoSel_ = ab ? 1 : 0; double t = freqHz_; freqHz_ = otherFreqHz_ > 0 ? otherFreqHz_ : freqHz_; otherFreqHz_ = t; }
+    return ok;
+  }
+  // A=B (CI-V 0x07 0xA0): copia il VFO attivo sull'altro.
+  bool equalizeVfo() {
+    uint8_t d = 0xA0;
+    bool ok = sendRawCiv(0x07, &d, 1);
+    if (ok) otherFreqHz_ = freqHz_;
+    return ok;
+  }
+
+  // Span dello scope in modo Center: semi-span in Hz (2500 = +/-2.5 kHz ...
+  // 500000 = +/-500 kHz), CI-V 27 15 00 + 5 byte BCD. *** da verificare ***
+  bool setScopeSpanHalfHz(double hz) {
+    uint8_t bcd[5]; hzToBcd(hz, bcd);
+    uint8_t d[7] = {0x15, 0x00, bcd[0], bcd[1], bcd[2], bcd[3], bcd[4]};
+    return sendRawCiv(0x27, d, 7);
+  }
+  // Velocita' di sweep dello scope FAST (CI-V 27 1A 00 00; 01 MID, 02 SLOW):
+  // piu' sweep al secondo = waterfall piu' fluido. *** da verificare ***
+  bool setScopeSpeedFast() {
+    uint8_t d[3] = {0x1A, 0x00, 0x00};
+    return sendRawCiv(0x27, d, 3);
+  }
   // diagnostica audio di rete (sessione UDP audio, porta data dalla radio - di solito 50003)
   bool netAudioReady() const { return icom705::audioReady(); }
   uint32_t netAudioPackets() const { return icom705::g_audPkts; }
@@ -583,6 +690,9 @@ private:
   int cwBkin_ = -1;   // v2.1x: ultimo stato break-in letto (0x16 0x47), -1 = non ancora letto
   int cwPitchHz_ = 0; // 03/12/2026: pitch CW (0x14 0x09)
   int modeCode_ = -1; // 03/12/2026: codice modo CI-V grezzo
+  // v2.14: stato radio per la barra del pannello Waterfall (-1 = non letto)
+  int split_ = -1, vfoSel_ = -1; double otherFreqHz_ = 0;   // v2.15
+  int filter_ = -1, agc_ = -1, preamp_ = -1, att_ = -1, nb_ = -1, nr_ = -1, smeter_ = -1;
 
   // v2.11 (Accordatore Loop): meter ROS, PTT, livello di potenza.
   int swrRaw_ = 0; bool swrValid_ = false; unsigned long swrMs_ = 0;

@@ -612,7 +612,7 @@ static void handleScopeFrame(const uint8_t* f, int len) {
 
     if (firstPart && remain >= 1) {
         uint8_t mode = p[0];
-        const int freqBytes = 5, spanBytes = 3;   // *** ipotesi, vedi nota sopra ***
+        const int freqBytes = 5, spanBytes = 5;   // v2.14: span a 5 byte BCD (semi-span +/-), come wfview/CI-V Ref. Guide - prima 3 (ipotesi)
         int f2Bytes = (mode == 0) ? spanBytes : freqBytes;
         int need = 1 + freqBytes + f2Bytes + 1;   // modo + f1 + f2 + fuori-range
         if (remain >= need) {

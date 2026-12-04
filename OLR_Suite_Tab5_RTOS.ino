@@ -1,4 +1,17 @@
-// OLR Suite Tab5 - v2.13 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.15 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.15 (04/12/2026): barra radio del Waterfall IC-705 + SPLIT on/off (CI-V 0F), VFO A/B
+// (07 00/01), A=B (07 A0) e frequenza dell'altro VFO (25 01) - in split e' la TX, segnata
+// in giallo sullo spettro. Tasti ora su due righe da 6. *** da verificare sul 705 ***
+//
+// v2.14 (04/12/2026): pannello Waterfall IC-705 riscritto (panels/panel_spectrum.h) su
+// richiesta dell'utente ("aggiornamento lento, piu' grafico come 705/JTDX, sotto i dati
+// della radio modificabili dal Tab"): waterfall a buffer circolare + pushImage (niente piu'
+// scroll()/drawPixel), sweep FAST richiesto alla radio (27 1A), ridisegno solo quando serve,
+// palette stile JTDX con livello automatico, spettro pieno con griglia, marcatore VFO e
+// banda passante, tocco-per-sintonizzare; barra radio con frequenza +/- passo, S-meter,
+// Modo/Filtro/Span/AGC/Preamp-ATT/NB/NR/Potenza (nuovi comandi CI-V in radio_icom705_link.h).
+// radio_icom705.h: span dello scope letto a 5 byte (semi-span), prima 3. *** da verificare ***
 // Porting/redesign per M5Stack Tab5 (ESP32-P4, 5" 1280x720 touch, 32MB PSRAM)
 // della OLR Suite QRP nata per il Cardputer ADV.
 //
