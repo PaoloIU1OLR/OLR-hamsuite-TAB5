@@ -245,6 +245,18 @@ inline void refreshNow() {
   if (httpGet("/api/status", body)) { parseStatus(body); lastOkMs() = millis(); lastPollMs() = millis(); }
 }
 
+// v2.32 (accordo automatico): come refreshNow() ma dice se la lettura e' riuscita -
+// serve per sapere quando il motore ha DAVVERO finito di muoversi (prima si
+// guardava il flag "moving" dell'ultimo poll, vecchio fino a 1s: subito dopo un
+// comando risultava ancora "fermo" e l'accordo leggeva il ROS a motore in corsa).
+inline bool refreshNowOk() {
+  if (state() != htrx_detail::LS_CONNECTED) return false;
+  String body;
+  if (!httpGet("/api/status", body)) return false;
+  parseStatus(body); lastOkMs() = millis(); lastPollMs() = millis();
+  return true;
+}
+
 } // namespace loophttp
 
 // ===================== ROTORE AZ/EL (via HTTP) =====================

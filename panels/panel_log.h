@@ -92,6 +92,25 @@ public:
     }
   }
 
+  // v2.31: contatore dell'attivazione POTA/SOTA in corso (richiesta dell'utente) - QSO di oggi
+  // (giorno UTC, come vuole la regola POTA) fatti come MIA attivazione con il riferimento
+  // attuale (cfg_.myPota), contando una sola volta lo stesso nominativo sulla stessa banda e
+  // modo (i doppioni non valgono). -1 se l'attivazione non e' attiva o manca il riferimento.
+  // Solo calcolo sui QSO gia' in memoria: nessun accesso a SD (lo fa ensureLoaded(), a parte).
+  int activationCount() const {
+    if (!cfg_.logActivation || cfg_.myPota.length() == 0) return -1;
+    std::vector<String> seen;
+    for (auto &e : entries_) {
+      if (!e.potaIsMine || !e.pota.equalsIgnoreCase(cfg_.myPota)) continue;
+      String k = e.call + "|" + e.band + "|" + e.mode;
+      k.toUpperCase();
+      bool dup = false;
+      for (auto &x : seen) if (x == k) { dup = true; break; }
+      if (!dup) seen.push_back(k);
+    }
+    return (int) seen.size();
+  }
+
   void onEnter() override { ensureLoaded(); }
 
   void ensureLoaded() {
@@ -130,7 +149,16 @@ public:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String info = String(entries_.size()) + T(" QSO oggi  -  ", " QSOs today  -  ") + String(potaCount()) + " POTA";
+    // v2.31: durante un'attivazione, al posto del semplice conteggio "N POTA" il contatore
+    // vero (riferimento + QSO validi / 10), arancio finche' non si arriva a 10, poi verde.
+    int act = activationCount();
+    String info = String(entries_.size()) + T(" QSO oggi  -  ", " QSOs today  -  ");
+    if (act >= 0) {
+      info += cfg_.myPota + ": " + String(act) + "/10" + (act >= 10 ? T("  valida!", "  valid!") : "");
+      canvas.setTextColor(act >= 10 ? Theme::COL_OK : Theme::COL_ACCENT2);
+    } else {
+      info += String(potaCount()) + " POTA";
+    }
     // v2.1x: richiesta esplicita dell'utente ("non c'e' un modo per
     // correggere il logbook") - tocca una riga della lista per aprirla in
     // modifica, vedi rowAt()/startEditEntry().

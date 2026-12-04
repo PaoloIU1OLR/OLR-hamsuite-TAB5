@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.26
+# OLR Suite Tab5 — v2.33
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -125,6 +125,9 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.33** (04/12/2026) — CW Assist via cavo USB: diagnostica a schermo dei dispositivi USB visti sul cavo (VID:PID, classe, interfacce). Con l'IC-705 l'audio USB risulta un dispositivo separato dietro l'hub interno della radio, non ancora agganciabile (limite di sistema in fase di verifica): per la decodifica CW usare il WiFi del 705.
+- **v2.32** (04/12/2026) — Accordo automatico Loop riscritto: attesa vera del motore, scansione del rumore senza trasmettere (S-meter) per trovare la risonanza, poi rifinitura ROS breve in FM a ~1W; partenza dalla memoria più vicina. Chiusura USB più sicura allo stacco del cavo. Messaggi CW Assist distinti per CAT/audio USB.
+- **v2.31** (04/12/2026) — Tasto luminosità nella barra in alto (ciclico, memorizzato); contatore attivazione POTA/SOTA (QSO validi /10) nella barra, nel Log e nella Home; ora letta dall'orologio interno (RTC) all'avvio, senza rete.
 - **v2.30** (04/12/2026) — Doppio pannello: tutte le schede del CW si adattano alla metà schermo (righe a capo, scorrimento).
 - **v2.29** (04/12/2026) — Doppio pannello: Log, Cluster, Satelliti, Loop e Rotore non escono più dalla metà; pannelli troppo alti ora scorrono (barra a destra, o frecce della tastiera).
 - **v2.28** (04/12/2026) — Navigazione completa dalla tastiera fisica A164: frecce/Invio/Tab/Esc su Home, barra laterale e tutti i pannelli.

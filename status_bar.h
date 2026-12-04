@@ -19,6 +19,7 @@
 #pragma once
 #include <M5GFX.h>
 #include <time.h>
+#include <math.h>
 #include "theme.h"
 #include "config.h"
 #include "wifi_mgr.h"
@@ -27,7 +28,17 @@
 
 namespace StatusBar {
 
-enum class Action { NONE, OPEN_SETTINGS };
+enum class Action { NONE, OPEN_SETTINGS, CYCLE_BRIGHTNESS };   // v2.31: + tasto luminosita'
+
+// v2.31: luminosita' ciclica dal tasto "sole" della barra (richiesta dell'utente: a ogni
+// pressione passa al livello successivo e resta memorizzata al riavvio). Stessi 5 passi della
+// riga "Luminosita'" in Settaggi (20/40/60/80/100%, mai a zero: schermo nero); dopo il 100%
+// si riparte dal 20%. Il .ino applica il valore (setBrightness) e lo salva su SD (BRIGHT).
+inline uint8_t nextBrightness(uint8_t cur) {
+  static const uint8_t steps[5] = {51, 102, 153, 204, 255};
+  for (int i = 0; i < 5; i++) if (steps[i] > cur + 5) return steps[i];
+  return steps[0];
+}
 
 // Soglia di sanità per l'epoch NTP, stessa convenzione usata altrove nella
 // OLR Suite (Cardputer: ntpApply() in OLR_Suite_v2.8.ino) - sotto questa
@@ -44,7 +55,7 @@ inline void formatHms(time_t t, char *out, size_t outLen) {
 // ritorna le zone cliccabili calcolate, cosi' onTouch() non deve
 // ridisegnare per sapere dove sono i bottoni.
 struct Layout {
-  int xBatt, xAct, xWifi, xCat, xSettings, boxW_batt, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
+  int xBright, xBatt, xAct, xWifi, xCat, xSettings, boxW_bright, boxW_batt, boxW_act, boxW_wifi, boxW_cat, boxW_settings;
 };
 
 // v1.90: sotto questa larghezza (schermo in verticale) la barra passa alla versione compatta.
@@ -57,6 +68,7 @@ inline Layout computeLayout(int sw) {
   L.boxW_wifi     = 190;
   L.boxW_act      = 50;
   L.boxW_batt     = 112;   // v1.48: icona batteria + percentuale
+  L.boxW_bright   = 56;    // v2.31: tasto luminosita' (sole), stessa misura anche in verticale
   if (isNarrow(sw)) {
     // v1.90: schermo in verticale (720 px): con le misure piene i cinque box
     // occupavano 664 px e finivano sopra l'orologio. Versione compatta:
@@ -73,10 +85,13 @@ inline Layout computeLayout(int sw) {
   L.xWifi     = L.xCat - gap - L.boxW_wifi;
   L.xAct      = L.xWifi - gap - L.boxW_act;
   L.xBatt     = L.xAct - gap - L.boxW_batt;
+  L.xBright   = L.xBatt - gap - L.boxW_bright;
   return L;
 }
 
-inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio) {
+// v2.31: activationCount = QSO validi dell'attivazione POTA/SOTA in corso (vedi
+// LogPanel::activationCount()), -1 se non si sta attivando: al posto del nominativo.
+inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio, int activationCount = -1) {
   int sw = Theme::screenW();
   int H = Theme::TOPBAR_H;
   canvas.fillRect(0, 0, sw, H, Theme::COL_SIDEBAR_BG);
@@ -86,30 +101,76 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   canvas.setTextSize(Theme::TXT_BODY);
   time_t now = time(nullptr);
   char buf[24];
+  int clockEnd = 20;   // v2.31: dove finisce l'orologio, per non scriverci sopra a destra
   if (now < NTP_SANE_EPOCH) {
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(isNarrow(sw) ? "UTC --:--:--" : T("UTC --:--:--  |  Locale --:--:--", "UTC --:--:--  |  Local --:--:--"), 20, H / 2 - 10);   // v1.90: "|" al posto del punto centrale (non ASCII, il font non lo ha)
+    const char *dash = isNarrow(sw) ? "UTC --:--:--" : T("UTC --:--:--  |  Locale --:--:--", "UTC --:--:--  |  Local --:--:--");
+    canvas.drawString(dash, 20, H / 2 - 10);   // v1.90: "|" al posto del punto centrale (non ASCII, il font non lo ha)
+    clockEnd = 20 + canvas.textWidth(dash);
   } else {
     formatHms(now, buf, sizeof(buf));
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: ora UTC in accento arancio (stile "Smart Desk Display")
     String line = String("UTC ") + buf;
     canvas.drawString(line, 20, H / 2 - 10);
+    clockEnd = 20 + canvas.textWidth(line);
     time_t localT = now + (time_t) cfg.utcOffsetMin * 60;
     formatHms(localT, buf, sizeof(buf));
     if (!isNarrow(sw)) {   // v1.90: in verticale non c'e' spazio anche per l'ora locale
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString(String(T("|  Locale ", "|  Local ")) + buf, 20 + 210, H / 2 - 10);
+      String loc = String(T("|  Locale ", "|  Local ")) + buf;
+      canvas.drawString(loc, 20 + 210, H / 2 - 10);
+      clockEnd = 20 + 210 + canvas.textWidth(loc);
     }
   }
 
   Layout L = computeLayout(sw);
 
   // --- Nominativo, solo se c'e' spazio (schermo largo / orizzontale) ---
-  if (sw >= 900) {
-    canvas.setTextColor(Theme::COL_TEXT_DIM);
+  // v2.31: durante un'attivazione POTA/SOTA al suo posto il contatore (es. "IT-1234  7/10",
+  // arancio, verde da 10 in su). Si prova dal testo piu' lungo al piu' corto e si scrive solo
+  // quello che sta tra la fine dell'orologio e il tasto luminosita' (niente sovrapposizioni).
+  {
     canvas.setTextSize(Theme::TXT_SMALL);
-    String call = cfg.callsign.length() ? cfg.callsign : String(T("(nominativo non impostato)", "(callsign not set)"));
-    canvas.drawRightString(call, L.xBatt - 20, H / 2 - 6);
+    int right = L.xBright - 16;
+    int avail = right - (clockEnd + 16);
+    String cand[3];
+    int nc = 0;
+    uint32_t col = Theme::COL_TEXT_DIM;
+    if (activationCount >= 0) {
+      String cnt = String(activationCount) + "/10";
+      col = activationCount >= 10 ? Theme::COL_OK : Theme::COL_ACCENT2;
+      if (cfg.myPota.length()) cand[nc++] = cfg.myPota + "  " + cnt;
+      cand[nc++] = "POTA " + cnt;
+      cand[nc++] = cnt;
+    } else if (sw >= 900) {
+      cand[nc++] = cfg.callsign.length() ? cfg.callsign : String(T("(nominativo non impostato)", "(callsign not set)"));
+    }
+    for (int i = 0; i < nc; i++) {
+      if (canvas.textWidth(cand[i]) <= avail) {
+        canvas.setTextColor(col);
+        canvas.drawRightString(cand[i], right, H / 2 - 6);
+        break;
+      }
+    }
+  }
+
+  // --- v2.31: tasto luminosita' - un sole i cui raggi accesi indicano il livello attuale
+  //     (8 raggi = 100%), tocco = livello successivo (vedi nextBrightness()). ---
+  {
+    int pct = (int) cfg.brightness * 100 / 255;
+    int lit = (pct * 8 + 50) / 100;
+    if (lit < 1) lit = 1;
+    int cx = L.xBright + L.boxW_bright / 2, cy = H / 2;
+    canvas.fillRoundRect(L.xBright + 2, cy - 20, L.boxW_bright - 4, 40, 8, Theme::COL_PANEL_BG);
+    canvas.fillCircle(cx, cy, 6, Theme::COL_ACCENT2);
+    for (int i = 0; i < 8; i++) {
+      // raggio i-esimo, partendo da quello in alto e girando in senso orario
+      float a = (float) i * 0.7853982f - 1.5707963f;
+      float ca = cosf(a), sa = sinf(a);
+      uint32_t rc = (i < lit) ? Theme::COL_ACCENT2 : Theme::COL_TEXT_DIM;
+      canvas.drawLine(cx + (int) (ca * 10), cy + (int) (sa * 10), cx + (int) (ca * 15), cy + (int) (sa * 15), rc);
+      canvas.drawLine(cx + (int) (ca * 10) + 1, cy + (int) (sa * 10), cx + (int) (ca * 15) + 1, cy + (int) (sa * 15), rc);
+    }
   }
 
   // --- Batteria: icona + percentuale + stato carica (novita' v1.48,
@@ -220,6 +281,7 @@ inline Action onTouch(int x, int y, OlrConfig &cfg) {
   Layout L = computeLayout(sw);
   if (x >= L.xSettings) return Action::OPEN_SETTINGS;
   if (x >= L.xWifi) return Action::OPEN_SETTINGS;   // tocco sul WiFi -> stessa scorciatoia (Settaggi)
+  if (x >= L.xBright && x < L.xBright + L.boxW_bright) return Action::CYCLE_BRIGHTNESS;   // v2.31
   return Action::NONE;
 }
 

@@ -160,7 +160,7 @@ public:
       else if (!loophttp::isConnected()) st = T("Serve la Loop agganciata", "The Loop must be joined");
       else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = T("Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)", "IC-705 via USB required (WiFi is used by the Loop)");
       else if (!icomRadio_.isConnected()) st = T("IC-705 non collegato", "IC-705 not connected");
-      else st = T("Pronto - modo FM e potenza bassa impostati e ripristinati in automatico", "Ready - FM mode and low power are set and restored automatically");
+      else st = T("Pronto - prima scansione rumore senza TX, poi rifinitura ROS in FM a ~1W (modo e potenza ripristinati)", "Ready - noise scan without TX first, then SWR refine in FM at ~1W (mode and power restored)");
       Theme::drawFit(canvas, st, atBtn_.x, atBtn_.y + atBtn_.h + 10, memCard_.w - 32);   // v2.29
     }
 
@@ -448,25 +448,56 @@ private:
   //  un tetto di sicurezza complessivo di 25s da quando parte la prima
   //  tastata (non conta il tempo per il solo spostamento grezzo, che
   //  non trasmette nulla).
+  // ---- v2.32: accordo riscritto dopo prove sul campo ("non trova mai
+  // l'accordo corretto"). Tre cause trovate nel codice v2.11-v2.31:
+  //  1) dopo ogni comando di movimento si guardava il flag "moving"
+  //     dell'ULTIMO /api/status (vecchio fino a 1s): subito dopo il comando
+  //     risultava ancora "fermo", quindi si tastava e si leggeva il ROS con
+  //     il motore ancora in corsa (o non ancora partito) - letture riferite
+  //     alla posizione sbagliata, gia' dallo spostamento grezzo;
+  //  2) il ROS oltre 3.0 valeva sempre 9.9: lontano dall'accordo tutte le
+  //     letture erano identiche, la "camminata" proseguiva a caso e alla
+  //     fine tornava sempre al punto di partenza;
+  //  3) passo fisso span/15 (fino a 150 passi): la buca di una loop e'
+  //     strettissima e veniva scavalcata.
+  // Nuovo metodo, come i controller di loop commerciali:
+  //  A) spostamento sulla posizione stimata dalle memorie (la piu' vicina
+  //     in frequenza, o interpolata), attendendo che il motore sia DAVVERO
+  //     fermo (status letto apposta dopo il comando);
+  //  B) SCANSIONE SENZA TRASMETTERE: si percorre una finestra attorno a
+  //     quella posizione leggendo lo S-meter (CI-V 15 02) - alla risonanza
+  //     la loop "si apre" e il rumore di banda sale nettamente: si prende
+  //     la posizione col rumore massimo;
+  //  C) solo li' si passa in FM a ~1W e si rifinisce col ROS con poche
+  //     tastate brevi (passo fine, si accetta solo un miglioramento vero),
+  //     poi si torna alla posizione migliore e si ripristinano modo e
+  //     potenza come prima.
+  // Se la scansione non trova un picco chiaro (banda morta, preamp spento,
+  // QRM forte), si prosegue comunque col ROS partendo dal centro.
   enum AtState {
     AT_OFF = 0,
     AT_WAIT_COARSE,                          // spostamento grezzo in corso (nessuna TX)
-    AT_WAIT_SAVE_MODE,                       // legge il modo attuale, poi forza FM (serve una portante costante per il ROS)
-    AT_WAIT_SAVE_POWER,                      // legge il livello di potenza attuale, poi lo abbassa per l'accordo
+    AT_SCAN_MOVE,                            // scansione rumore: spostamento al punto successivo
+    AT_SCAN_READ,                            // scansione rumore: lettura S-meter
+    AT_SCAN_GOTO_PEAK,                       // va sul picco di rumore trovato
+    AT_WAIT_SAVE_MODE,                       // legge il modo attuale, poi forza FM (portante costante per il ROS)
+    AT_WAIT_SAVE_POWER,                      // legge il livello di potenza attuale, poi lo abbassa
     AT_PROBE_KEY, AT_PROBE_SETTLE, AT_PROBE_READ, AT_PROBE_UNKEY,  // una lettura ROS
     AT_DECIDE,                               // decide il prossimo passo in base alle letture
     AT_STEP_MOVE,                            // un passo del motore fra una lettura e l'altra
-    AT_GOTO_BEST, AT_WAIT_GOTO_BEST,         // torna al miglior punto trovato (ripristina anche la potenza, vedi sotto)
+    AT_GOTO_BEST, AT_WAIT_GOTO_BEST,         // torna al miglior punto trovato (ripristina modo/potenza)
     AT_DONE_FLASH                            // messaggio finale mostrato per qualche secondo
   };
   static constexpr double SWR_TARGET_GOOD = 1.3;   // sotto questo: "ottimo", si ferma subito
-  static constexpr double SWR_TARGET_OK   = 1.5;   // sotto questo: "accettabile", si ferma comunque
+  static constexpr double SWR_TARGET_OK   = 1.5;   // soglia "accettabile" per il giudizio finale
   static constexpr int    TUNE_RF_LEVEL   = 26;    // ~1W: 255/10W*1W, IC-705 in HF (10W max)
-  static constexpr int    MAX_PROBES      = 9;     // letture ROS massime per tutto l'accordo
-  static constexpr unsigned long PROBE_SETTLE_MS = 150;  // attesa dopo il PTT prima di leggere il ROS
+  static constexpr int    MAX_PROBES      = 10;    // letture ROS massime (solo nella rifinitura)
+  static constexpr unsigned long PROBE_SETTLE_MS = 250;  // attesa dopo il PTT prima di leggere il ROS
   static constexpr unsigned long HARD_KEY_MS     = 800;  // tetto duro: stasta comunque entro questo tempo
-  static constexpr unsigned long TUNE_WALL_MS    = 25000; // tetto di sicurezza totale dalla prima tastata
-  static constexpr unsigned long MOVE_WAIT_MS    = 60000; // tetto per l'attesa di uno spostamento (nessuna TX, puo' essere lungo)
+  static constexpr unsigned long TUNE_WALL_MS    = 30000; // tetto di sicurezza totale dalla prima tastata
+  static constexpr unsigned long MOVE_WAIT_MS    = 60000; // tetto per l'attesa di uno spostamento (nessuna TX)
+  static constexpr int    SCAN_POINTS_MAX = 41;    // punti massimi della scansione rumore
+  static constexpr int    SCAN_PEAK_MIN   = 6;     // picco minimo (unita' S-meter grezze 0..241) per fidarsi della scansione
 
   AtState atState_ = AT_OFF;
   unsigned long atPhaseMs_ = 0;    // inizio della fase corrente (per i timeout)
@@ -475,17 +506,25 @@ private:
   int savedPowerLevel_ = -1;
   uint8_t savedModeCode_ = 0, savedModeData_ = 0, savedModeFil_ = 0;
   bool savedModeValid_ = false;
-  int32_t atCurPos_ = 0, atBestPos_ = 0, atStep_ = 50;
+  int32_t atCurPos_ = 0, atBestPos_ = 0, atStep_ = 10;
   double atBestSwr_ = 99.0, atLastSwr_ = 99.0;
   int atProbeCount_ = 0;
-  int atDir_ = 0;          // direzione scelta per la camminata (+1/-1), valida solo da TS_TRY_PLUS in poi
+  int atDir_ = 0;
   enum TrialStage { TS_BASELINE, TS_TRY_PLUS, TS_TRY_MINUS, TS_WALK };
   TrialStage atTrial_ = TS_BASELINE;
+  // attesa movimento "vera" (v2.32)
+  int32_t atMoveTarget_ = 0;
+  unsigned long atMoveCmdMs_ = 0, atLastStatusMs_ = 0;
+  int atStillCount_ = 0;
+  // scansione rumore (v2.32)
+  int32_t atScanStart_ = 0, atScanStep_ = 10;
+  int atScanN_ = 0, atScanIdx_ = 0, atScanReads_ = 0, atScanAcc_ = 0;
+  int atScanMax_ = -1, atScanMin_ = 999;
+  int atScanPeakIdx_ = -1;
+  bool atScanExtended_ = false;   // seconda scansione (picco sul bordo) gia' fatta
+  int32_t atScanPeakPos_ = 0;
+  int atScanVals_[SCAN_POINTS_MAX];
 
-  // Converte il nome di una memoria ("7.100", "14.175"...) in MHz. Con il
-  // punto decimale il valore e' gia' in MHz (convenzione delle memorie
-  // dell'utente); senza punto ma con un numero grande si assume kHz
-  // (es. "7100" -> 7.100 MHz), per restare robusti a entrambi i formati.
   static double atMemFreqMHz(const char *nm) {
     String s(nm);
     s.trim();
@@ -497,12 +536,11 @@ private:
     return v;
   }
 
-  // Interpola la posizione di partenza fra le due memorie piu' vicine alla
-  // frequenza data (fuori dall'intervallo delle memorie: resta sul bordo
-  // piu' vicino). outSpan = distanza in passi fra le due memorie usate
-  // (serve per calibrare il passo iniziale della ricerca fine). Torna
-  // false solo se nessuna memoria ha un nome interpretabile come
-  // frequenza (Loop mai configurata).
+  // Posizione di partenza (v2.32, come chiesto: "prima la memoria della banda
+  // piu' adiacente"): se una memoria e' entro il 4% della frequenza si parte
+  // ESATTAMENTE da quella; altrimenti si interpola fra le due memorie a
+  // cavallo. outSpan = distanza in passi fra le memorie vicine (per
+  // dimensionare la finestra di scansione).
   bool atCoarsePositionFromFreq(double freqMHz, int32_t &outPos, int32_t &outSpan) {
     struct Pt { double f; int32_t pos; };
     Pt pts[LOOP_MEM_N];
@@ -512,22 +550,56 @@ private:
       if (f > 0) pts[n++] = {f, loophttp::memories()[i].position};
     }
     if (n == 0) return false;
-    for (int i = 1; i < n; i++) {   // insertion sort per frequenza - n <= 8, va benissimo
+    for (int i = 1; i < n; i++) {
       Pt k = pts[i]; int j = i - 1;
       while (j >= 0 && pts[j].f > k.f) { pts[j + 1] = pts[j]; j--; }
       pts[j + 1] = k;
     }
-    outSpan = 300;   // default se si resta sul bordo (nessun intervallo da misurare)
+    // span tipico: distanza minima fra memorie adiacenti (default se una sola)
+    outSpan = 0;
+    for (int i = 0; i < n - 1; i++) {
+      int32_t d = abs((int32_t) (pts[i + 1].pos - pts[i].pos));
+      if (d > 0 && (outSpan == 0 || d < outSpan)) outSpan = d;
+    }
+    if (outSpan == 0) outSpan = 1000;
+    int nearest = 0;
+    for (int i = 1; i < n; i++) if (fabs(pts[i].f - freqMHz) < fabs(pts[nearest].f - freqMHz)) nearest = i;
+    if (fabs(pts[nearest].f - freqMHz) <= 0.04 * freqMHz) { outPos = pts[nearest].pos; return true; }
     if (freqMHz <= pts[0].f) { outPos = pts[0].pos; return true; }
     if (freqMHz >= pts[n - 1].f) { outPos = pts[n - 1].pos; return true; }
     for (int i = 0; i < n - 1; i++) {
       if (freqMHz >= pts[i].f && freqMHz <= pts[i + 1].f) {
         double t = (freqMHz - pts[i].f) / (pts[i + 1].f - pts[i].f);
-        outPos = pts[i].pos + (int32_t) lroundf(t * (pts[i + 1].pos - pts[i].pos));
+        outPos = pts[i].pos + (int32_t) lround(t * (pts[i + 1].pos - pts[i].pos));
         outSpan = abs((int32_t) (pts[i + 1].pos - pts[i].pos));
         return true;
       }
     }
+    return false;
+  }
+
+  // Comando di spostamento assoluto + inizio attesa "vera" del fermo.
+  void atGoto(int32_t pos) {
+    pos = constrain(pos, loophttp::remoteMin(), loophttp::remoteMax());
+    atMoveTarget_ = pos;
+    atCurPos_ = pos;
+    atMoveCmdMs_ = millis();
+    atLastStatusMs_ = 0;
+    atStillCount_ = 0;
+    loophttp::sendGoto(pos);
+  }
+  // true quando il motore e' fermo sulla destinazione: legge lo status apposta
+  // (ogni 200ms, dopo almeno 150ms dal comando) invece di fidarsi del poll
+  // generico; "fermo" = moving=false e posizione raggiunta, oppure moving=false
+  // in 3 letture di fila (es. destinazione limitata dai finecorsa).
+  bool atMoveDone() {
+    unsigned long now = millis();
+    if (now - atMoveCmdMs_ < 150 || now - atLastStatusMs_ < 200) return false;
+    atLastStatusMs_ = now;
+    if (!loophttp::refreshNowOk()) return false;
+    if (loophttp::remoteMoving()) { atStillCount_ = 0; return false; }
+    if (abs(loophttp::remotePos() - atMoveTarget_) <= 1) { atCurPos_ = loophttp::remotePos(); return true; }
+    if (++atStillCount_ >= 3) { atCurPos_ = loophttp::remotePos(); return true; }
     return false;
   }
 
@@ -536,7 +608,7 @@ private:
     if (!loophttp::isConnected() || !icomRadio_.isConnected() ||
         strcmp(icomRadio_.transportName(), "USB") != 0) {
       atStatusMsg_ = T("Condizioni non valide: serve Loop agganciata + IC-705 via USB", "Invalid conditions: Loop joined + IC-705 via USB required");
-      return;   // niente da annullare, non e' mai partito (atState_ resta AT_OFF)
+      return;
     }
     double freqMHz = icomRadio_.frequencyHz() / 1.0e6;
     int32_t coarsePos, span;
@@ -544,37 +616,38 @@ private:
       atStatusMsg_ = T("Nessuna memoria valida (nomi non interpretabili come frequenza)", "No valid memory (names not readable as frequencies)");
       return;
     }
-    atCurPos_ = coarsePos;
+    // finestra di scansione: +/- span/8 (min 40, max 500 passi), al massimo
+    // SCAN_POINTS_MAX punti; passo di rifinitura ROS = meta' passo di scansione.
+    // v2.32 (osservazione utente: col passo 50 non arrivava mai, col 200 si'): la
+    // risonanza puo' stare anche parecchie centinaia di passi dalla memoria -
+    // finestra ampia (+/- span/3, 100..1200 passi) e, se il picco cade sul bordo,
+    // una seconda scansione che prosegue in quella direzione (vedi AT_SCAN_READ).
+    int32_t half = constrain(span / 3, (int32_t) 100, (int32_t) 1200);
+    int32_t step = constrain((2 * half) / (SCAN_POINTS_MAX - 1), (int32_t) 3, (int32_t) 60);
+    int n = (int) ((2 * half) / step) + 1;
+    if (n > SCAN_POINTS_MAX) n = SCAN_POINTS_MAX;
+    atScanStep_ = step;
+    atScanN_ = n;
+    atScanStart_ = coarsePos - (int32_t) (n - 1) / 2 * step;
+    atScanIdx_ = 0;
+    atScanMax_ = -1; atScanMin_ = 999;
+    atScanPeakIdx_ = -1; atScanExtended_ = false;
+    atScanPeakPos_ = coarsePos;
+    atStep_ = (step / 2 > 1) ? step / 2 : 1;
     atBestPos_ = coarsePos;
-    atStep_ = constrain(span / 15, 15, 150);
     atBestSwr_ = 99.0;
     atProbeCount_ = 0;
     atDir_ = 0;
     atTrial_ = TS_BASELINE;
     savedPowerLevel_ = -1;
     savedModeValid_ = false;
-    // v2.12 fix: atTxStartMs_ NON veniva mai azzerato dopo il primo accordo
-    // (ne' qui ne' in atAbort()/a fine AT_DONE_FLASH) - al secondo tentativo
-    // restava il timestamp della primissima tastata della sessione, quindi
-    // il controllo "tempo massimo superato" in cima ad atTick() (TUNE_WALL_MS
-    // = 25s) scattava SUBITO al primo tick dopo AT_WAIT_COARSE (ogni
-    // tentativo successivo al primo avviene quasi certamente piu' di 25s
-    // dopo), interrompendo l'accordo prima ancora di arrivare alla prima
-    // lettura ROS - il motore si era pero' gia' mosso (sendGoto() appena
-    // sotto e' gia' partito) ed era ancora in movimento quando lo stato e'
-    // tornato AT_OFF: da qui "il motore gira ma non verifica piu' il ROS"
-    // segnalato dall'utente dal secondo tentativo in poi.
     atTxStartMs_ = 0;
-    atStatusMsg_ = T("Spostamento grezzo in corso...", "Coarse positioning...");
+    atStatusMsg_ = T("Spostamento sulla memoria piu' vicina...", "Moving to the nearest memory...");
     atPhaseMs_ = millis();
-    loophttp::sendGoto(coarsePos);
+    atGoto(atScanStart_);   // si va direttamente all'inizio della finestra di scansione
     atState_ = AT_WAIT_COARSE;
   }
 
-  // Interrompe subito l'accordo in qualunque fase si trovi: stasta il PTT
-  // se necessario, ripristina la potenza se l'avevamo gia' salvata, e
-  // torna al punto di partenza AT_OFF. Chiamata sia dall'utente (bottone
-  // ANNULLA) sia automaticamente (onExit(), Loop disconnessa, timeout).
   void atAbort(const char *why) {
     if (atState_ == AT_OFF) return;
     bool wasKeyed = (atState_ == AT_PROBE_KEY || atState_ == AT_PROBE_SETTLE || atState_ == AT_PROBE_READ);
@@ -585,15 +658,10 @@ private:
     atState_ = AT_OFF;
   }
 
-  // Un passo della macchina a stati, chiamato da tick() ad ogni giro -
-  // mai bloccante piu' di una chiamata HTTP/CI-V (gia' cosi' per tutte le
-  // altre funzioni di loophttp/icomRadio_ usate nel resto del pannello).
   void atTick() {
     if (atState_ == AT_OFF) return;
     unsigned long now = millis();
 
-    // Tetto di sicurezza complessivo, SOLO da quando parte la prima tastata
-    // (la sola fase che trasmette davvero) - vedi commento in testa al blocco.
     if (atTxStartMs_ != 0 && now - atTxStartMs_ > TUNE_WALL_MS) {
       atAbort(T("tempo massimo di accordo superato", "maximum tuning time exceeded"));
       return;
@@ -601,9 +669,75 @@ private:
 
     switch (atState_) {
       case AT_WAIT_COARSE:
+      case AT_SCAN_MOVE:
         if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort(T("il motore non ha risposto", "the motor did not respond")); return; }
-        if (!loophttp::remoteMoving()) {
-          atStatusMsg_ = T("Lettura modo attuale...", "Reading current mode...");
+        if (atMoveDone()) {
+          // motore fermo: piccola pausa e lettura S-meter (media di 2 letture)
+          atStatusMsg_ = String(T("Scansione rumore (senza trasmettere) ", "Noise scan (no TX) ")) +
+                         String(atScanIdx_ + 1) + "/" + String(atScanN_);
+          atScanReads_ = 0; atScanAcc_ = 0;
+          icomRadio_.invalidateSMeter();
+          icomRadio_.requestSMeter();
+          atPhaseMs_ = now;
+          atState_ = AT_SCAN_READ;
+        }
+        break;
+
+      case AT_SCAN_READ: {
+        if (now - atPhaseMs_ < 120) break;   // lascia stabilizzare l'AGC dopo lo stop
+        int v = icomRadio_.sMeterRaw();
+        if (v < 0 && now - atPhaseMs_ < 600) break;   // lettura non ancora arrivata
+        if (v >= 0) { atScanAcc_ += v; atScanReads_++; }
+        if (atScanReads_ < 2 && now - atPhaseMs_ < 900) {
+          icomRadio_.invalidateSMeter();
+          icomRadio_.requestSMeter();
+          break;
+        }
+        int val = atScanReads_ ? atScanAcc_ / atScanReads_ : -1;
+        atScanVals_[atScanIdx_] = val;
+        if (val >= 0) {
+          if (val > atScanMax_) { atScanMax_ = val; atScanPeakPos_ = atCurPos_; atScanPeakIdx_ = atScanIdx_; }
+          if (val < atScanMin_) atScanMin_ = val;
+        }
+        atScanIdx_++;
+        if (atScanIdx_ < atScanN_) {
+          atPhaseMs_ = now;
+          atGoto(atScanStart_ + (int32_t) atScanIdx_ * atScanStep_);
+          atState_ = AT_SCAN_MOVE;
+        } else if (!atScanExtended_ && atScanMax_ - atScanMin_ >= SCAN_PEAK_MIN &&
+                   (atScanPeakIdx_ <= 1 || atScanPeakIdx_ >= atScanN_ - 2)) {
+          // picco sul bordo: la risonanza e' probabilmente oltre - si prosegue
+          // con una seconda finestra uguale in quella direzione (una volta sola).
+          atScanExtended_ = true;
+          int32_t dir = (atScanPeakIdx_ <= 1) ? -1 : +1;
+          int32_t width = (int32_t) (atScanN_ - 1) * atScanStep_;
+          atScanStart_ = (dir > 0) ? atScanStart_ + width : atScanStart_ - width;
+          atScanIdx_ = 0; atScanPeakIdx_ = -1;
+          atScanMin_ = 999;   // il massimo resta quello gia' trovato: vince il piu' alto dei due
+          atPhaseMs_ = now;
+          atGoto(atScanStart_);
+          atState_ = AT_SCAN_MOVE;
+        } else {
+          int32_t target;
+          if (atScanMax_ >= 0 && atScanMax_ - atScanMin_ >= SCAN_PEAK_MIN) {
+            target = atScanPeakPos_;
+            atStatusMsg_ = String(T("Picco di rumore trovato (", "Noise peak found (")) + String(atScanMax_ - atScanMin_) +
+                           T(") - vado li'...", ") - moving there...");
+          } else {
+            target = atScanStart_ + (int32_t) (atScanN_ - 1) / 2 * atScanStep_;
+            atStatusMsg_ = T("Nessun picco chiaro di rumore: rifinisco col ROS dal centro...", "No clear noise peak: refining by SWR from center...");
+          }
+          atBestPos_ = target;
+          atPhaseMs_ = now;
+          atGoto(target);
+          atState_ = AT_SCAN_GOTO_PEAK;
+        }
+        break;
+      }
+
+      case AT_SCAN_GOTO_PEAK:
+        if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort(T("il motore non ha risposto", "the motor did not respond")); return; }
+        if (atMoveDone()) {
           icomRadio_.requestModeSelRaw();
           atPhaseMs_ = now;
           atState_ = AT_WAIT_SAVE_MODE;
@@ -617,13 +751,11 @@ private:
           savedModeFil_ = icomRadio_.lastModeSelFil();
           savedModeValid_ = true;
           atStatusMsg_ = T("Imposto FM per una lettura ROS affidabile...", "Setting FM for a reliable SWR reading...");
-          icomRadio_.setModeVfo(true, 0x05, 0, 1);   // 0x05 = FM, portante costante durante il PTT
+          icomRadio_.setModeVfo(true, 0x05, 0, 1);
           icomRadio_.requestRfPowerLevel();
           atPhaseMs_ = now;
           atState_ = AT_WAIT_SAVE_POWER;
         } else if (now - atPhaseMs_ > 1000) {
-          // il modo non si legge: non lo tocco (non saprei a cosa tornare dopo) -
-          // avviso soltanto che tocca all'utente aver gia' messo FM/RTTY.
           savedModeValid_ = false;
           atStatusMsg_ = T("Modo non letto: verifica tu di essere gia' in FM o RTTY", "Mode not read: make sure you are already in FM or RTTY");
           icomRadio_.requestRfPowerLevel();
@@ -640,9 +772,6 @@ private:
           atPhaseMs_ = now;
           atState_ = AT_PROBE_KEY;
         } else if (now - atPhaseMs_ > 1000) {
-          // la radio non ha risposto alla lettura: procedo comunque (non posso
-          // sapere il livello originale, quindi NON lo tocco - niente abbassamento
-          // di potenza senza poterla ripristinare dopo).
           savedPowerLevel_ = -1;
           atStatusMsg_ = T("Potenza non letta: procedo senza cambiarla (verifica tu che sia bassa)", "Power not read: continuing without changing it (make sure it is low)");
           atState_ = AT_PROBE_KEY;
@@ -650,9 +779,11 @@ private:
         break;
 
       case AT_PROBE_KEY:
-        atStatusMsg_ = T("Lettura ROS #", "Reading SWR #") + String(atProbeCount_ + 1) + "...";
+        if (now - atPhaseMs_ < 150) break;   // lascia alla radio il tempo di applicare modo/potenza
+        atStatusMsg_ = String(T("Rifinitura ROS #", "SWR refine #")) + String(atProbeCount_ + 1) +
+                       (atBestSwr_ < 50 ? String(T("  (migliore ", "  (best ")) + String(atBestSwr_, 2) + ")" : String(""));
         icomRadio_.setPtt(true);
-        if (atTxStartMs_ == 0) atTxStartMs_ = now;   // v2.11: fa partire il tetto di sicurezza qui
+        if (atTxStartMs_ == 0) atTxStartMs_ = now;
         atPhaseMs_ = now;
         atState_ = AT_PROBE_SETTLE;
         break;
@@ -667,7 +798,7 @@ private:
 
       case AT_PROBE_READ:
         if (icomRadio_.swrReady() || now - atPhaseMs_ > HARD_KEY_MS) {
-          atLastSwr_ = icomRadio_.swrReady() ? icomRadio_.lastSwr() : 9.9;  // nessuna risposta -> trattato come "pessimo"
+          atLastSwr_ = icomRadio_.swrReady() ? icomRadio_.lastSwr() : 99.0;
           icomRadio_.setPtt(false);
           atPhaseMs_ = now;
           atState_ = AT_PROBE_UNKEY;
@@ -675,9 +806,7 @@ private:
         break;
 
       case AT_PROBE_UNKEY:
-        // piccola pausa senza trasmettere, per non incollare una tastata
-        // alla successiva - non serve attendere risposta, solo tempo.
-        if (now - atPhaseMs_ > 120) { atProbeCount_++; atState_ = AT_DECIDE; }
+        if (now - atPhaseMs_ > 150) { atProbeCount_++; atState_ = AT_DECIDE; }
         break;
 
       case AT_DECIDE:
@@ -686,30 +815,25 @@ private:
 
       case AT_STEP_MOVE:
         if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort(T("il motore non ha risposto", "the motor did not respond")); return; }
-        if (!loophttp::remoteMoving()) atState_ = AT_PROBE_KEY;
+        if (atMoveDone()) { atPhaseMs_ = now; atState_ = AT_PROBE_KEY; }
         break;
 
       case AT_GOTO_BEST:
         atStatusMsg_ = T("Torno al miglior punto trovato...", "Returning to the best point found...");
-        loophttp::sendGoto(atBestPos_);
         atPhaseMs_ = now;
+        atGoto(atBestPos_);
         atState_ = AT_WAIT_GOTO_BEST;
         break;
 
       case AT_WAIT_GOTO_BEST:
-        if (now - atPhaseMs_ > MOVE_WAIT_MS || !loophttp::remoteMoving()) {
-          if (savedPowerLevel_ >= 0) {
-            icomRadio_.setRfPowerLevel(savedPowerLevel_);
-            savedPowerLevel_ = -1;
-          }
-          if (savedModeValid_) {
-            icomRadio_.setModeVfo(true, savedModeCode_, savedModeData_, savedModeFil_);
-            savedModeValid_ = false;
-          }
-          char buf[96];
+        if (now - atPhaseMs_ > MOVE_WAIT_MS || atMoveDone()) {
+          if (savedPowerLevel_ >= 0) { icomRadio_.setRfPowerLevel(savedPowerLevel_); savedPowerLevel_ = -1; }
+          if (savedModeValid_) { icomRadio_.setModeVfo(true, savedModeCode_, savedModeData_, savedModeFil_); savedModeValid_ = false; }
+          char buf[110];
           const char *verdict = (atBestSwr_ <= SWR_TARGET_GOOD) ? T("ottimo", "excellent") :
                                  (atBestSwr_ <= SWR_TARGET_OK) ? T("accettabile", "acceptable") : T("non accordata", "not tuned");
-          snprintf(buf, sizeof(buf), T("Fine accordo (%s): ROS %.2f, posizione %ld", "Tuning done (%s): SWR %.2f, position %ld"), verdict, atBestSwr_, (long) atBestPos_);
+          snprintf(buf, sizeof(buf), T("Fine accordo (%s): ROS %.2f, posizione %ld, rumore +%d", "Tuning done (%s): SWR %.2f, position %ld, noise +%d"),
+                   verdict, atBestSwr_ > 50 ? 0.0 : atBestSwr_, (long) atBestPos_, atScanMax_ >= 0 ? atScanMax_ - atScanMin_ : 0);
           atStatusMsg_ = buf;
           atPhaseMs_ = now;
           atState_ = AT_DONE_FLASH;
@@ -717,71 +841,52 @@ private:
         break;
 
       case AT_DONE_FLASH:
-        if (now - atPhaseMs_ > 6000) atState_ = AT_OFF;   // il messaggio resta visibile qualche secondo, poi si torna normali
+        if (now - atPhaseMs_ > 8000) atState_ = AT_OFF;
         break;
 
       default: break;
     }
   }
 
-  // Dopo ogni lettura ROS: decide se e' il momento di fermarsi (obiettivo
-  // raggiunto o budget esaurito) oppure quale passo fare prima della
-  // prossima lettura. Camminata in 3 fasi (atTrial_): TS_BASELINE (appena
-  // letto il punto di partenza) -> prova +step; TS_TRY_PLUS -> se ha
-  // migliorato si continua in quella direzione (TS_WALK), altrimenti si
-  // torna alla partenza e si prova -step; TS_TRY_MINUS -> se migliora si
-  // cammina in quella direzione, altrimenti ci si ferma sul migliore gia'
-  // trovato (sempre almeno il punto di partenza, mai peggio); TS_WALK ->
-  // si continua finche' migliora, ci si ferma appena peggiora.
+  // Rifinitura ROS attorno al picco: prova +passo, poi -passo, cammina nella
+  // direzione che MIGLIORA DAVVERO (almeno 0.03, per non inseguire il
+  // rumore della misura), si ferma appena peggiora o con ROS <= 1.3.
+  // Il passo e' meta' di quello della scansione, quindi il minimo vero non
+  // puo' stare piu' lontano di un passo di scansione dal picco di rumore.
   void atDecideNext() {
+    const double EPS = 0.03;
+    bool improved = (atLastSwr_ < atBestSwr_ - EPS);
     if (atLastSwr_ < atBestSwr_) { atBestSwr_ = atLastSwr_; atBestPos_ = atCurPos_; }
 
-    bool reachedGoal = (atLastSwr_ <= SWR_TARGET_OK);
-    bool outOfProbes = (atProbeCount_ >= MAX_PROBES);
-    if (reachedGoal || outOfProbes) { atState_ = AT_GOTO_BEST; return; }
+    if (atBestSwr_ <= SWR_TARGET_GOOD || atProbeCount_ >= MAX_PROBES) { atState_ = AT_GOTO_BEST; return; }
 
+    int32_t centre = atBestPos_;
     switch (atTrial_) {
       case TS_BASELINE:
-        atTrial_ = TS_TRY_PLUS;
-        atDir_ = +1;
-        atCurPos_ += atStep_;
-        loophttp::sendMove(atStep_);
+        atTrial_ = TS_TRY_PLUS; atDir_ = +1;
+        atGoto(centre + atStep_);
         break;
-
       case TS_TRY_PLUS:
-        if (atLastSwr_ <= atBestSwr_) {   // +step e' il migliore finora -> direzione giusta, si continua
-          atTrial_ = TS_WALK;
-          atCurPos_ += atStep_;
-          loophttp::sendMove(atStep_);
-        } else {                          // +step non ha aiutato -> torna alla partenza e un passo oltre, in -
-          atTrial_ = TS_TRY_MINUS;
-          atDir_ = -1;
-          int32_t target = atBestPos_ - atStep_;   // atBestPos_ e' ancora il punto di partenza qui
-          int32_t delta = target - atCurPos_;
-          atCurPos_ = target;
-          loophttp::sendMove(delta);
-        }
+        if (improved) { atTrial_ = TS_WALK; atGoto(atCurPos_ + atStep_); }
+        else { atTrial_ = TS_TRY_MINUS; atDir_ = -1; atGoto(centre - atStep_); }
         break;
-
       case TS_TRY_MINUS:
-        if (atLastSwr_ <= atBestSwr_) {   // -step e' il migliore finora -> si continua in quella direzione
-          atTrial_ = TS_WALK;
-          atCurPos_ += atDir_ * atStep_;
-          loophttp::sendMove(atDir_ * atStep_);
-        } else {                          // ne' +step ne' -step hanno aiutato -> si resta sul punto di partenza
-          atState_ = AT_GOTO_BEST;
-          return;
-        }
+        if (improved) { atTrial_ = TS_WALK; atGoto(atCurPos_ - atStep_); }
+        else if (atStep_ > 1) {
+          // nessuna delle due direzioni migliora: si dimezza il passo e si riprova attorno al migliore
+          atStep_ = atStep_ / 2;
+          atTrial_ = TS_TRY_PLUS; atDir_ = +1;
+          atGoto(centre + atStep_);
+        } else { atState_ = AT_GOTO_BEST; return; }
         break;
-
       case TS_WALK:
-        if (atLastSwr_ <= atBestSwr_) {   // ancora meglio (o pari): si continua nella stessa direzione
-          atCurPos_ += atDir_ * atStep_;
-          loophttp::sendMove(atDir_ * atStep_);
-        } else {                          // peggiorato: ci si ferma sul migliore gia' trovato
-          atState_ = AT_GOTO_BEST;
-          return;
-        }
+        if (improved) atGoto(atCurPos_ + atDir_ * atStep_);
+        else if (atStep_ > 1) {
+          // superato il minimo: passo dimezzato e si torna a cercare attorno al migliore
+          atStep_ = atStep_ / 2;
+          atTrial_ = TS_TRY_PLUS; atDir_ = +1;
+          atGoto(centre + atStep_);
+        } else { atState_ = AT_GOTO_BEST; return; }
         break;
     }
     atPhaseMs_ = millis();

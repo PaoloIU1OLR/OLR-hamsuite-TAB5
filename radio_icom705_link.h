@@ -116,6 +116,9 @@ public:
   bool usbAudioEnabled() const { return icom705::usbAudioEnabled(); }
   void requestUsbAudio(bool on) { icom705::requestUsbAudio(on); }
   uint32_t usbAudioSampleRateHz() const { return icom705::usbAudioSampleRateHz(); }
+  const icom705::UsbAudDiag& usbAudioDiag() const { return icom705::usbAudioDiag(); }   // v2.32
+  int usbDevInfoCount() const { return icom705::usbDevInfoCount(); }                        // v2.33
+  const icom705::UsbDevInfo& usbDevInfo(int i) const { return icom705::usbDevInfo(i); }
 
   void update() override {
     uint8_t f[icom705::CIV_MAX], len;
@@ -329,6 +332,9 @@ public:
   int sMeterRaw() const { return smeter_; }       // 0..241
   int rfPowerCached() const { return rfPowerLevel_; }   // 0..255 (ultimo letto)
   bool requestSMeter() { uint8_t q = 0x02; return sendRawCiv(0x15, &q, 1); }
+  // v2.32 (accordo Loop sul picco di rumore): azzera la lettura prima di una nuova
+  // richiesta, cosi' sMeterRaw() >= 0 vuol dire "lettura fresca arrivata".
+  void invalidateSMeter() { smeter_ = -1; }
   bool requestFunc16(uint8_t sub) { return sendRawCiv(0x16, &sub, 1); }
   bool requestAtt() { return sendRawCiv(0x11, nullptr, 0); }
   // Lettura potenza senza azzerare rfPowerLevelValid_ (quella resta
@@ -627,7 +633,11 @@ public:
     if (v <= 48)  return 1.0 + (v - 0)   * (1.5 - 1.0) / 48.0;
     if (v <= 80)  return 1.5 + (v - 48)  * (2.0 - 1.5) / 32.0;
     if (v <= 120) return 2.0 + (v - 80)  * (3.0 - 2.0) / 40.0;
-    return 9.9;
+    // v2.32: oltre 3.0 prima tornava sempre 9.9 - tutto il "fuori accordo" sembrava
+    // uguale e la ricerca non sapeva da che parte andare. Ora sale con continuita'
+    // (3..10) cosi' anche lontano dal minimo si vede se si migliora o si peggiora.
+    if (v > 255) v = 255;
+    return 3.0 + (v - 120) * (10.0 - 3.0) / 135.0;
   }
   // Accende/spegne il PTT via CI-V (comando 0x1C 0x00) - "tasta" la
   // radio senza bisogno del PTT fisico/VOX. L'accordatore lo usa SOLO a

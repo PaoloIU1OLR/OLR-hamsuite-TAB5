@@ -1121,21 +1121,52 @@ private:
                           T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()));
       }
     } else if (usbSrc) {
-      bool connected = radio_ && radio_->isConnected() && radio_->usbAudioAvailable();
+      bool catOk = radio_ && radio_->isConnected();
+      bool connected = catOk && radio_->usbAudioAvailable();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
       if (!connected) {
-        drawStat(canvas, (cfg_.radioMode != 2)
-                              ? T("USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia", "USB: in Settings choose radio mode 'USB cable', connect the radio, then Start")
-                              : T("IC-705 non collegata via USB o audio USB non trovato - niente audio", "IC-705 not connected via USB or USB audio not found - no audio"));
+        // v2.32: messaggi distinti - prima "IC-705 non collegata" anche quando il CAT
+        // via USB funzionava e mancava solo l'interfaccia audio, che confondeva.
+        if (cfg_.radioMode != 2) {
+          drawStat(canvas, catOk
+                   ? T("Radio collegata via WiFi: per l'audio USB scegli 'Cavo USB' in Settaggi (o usa la sorgente WiFi)", "Radio connected via WiFi: for USB audio choose 'USB cable' in Settings (or use the WiFi source)")
+                   : T("USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia", "USB: in Settings choose radio mode 'USB cable', connect the radio, then Start"));
+        } else if (!catOk) {
+          drawStat(canvas, T("IC-705 non collegata via USB (vedi Settaggi) - niente audio", "IC-705 not connected via USB (see Settings) - no audio"));
+        } else {
+          const icom705::UsbAudDiag& dg = radio_->usbAudioDiag();
+          // v2.33: identikit di ogni dispositivo visto sul cavo - VID:PID, classe
+          // del dispositivo e classi delle interfacce (02=CDC 0A=dati 01=audio 09=hub
+          // FF=proprietaria), "?" se non apribile.
+          String ids = "";
+          for (int k = 0; k < radio_->usbDevInfoCount(); k++) {
+            const icom705::UsbDevInfo& di = radio_->usbDevInfo(k);
+            char b[64];
+            if (!di.nOpen) snprintf(b, sizeof(b), " | #%d ?", k);
+            else {
+              snprintf(b, sizeof(b), " | #%d %04X:%04X c%02X s%u i:", k, di.vid, di.pid, di.devClass, di.speed);
+            }
+            ids += b;
+            for (int q = 0; di.nOpen && q < di.nIntf && q < 8; q++) { char c[4]; snprintf(c, sizeof(c), "%02X", di.cls[q]); ids += c; if (q + 1 < di.nIntf && q < 7) ids += ","; }
+          }
+          drawStat(canvas, T("Audio USB NON trovato  disp:", "USB audio NOT found  dev:") + String(dg.nDev) +
+                           T(" audio:", " audio:") + String(dg.nAudIntf) + ids);
+        }
       } else {
         // 03/12/2026: stessa diagnostica del WiFi - se campioni/s resta 0 lo
         // streaming isocrono non consegna nulla (vedi log seriale [usbFindAudio]).
         if (!radio_->usbAudioEnabled() || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
+        const icom705::UsbAudDiag& dg = radio_->usbAudioDiag();   // v2.32: errori claim/submit e transfer a schermo
+        String err = "";
+        if (dg.claimErr > 0)  err += T("  ERR claim:", "  ERR claim:") + String(dg.claimErr, HEX);
+        if (dg.submitErr > 0) err += T("  ERR submit:", "  ERR submit:") + String(dg.submitErr, HEX);
+        if (dg.onOtherDev) err += T("  (hub)", "  (hub)");
+        err += "  ok/err:" + String(dg.xferOk) + "/" + String(dg.xferBad);
         drawStat(canvas, String("Audio USB: ") + (radio_->usbAudioEnabled() ? T("streaming attivo", "streaming active") : T("streaming NON attivo", "streaming NOT active")) +
                           "   " + String(radio_->usbAudioSampleRateHz()) + " Hz" +
                           T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +
                           T("   pitch radio: ", "   radio pitch: ") + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
-                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()));
+                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()) + err);
       }
     } else {
       // v2.08-RTOSexp21: al posto del placeholder fisso, diagnostica vera

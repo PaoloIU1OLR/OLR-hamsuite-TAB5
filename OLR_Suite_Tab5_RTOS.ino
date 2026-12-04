@@ -1,4 +1,40 @@
-// OLR Suite Tab5 - v2.30 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.33 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.33 (04/12/2026): prova v2.32 sul campo -> audio USB non trovato, "disp:2 audio:0".
+// CW Assist ora mostra l'identikit di ogni dispositivo sul cavo (VID:PID, classe,
+// velocita', classi delle interfacce) e la ricerca dell'audio sugli altri
+// dispositivi dura 6s invece di 3s. Nessun'altra modifica.
+//
+// v2.32 (04/12/2026): CW Assist con audio via cavo USB - segnalato che col CAT USB collegato
+// CW Assist diceva comunque "IC-705 non collegata". Il messaggio univa due casi diversi
+// (radio non collegata / audio USB non trovato): ora separati, e quando manca solo l'audio
+// mostra a schermo cosa ha visto sul cavo (dispositivi, interfacce audio, endpoint, bit).
+// radio_icom705.h: audio cercato anche su un dispositivo USB separato dietro hub interno
+// (schema tipico Icom: seriale + "USB Audio CODEC"), accettati campioni a 24 bit oltre ai
+// 16, frequenza fissata con SET_CUR, errori claim/submit e transfer contati e mostrati.
+// Sempre in v2.32 (stessa sera, prima del primo flash):
+// - staccando il cavo dalla USB-A il Tab5 si riavviava/spegneva: chiusura USB riscritta
+//   (endpoint fermati e svuotati, attesa del rientro di tutti i transfer prima di liberarli).
+// - Accordo automatico Loop "non trova mai l'accordo": attesa del motore basata su status
+//   letto apposta (prima flag vecchio di 1s -> ROS letto a motore in corsa), ROS oltre 3.0
+//   non piu' piatto a 9.9, nuova scansione del rumore SENZA trasmettere (S-meter) per
+//   trovare la risonanza, poi rifinitura ROS breve a passo fine; partenza dalla memoria
+//   piu' vicina in frequenza.
+//
+// v2.31 (04/12/2026): tre piccole migliorie richieste dall'utente.
+//  1) Luminosita' dalla barra in alto: nuovo tasto "sole" a sinistra della batteria (raggi
+//     accesi = livello); ogni tocco passa al livello successivo (20->40->60->80->100->20%) e
+//     il valore si salva su SD (chiave BRIGHT gia' esistente), quindi resta al riavvio.
+//  2) Contatore di attivazione POTA/SOTA: LogPanel::activationCount() conta i QSO di oggi
+//     (UTC) fatti come mia attivazione con il riferimento attuale, senza doppioni stesso
+//     nominativo/banda/modo. Si vede nella barra in alto al posto del nominativo ("IT-1234
+//     7/10", arancio, verde da 10), nella riga informativa del Log e nel riquadro Logbook
+//     della Home (prima la Home contava tutti i QSO del giorno, anche non di attivazione).
+//     Aggiornato una volta al secondo dal loop(), solo calcolo in memoria.
+//  3) Orologio interno (RTC RX8130 del Tab5): oltre al salvataggio ad ogni sync NTP (v1.90),
+//     ora all'avvio l'ora di sistema viene presa esplicitamente dall'RTC se non e' ancora
+//     valida e se l'RTC contiene una data sensata (anno 2024-2099) - prima ci si affidava
+//     solo a M5.begin(). Consumo: nessuno in piu' (il chip RTC e' sempre alimentato comunque).
 //
 // v2.30 (04/12/2026): CW in doppio pannello - segnalato dall'utente che anche Assist, TX e
 // Impostazioni venivano tagliate a destra come la Trainer. Le posizioni delle 4 schede non sono
@@ -1713,8 +1749,11 @@ uint8_t stableRotation(uint8_t candidate, uint8_t current) {
 // Dalla v0.83 la barra di stato vera e propria e' in status_bar.h (ora
 // locale+UTC, scambio dati, WiFi, Bluetooth, scorciatoia Settaggi) - qui
 // resta solo il punto di aggancio nel loop() principale.
+// v2.31: contatore attivazione POTA/SOTA per la barra (aggiornato 1 volta/s in loop()).
+static int g_activationCount = -1;
+
 void drawTopBar() {
-  StatusBar::draw(canvas, config, *activeRadioLink());   // v0.90: IC-705 o QMX/RedCorner, qualunque sia attiva
+  StatusBar::draw(canvas, config, *activeRadioLink(), g_activationCount);   // v0.90: IC-705 o QMX/RedCorner, qualunque sia attiva
 }
 
 // Gestisce il tap su una voce della sidebar, in modalita' singola o doppia.
@@ -2017,6 +2056,12 @@ void handleTouch() {
   // barra occupa y=[0, TOPBAR_H) prima di qualunque spostamento.
   StatusBar::Action barAction = StatusBar::onTouch(t.x, t.y, config);
   if (barAction == StatusBar::Action::OPEN_SETTINGS) { selectPanel(PANEL_SETTINGS); return; }
+  if (barAction == StatusBar::Action::CYCLE_BRIGHTNESS) {   // v2.31: tasto "sole" della barra
+    config.brightness = StatusBar::nextBrightness(config.brightness);
+    M5.Display.setBrightness(config.brightness);
+    configSave(config);
+    return;
+  }
 
   // v2.25: icona Home in cima alla barra laterale -> chiude il/i pannelli e torna alla Home.
   if (dashboard.hitTestHomeBtn(t.x, t.y, sidebarCount)) {
@@ -2214,13 +2259,14 @@ static void updateHomeInfo() {
     int total = 0, lastHour = 0, nCalls = 0;
     String first, last, calls[3];
     logPanel.homeSummary(total, first, last, lastHour, calls, nCalls, 3);
-    bool act = config.logActivation && config.myPota.length();
+    int actN = logPanel.activationCount();   // v2.31: QSO validi dell'attivazione, non tutti quelli di oggi
+    bool act = actN >= 0;
     if (act) {
-      k.big = String(total) + " / 10 QSO";
-      k.bar = total / 10.0f;
-      k.barCol = total >= 10 ? Theme::COL_OK : Theme::COL_WARN;
-      k.bigCol = total >= 10 ? Theme::COL_OK : Theme::COL_TEXT;
-      k.add(config.myPota + (total >= 10 ? String(T("  valida!", "  valid!")) : String("")), total >= 10 ? Theme::COL_OK : Theme::COL_ACCENT2);
+      k.big = String(actN) + " / 10 QSO";
+      k.bar = actN / 10.0f;
+      k.barCol = actN >= 10 ? Theme::COL_OK : Theme::COL_WARN;
+      k.bigCol = actN >= 10 ? Theme::COL_OK : Theme::COL_TEXT;
+      k.add(config.myPota + (actN >= 10 ? String(T("  valida!", "  valid!")) : String("")), actN >= 10 ? Theme::COL_OK : Theme::COL_ACCENT2);
     } else {
       k.big = String(total) + T(" QSO oggi", " QSOs today");
     }
@@ -2500,7 +2546,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.30"
+#define OLR_FW_VERSION "v2.33"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;
@@ -2673,6 +2719,21 @@ void setup() {
   }
   bool cfgFound = configLoad(config);
   M5.Display.setBrightness(config.brightness);
+  // v2.31: ora dall'RTC del Tab5 (RX8130) se l'orologio di sistema non e' ancora valido - utile
+  // in portatile/POTA senza rete: Log, Satelliti e barra hanno l'ora giusta da subito. Si
+  // accetta solo una data sensata (RTC mai impostato o batteria tampone scarica = anno strano).
+  if (time(nullptr) < StatusBar::NTP_SANE_EPOCH && M5.Rtc.isEnabled()) {
+    auto dt = M5.Rtc.getDateTime();
+    if (dt.date.year >= 2024 && dt.date.year < 2100) {
+      M5.Rtc.setSystemTimeFromRtc();
+      Serial.printf("[rtc] ora di sistema dall'RTC: %04d-%02d-%02d %02d:%02d:%02d UTC\n",
+                    dt.date.year, dt.date.month, dt.date.date, dt.time.hours, dt.time.minutes, dt.time.seconds);
+    } else {
+      Serial.printf("[rtc] RTC presente ma data non valida (anno %d): si aspetta l'NTP\n", dt.date.year);
+    }
+  } else if (!M5.Rtc.isEnabled()) {
+    Serial.println("[rtc] RTC non abilitato da M5Unified su questa board");
+  }
   g_lastActivityMs = millis();   // v2.1x: il conteggio per lo spegnimento display parte da qui, non da zero
   applyRotation(computeRotation(0)); // v2.26: subito nel verso giusto (config gia' letto), cosi' la schermata d'avvio non si gira a meta'
   // v2.20: lingua - al primo avvio (nessun file di config) la si chiede e si salva
@@ -2913,6 +2974,17 @@ void loop() {
   if (toApply != lastRotation) applyRotation(toApply);
 
   clockTick();   // v1.90: NTP anche se il WiFi arriva dopo l'avvio + salvataggio ora nell'RTC
+
+  // v2.31: contatore attivazione per la barra in alto - una volta al secondo, solo calcolo sui
+  // QSO in memoria (ensureLoaded() legge la SD solo al cambio di giorno UTC o al primo giro).
+  {
+    static unsigned long lastActMs = 0;
+    if (millis() - lastActMs > 1000) {
+      lastActMs = millis();
+      logPanel.ensureLoaded();
+      g_activationCount = logPanel.activationCount();
+    }
+  }
 
   // v1.98: handleTouch()/handleKeyboard() spostati in cima a loop(), vedi li'.
 

@@ -727,6 +727,11 @@ static usb_transfer_t* s_usbIn = nullptr;
 static usb_transfer_t* s_usbOut = nullptr;
 static usb_transfer_t* s_usbCtrl = nullptr;
 static volatile bool s_usbOutBusy = false, s_usbCtrlDone = false, s_usbCtrlOk = false;
+// v2.32: transfer "in volo" - alla disconnessione del cavo non si libera MAI
+// un transfer ancora in mano allo stack USB (causa probabile del riavvio/
+// spegnimento del Tab5 staccando il cavo dalla USB-A).
+static volatile bool s_usbInPending = false, s_ctrlPending = false;
+static volatile int  s_audPending = 0;
 static uint8_t s_usbFrame[CIV_MAX];                    // ricomposizione dei messaggi CI-V (FE FE ... FD)
 static int s_usbFrameLen = 0;
 
@@ -772,15 +777,16 @@ static void usbFeed(const uint8_t* d, int n) {
 }
 
 static void usbInDone(usb_transfer_t* t) {
+    s_usbInPending = false;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED && t->actual_num_bytes > 0) usbFeed(t->data_buffer, t->actual_num_bytes);
-    if (!g_stop && !s_usbGone && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
+    if (!g_stop && !s_usbGone && (t->status == USB_TRANSFER_STATUS_COMPLETED || t->status == USB_TRANSFER_STATUS_TIMED_OUT)) {
         t->num_bytes = s_usbMps;
-        usb_host_transfer_submit(t);
+        if (usb_host_transfer_submit(t) == ESP_OK) s_usbInPending = true;
     }
 }
 
 static void usbOutDone(usb_transfer_t*) { s_usbOutBusy = false; }
-static void usbCtrlDone(usb_transfer_t* t) { s_usbCtrlOk = (t->status == USB_TRANSFER_STATUS_COMPLETED); s_usbCtrlDone = true; }
+static void usbCtrlDone(usb_transfer_t* t) { s_usbCtrlOk = (t->status == USB_TRANSFER_STATUS_COMPLETED); s_usbCtrlDone = true; s_ctrlPending = false; }
 
 // richiesta di classe CDC sulla porta seriale (impostazioni della linea)
 static bool usbCdcRequest(uint8_t req, uint16_t value, const uint8_t* data, uint16_t len) {
@@ -795,8 +801,10 @@ static bool usbCdcRequest(uint8_t req, uint16_t value, const uint8_t* data, uint
     s_usbCtrl->device_handle = s_usbDev;
     s_usbCtrl->bEndpointAddress = 0;
     s_usbCtrl->callback = usbCtrlDone;
+    if (s_ctrlPending) return false;                    // il precedente non e' ancora tornato
     s_usbCtrlDone = false;
     if (usb_host_transfer_submit_control(s_usbClient, s_usbCtrl) != ESP_OK) return false;
+    s_ctrlPending = true;
     uint32_t t0 = millis();
     while (!s_usbCtrlDone && millis() - t0 < 1000) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(10));
     return s_usbCtrlDone && s_usbCtrlOk;
@@ -862,20 +870,77 @@ static volatile bool     g_usbAudRequested = false;  // richiesto da cw_assist_a
 static volatile bool     g_usbAudEnabled   = false;  // transfer isocroni davvero in volo
 static uint8_t  s_audIntf = 0, s_audAlt = 0, s_audEp = 0;
 static uint16_t s_audMps = 0;
-static uint8_t  s_audChannels = 1, s_audBitRes = 16;
+static uint8_t  s_audChannels = 1, s_audBitRes = 16, s_audSubframe = 2;
 static uint32_t s_audSampleRateHz = 48000;
 static bool     s_audClaimed = false;
 static const int AUD_XFERS = 3, AUD_PKTS = 4;
 static usb_transfer_t *s_audXfer[AUD_XFERS] = {nullptr, nullptr, nullptr};
+// v2.32: se la radio espone l'audio come dispositivo USB SEPARATO dietro un
+// hub interno (schema tipico Icom: porta seriale + "USB Audio CODEC"), qui
+// c'e' l'handle di quel secondo dispositivo; nullptr = audio sullo stesso
+// dispositivo del CI-V (s_usbDev).
+static usb_device_handle_t s_audDev = nullptr;
+
+// v2.32: diagnostica visibile sullo schermo di CW Assist (prima solo Serial,
+// che sul campo non si legge): perche' l'audio USB non e' disponibile.
+struct UsbAudDiag {
+    uint8_t nDev;        // dispositivi USB visti sulla presa
+    uint8_t nAudIntf;    // interfacce classe Audio (0x01) trovate (tutti gli alt-setting)
+    uint8_t nIsoIn;      // endpoint isocroni IN trovati in interfacce Audio
+    uint8_t bits;        // risoluzione dell'ultimo formato letto
+    uint8_t onOtherDev;  // 1 = audio trovato su un dispositivo diverso da quello CI-V (hub)
+    int     claimErr;    // esito usb_host_interface_claim (0 = ok, -1 = mai provato)
+    int     submitErr;   // esito usb_host_transfer_submit (0 = ok, -1 = mai provato)
+    uint32_t xferOk;     // transfer isocroni completati
+    uint32_t xferBad;    // transfer isocroni con errore
+};
+static UsbAudDiag g_audDiag = {0, 0, 0, 0, 0, -1, -1, 0, 0};
+
+// v2.33: identikit dei dispositivi visti sul cavo (prima prova sul campo: 2 dispositivi,
+// 0 interfacce audio - serve sapere COSA sono: hub? seconda porta seriale? altro?).
+struct UsbDevInfo { uint16_t vid, pid; uint8_t devClass, speed, nIntf, nOpen; uint8_t cls[8]; };
+static UsbDevInfo g_devInfo[4];
+static volatile int g_devInfoN = 0;
+static void usbDescribe(int slot, usb_device_handle_t h, uint8_t opened) {
+    if (slot < 0 || slot >= 4) return;
+    UsbDevInfo d = {};
+    d.nOpen = opened;
+    const usb_device_desc_t* dd = nullptr;
+    const usb_config_desc_t* cd = nullptr;
+    usb_device_info_t info = {};
+    if (h && usb_host_get_device_descriptor(h, &dd) == ESP_OK && dd) { d.vid = dd->idVendor; d.pid = dd->idProduct; d.devClass = dd->bDeviceClass; }
+    if (h && usb_host_device_info(h, &info) == ESP_OK) d.speed = (uint8_t) info.speed;
+    if (h && usb_host_get_active_config_descriptor(h, &cd) == ESP_OK && cd) {
+        const uint8_t* p = (const uint8_t*) cd;
+        int total = cd->wTotalLength;
+        for (int off = 0; off + 2 <= total; off += p[off]) {
+            if (p[off] < 2) break;
+            if (p[off + 1] == 0x04 && off + 9 <= total && p[off + 3] == 0) {   // solo alt-setting 0
+                if (d.nIntf < 8) d.cls[d.nIntf] = p[off + 5];
+                d.nIntf++;
+            }
+        }
+    }
+    g_devInfo[slot] = d;
+    if (slot + 1 > g_devInfoN) g_devInfoN = slot + 1;
+    Serial.printf("[usbDev] #%d %04X:%04X class=%02X speed=%u intf=%u (classi:", slot, d.vid, d.pid, d.devClass, d.speed, d.nIntf);
+    for (int i = 0; i < d.nIntf && i < 8; i++) Serial.printf(" %02X", d.cls[i]);
+    Serial.println(")");
+}
+
+static usb_device_handle_t audHandle() { return s_audDev ? s_audDev : s_usbDev; }
 
 // Ricevuto un blocco di pacchetti isocroni: estrae il primo canale (se
-// stereo) a 16 bit e lo passa al sink comune (lo stesso usato per l'audio
-// WiFi, vedi g_audioSink/AudioSink sopra) - a CW Assist non interessa il
-// trasporto, solo il flusso PCM. *** Formati diversi da 16 bit non sono
-// decodificati (vedi usbFindAudio: scartati a priori) ***.
+// stereo) e lo passa al sink comune (lo stesso usato per l'audio WiFi) - a
+// CW Assist non interessa il trasporto, solo il flusso PCM 16 bit.
+// v2.32: gestiti anche campioni a 24 bit (sottoframe da 3 byte, si tengono
+// i 16 bit alti) oltre ai 16 bit.
 static void usbAudioXferDone(usb_transfer_t *t) {
+    if (s_audPending > 0) s_audPending--;
+    if (t->status == USB_TRANSFER_STATUS_COMPLETED) g_audDiag.xferOk++; else g_audDiag.xferBad++;
     if (g_usbAudEnabled && t->status == USB_TRANSFER_STATUS_COMPLETED && g_audioSink) {
-        int bytesPerFrame = 2 * (s_audChannels ? s_audChannels : 1);
+        int sub = s_audSubframe ? s_audSubframe : 2;
+        int bytesPerFrame = sub * (s_audChannels ? s_audChannels : 1);
         for (int k = 0; k < t->num_isoc_packets; k++) {
             int n = t->isoc_packet_desc[k].actual_num_bytes;
             if (n <= 0) continue;
@@ -887,66 +952,61 @@ static void usbAudioXferDone(usb_transfer_t *t) {
             if (m > 1024) m = 1024;
             for (int i = 0; i < m; i++) {
                 const uint8_t* s = d + i * bytesPerFrame;
-                mono[i] = (int16_t) (s[0] | (s[1] << 8));   // primo canale, 16 bit little-endian
+                mono[i] = (int16_t) (s[sub - 2] | (s[sub - 1] << 8));   // primo canale, 16 bit piu' significativi, little-endian
             }
             g_audioSink(mono, m);
         }
     }
-    if (g_usbAudEnabled && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
+    if (g_usbAudEnabled && !g_stop && !s_usbGone &&
+        t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
         t->num_bytes = s_audMps * AUD_PKTS;
         for (int k = 0; k < AUD_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_audMps;
-        usb_host_transfer_submit(t);
+        if (usb_host_transfer_submit(t) == ESP_OK) s_audPending++;
     }
 }
 
-// Cerca, nello STESSO descrittore di configurazione gia' letto da
-// usbFindCdc() sopra, un'interfaccia Audio Streaming (classe 0x01) con un
-// endpoint isocrono IN a banda non nulla, leggendo dal descrittore Format
-// Type (CS_INTERFACE, sottotipo 0x02, tipo TYPE_I) canali/bit/frequenza
-// reali della radio - l'alt-setting 0 di UAC e' quasi sempre "zero banda"
-// (stream spento) e viene scartata dal confronto sulla banda massima.
-// 02/12/2026: diagnostica via Serial (nessuna esisteva prima in questo file)
-// per il primo collegamento vero - l'utente ha riferito di vedere solo
-// Microfono/WiFi in CW Assist anche col 705 collegato via USB, cioe'
-// g_usbAudAvail resta false: senza hardware qui non si puo' riprodurre il
-// problema, questi log servono a vedere dal Serial Monitor (115200 baud,
-// stesso usato dal resto del progetto) SE/COME il descrittore USB del 705
-// espone un'interfaccia Audio Streaming e PERCHE' viene scartata (nessuna
-// interfaccia classe 0x01 trovata affatto, trovata ma a banda zero su ogni
-// alt-setting, formato non a 16 bit, ecc.) - una volta noto il motivo si
-// puo' correggere la condizione giusta invece di indovinare alla cieca.
-// Non modifica la logica esistente, solo stampe aggiuntive.
+// Cerca nel descrittore di configurazione un'interfaccia Audio Streaming
+// (classe 0x01) con un endpoint isocrono IN a banda non nulla, leggendo dal
+// descrittore Format Type (CS_INTERFACE, sottotipo 0x02, TYPE_I)
+// canali/bit/frequenza reali. L'alt-setting 0 di UAC e' "zero banda" e
+// viene scartata dal confronto sulla banda massima.
+// v2.32: accetta 16 e 24 bit (prima solo 16), conta cosa trova per la
+// diagnostica a schermo, log Serial invariati.
 static bool usbFindAudio(const usb_config_desc_t* cfg) {
     const uint8_t* p = (const uint8_t*)cfg; int total = cfg->wTotalLength;
     int curIntf = -1, curAlt = -1, curClass = -1, curSub = -1;
-    uint8_t curCh = 1, curBits = 16; uint32_t curRate = 48000;
+    uint8_t curCh = 2, curBits = 16, curSubf = 2; uint32_t curRate = 48000;
     uint8_t bestIntf = 0, bestAlt = 0, bestEp = 0; uint16_t bestMps = 0;
-    uint8_t bestCh = 1, bestBits = 16; uint32_t bestRate = 48000;
+    uint8_t bestCh = 1, bestBits = 16, bestSubf = 2; uint32_t bestRate = 48000;
     Serial.printf("[usbFindAudio] scansione descrittore, wTotalLength=%d\n", total);
     for (int off = 0; off + 2 <= total; off += p[off]) {
         uint8_t len = p[off], type = p[off + 1]; if (len < 2) break;
         if (type == 0x04 && off + 9 <= total) {                 // interfaccia standard
             curIntf = p[off + 2]; curAlt = p[off + 3]; curClass = p[off + 5]; curSub = p[off + 6];
             if (curClass == 0x01) {
+                g_audDiag.nAudIntf++;
                 Serial.printf("[usbFindAudio]  interfaccia Audio (classe 0x01) intf=%d alt=%d subclass=0x%02X\n",
                               curIntf, curAlt, curSub);
             }
-        } else if (type == 0x24 && curClass == 0x01 && curSub == 0x02 /* AS, FORMAT_TYPE */
-                   && len >= 8 && p[off + 3] == 0x01 /* TYPE_I: PCM */) {
+        } else if (type == 0x24 && curClass == 0x01 && curSub == 0x02 /* AS */
+                   && len >= 8 && p[off + 2] == 0x02 /* FORMAT_TYPE */ && p[off + 3] == 0x01 /* TYPE_I: PCM */) {
             curCh = p[off + 4];
+            curSubf = p[off + 5];
             curBits = p[off + 6];
             if (len >= 11) curRate = (uint32_t) p[off + 8] | ((uint32_t) p[off + 9] << 8) | ((uint32_t) p[off + 10] << 16);
-            Serial.printf("[usbFindAudio]   FORMAT_TYPE intf=%d alt=%d: ch=%u bit=%u rate=%u\n",
-                          curIntf, curAlt, curCh, curBits, curRate);
+            g_audDiag.bits = curBits;
+            Serial.printf("[usbFindAudio]   FORMAT_TYPE intf=%d alt=%d: ch=%u subframe=%u bit=%u rate=%u\n",
+                          curIntf, curAlt, curCh, curSubf, curBits, curRate);
         } else if (type == 0x05 && off + 7 <= total && curClass == 0x01 /* AUDIO */) {
             uint8_t addr = p[off + 2], attr = p[off + 3] & 0x03;
-            uint16_t m = p[off + 4] | (p[off + 5] << 8);
+            uint16_t m = (p[off + 4] | (p[off + 5] << 8)) & 0x7FF;
+            bool fmtOk = (curSubf == 2 || curSubf == 3) && curBits >= 16 && curBits <= 24;
+            if (attr == 0x01 && (addr & 0x80)) g_audDiag.nIsoIn++;
             Serial.printf("[usbFindAudio]   endpoint intf=%d alt=%d addr=0x%02X attr=%u mps=%u bit=%u %s\n",
-                          curIntf, curAlt, addr, attr, m, curBits,
-                          (curBits == 16) ? "" : "(SCARTATO: non 16 bit)");
-            if (attr == 0x01 && (addr & 0x80) && curBits == 16 && m > bestMps) {       // isocrono, IN, 16 bit, banda massima vista finora
+                          curIntf, curAlt, addr, attr, m, curBits, fmtOk ? "" : "(SCARTATO: formato)");
+            if (attr == 0x01 && (addr & 0x80) && fmtOk && m > bestMps) {   // isocrono, IN, 16/24 bit, banda massima
                 bestIntf = (uint8_t) curIntf; bestAlt = (uint8_t) curAlt; bestEp = addr; bestMps = m;
-                bestCh = curCh; bestBits = curBits; bestRate = curRate;
+                bestCh = curCh; bestBits = curBits; bestSubf = curSubf; bestRate = curRate;
             }
         }
     }
@@ -954,54 +1014,116 @@ static bool usbFindAudio(const usb_config_desc_t* cfg) {
         Serial.println("[usbFindAudio] NESSUNA interfaccia audio USB utilizzabile trovata (vedi log sopra)");
         return false;
     }
-    Serial.printf("[usbFindAudio] scelta: intf=%d alt=%d ep=0x%02X mps=%u ch=%u bit=%u rate=%u\n",
-                  bestIntf, bestAlt, bestEp, bestMps, bestCh, bestBits, bestRate);
+    Serial.printf("[usbFindAudio] scelta: intf=%d alt=%d ep=0x%02X mps=%u ch=%u subframe=%u bit=%u rate=%u\n",
+                  bestIntf, bestAlt, bestEp, bestMps, bestCh, bestSubf, bestBits, bestRate);
     s_audIntf = bestIntf; s_audAlt = bestAlt; s_audEp = bestEp; s_audMps = bestMps;
-    s_audChannels = bestCh; s_audBitRes = bestBits; s_audSampleRateHz = bestRate ? bestRate : 48000;
+    s_audChannels = bestCh ? bestCh : 1; s_audBitRes = bestBits; s_audSubframe = bestSubf;
+    s_audSampleRateHz = bestRate ? bestRate : 48000;
     return true;
 }
 
+// v2.32: UAC1 SET_CUR SAMPLING_FREQ sull'endpoint audio, per fissare la
+// frequenza letta dal descrittore (alcuni codec partono a un'altra). Se il
+// dispositivo non la gestisce (STALL) non e' un errore: si va avanti.
+static volatile bool s_audCtrlDone = false;
+static void audCtrlDone(usb_transfer_t*) { s_audCtrlDone = true; s_ctrlPending = false; }
+static void usbAudioSetRate() {
+    if (!s_usbCtrl) return;
+    usb_setup_packet_t* sp = (usb_setup_packet_t*)s_usbCtrl->data_buffer;
+    sp->bmRequestType = 0x22;                          // classe, verso l'endpoint
+    sp->bRequest = 0x01;                               // SET_CUR
+    sp->wValue = 0x0100;                               // SAMPLING_FREQ_CONTROL
+    sp->wIndex = s_audEp;
+    sp->wLength = 3;
+    uint8_t* d = s_usbCtrl->data_buffer + sizeof(usb_setup_packet_t);
+    d[0] = s_audSampleRateHz & 0xFF; d[1] = (s_audSampleRateHz >> 8) & 0xFF; d[2] = (s_audSampleRateHz >> 16) & 0xFF;
+    s_usbCtrl->num_bytes = sizeof(usb_setup_packet_t) + 3;
+    s_usbCtrl->device_handle = audHandle();
+    s_usbCtrl->bEndpointAddress = 0;
+    s_usbCtrl->callback = audCtrlDone;
+    if (s_ctrlPending) return;
+    s_audCtrlDone = false;
+    if (usb_host_transfer_submit_control(s_usbClient, s_usbCtrl) != ESP_OK) return;
+    s_ctrlPending = true;
+    uint32_t t0 = millis();
+    while (!s_audCtrlDone && millis() - t0 < 500) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(10));
+}
+
 // Avvia/ferma davvero lo streaming isocrono - chiamate SOLO da dentro
-// usbTask() (stessa disciplina "un solo task possiede il client USB" gia'
-// documentata per l'I/Q della QMX, vedi qmx.h/piano).
+// usbTask() (stessa disciplina "un solo task possiede il client USB").
 static bool usbAudioStart() {
-    if (!s_usbDev || !s_usbClient || !g_usbAudAvail) return false;
+    if (!audHandle() || !s_usbClient || !g_usbAudAvail) return false;
+    if (s_audPending > 0) return false;   // transfer precedenti non ancora rientrati: si riprova al giro dopo
     if (!s_audClaimed) {
-        if (usb_host_interface_claim(s_usbClient, s_usbDev, s_audIntf, s_audAlt) != ESP_OK) return false;
+        esp_err_t e = usb_host_interface_claim(s_usbClient, audHandle(), s_audIntf, s_audAlt);
+        g_audDiag.claimErr = (int) e;
+        if (e != ESP_OK) { g_usbAudRequested = false; return false; }   // non riprovare a raffica
         s_audClaimed = true;
+        usbAudioSetRate();
     }
     for (int i = 0; i < AUD_XFERS; i++) {
         if (!s_audXfer[i]) {
-            if (usb_host_transfer_alloc(s_audMps * AUD_PKTS, AUD_PKTS, &s_audXfer[i]) != ESP_OK) return false;
+            if (usb_host_transfer_alloc(s_audMps * AUD_PKTS, AUD_PKTS, &s_audXfer[i]) != ESP_OK) { g_usbAudRequested = false; return false; }
         }
         usb_transfer_t* t = s_audXfer[i];
-        t->device_handle = s_usbDev;
+        t->device_handle = audHandle();
         t->bEndpointAddress = s_audEp;
         t->callback = usbAudioXferDone;
         t->num_bytes = s_audMps * AUD_PKTS;
         for (int k = 0; k < AUD_PKTS; k++) t->isoc_packet_desc[k].num_bytes = s_audMps;
         g_usbAudEnabled = true;             // va messo a true PRIMA di submit: il callback lo controlla
-        if (usb_host_transfer_submit(t) != ESP_OK) { g_usbAudEnabled = false; return false; }
+        esp_err_t e = usb_host_transfer_submit(t);
+        g_audDiag.submitErr = (int) e;
+        if (e == ESP_OK) s_audPending++;
+        if (e != ESP_OK) { g_usbAudEnabled = false; g_usbAudRequested = false; return false; }
     }
     return true;
 }
 
 static void usbAudioStop() { g_usbAudEnabled = false; }
 
+// v2.32: chiusura riscritta per lo stacco "a caldo" del cavo (segnalato:
+// staccando il cavo dalla USB-A il Tab5 si riavviava o si spegneva).
+// Sequenza raccomandata dallo stack USB Host: fermare e svuotare ogni
+// endpoint (i transfer tornano indietro dai callback), ASPETTARE che siano
+// rientrati tutti, poi rilasciare interfacce/chiudere dispositivi e solo
+// alla fine liberare i transfer. Prima si liberavano transfer ancora in
+// volo (audio isocroni mai fermati, OUT del CI-V) e si rilasciavano
+// interfacce con transfer pendenti. Un transfer che non rientra entro il
+// tempo limite NON viene liberato: meglio perdere pochi byte di RAM che
+// far ripartire il Tab5.
 static void usbCloseDevice() {
-    if (s_usbIn) { usb_host_endpoint_halt(s_usbDev, s_usbEpIn); usb_host_endpoint_flush(s_usbDev, s_usbEpIn); usb_host_endpoint_clear(s_usbDev, s_usbEpIn); }
-    for (int i = 0; i < 20; i++) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(5));
-    if (s_audClaimed && s_usbDev) { usb_host_interface_release(s_usbClient, s_usbDev, s_audIntf); s_audClaimed = false; }
-    for (int i = 0; i < AUD_XFERS; i++) if (s_audXfer[i]) { usb_host_transfer_free(s_audXfer[i]); s_audXfer[i] = nullptr; }
-    g_usbAudEnabled = false; g_usbAudRequested = false; g_usbAudAvail = false;
+    g_usbAudEnabled = false; g_usbAudRequested = false;
+    if (s_usbDev && s_usbEpIn)  { usb_host_endpoint_halt(s_usbDev, s_usbEpIn);  usb_host_endpoint_flush(s_usbDev, s_usbEpIn); }
+    if (s_usbDev && s_usbEpOut) { usb_host_endpoint_halt(s_usbDev, s_usbEpOut); usb_host_endpoint_flush(s_usbDev, s_usbEpOut); }
+    if (s_audClaimed && audHandle() && s_audEp) { usb_host_endpoint_halt(audHandle(), s_audEp); usb_host_endpoint_flush(audHandle(), s_audEp); }
+    uint32_t t0 = millis();
+    while ((s_usbInPending || s_usbOutBusy || s_audPending > 0 || s_ctrlPending) && millis() - t0 < 1500)
+        usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(10));
+    for (int i = 0; i < 10; i++) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(5));
+    if (s_usbDev && s_usbEpIn)  usb_host_endpoint_clear(s_usbDev, s_usbEpIn);
+    if (s_usbDev && s_usbEpOut) usb_host_endpoint_clear(s_usbDev, s_usbEpOut);
+    if (s_audClaimed && audHandle() && s_audEp) usb_host_endpoint_clear(audHandle(), s_audEp);
+    if (s_audClaimed && audHandle()) { usb_host_interface_release(s_usbClient, audHandle(), s_audIntf); s_audClaimed = false; }
+    if (s_audPending <= 0) {
+        for (int i = 0; i < AUD_XFERS; i++) if (s_audXfer[i]) { usb_host_transfer_free(s_audXfer[i]); s_audXfer[i] = nullptr; }
+        s_audPending = 0;
+    }
+    g_usbAudAvail = false;
+    if (s_audDev) { usb_host_device_close(s_usbClient, s_audDev); s_audDev = nullptr; }   // audio dietro hub
     if (s_usbDev) {
         usb_host_interface_release(s_usbClient, s_usbDev, s_usbIntfData);
         usb_host_device_close(s_usbClient, s_usbDev);
         s_usbDev = nullptr;
     }
-    if (s_usbIn) { usb_host_transfer_free(s_usbIn); s_usbIn = nullptr; }
-    if (s_usbOut) { usb_host_transfer_free(s_usbOut); s_usbOut = nullptr; }
-    if (s_usbCtrl) { usb_host_transfer_free(s_usbCtrl); s_usbCtrl = nullptr; }
+    if (s_usbIn && !s_usbInPending)  { usb_host_transfer_free(s_usbIn);  s_usbIn = nullptr; }
+    if (s_usbOut && !s_usbOutBusy)   { usb_host_transfer_free(s_usbOut); s_usbOut = nullptr; }
+    if (s_usbCtrl && !s_ctrlPending) { usb_host_transfer_free(s_usbCtrl); s_usbCtrl = nullptr; }
+    // transfer non rientrati: si "dimenticano" (non liberati) per non toccare memoria
+    // ancora usata dallo stack; i flag tornano puliti per la prossima connessione.
+    s_usbIn = nullptr; s_usbOut = nullptr; s_usbCtrl = nullptr;
+    for (int i = 0; i < AUD_XFERS; i++) s_audXfer[i] = nullptr;
+    s_usbInPending = false; s_usbOutBusy = false; s_audPending = 0; s_ctrlPending = false;
 }
 
 static void usbTask(void*) {
@@ -1029,6 +1151,8 @@ static void usbTask(void*) {
     g_state = ST_HANDSHAKE;
     bool ok = false;
     uint32_t t0 = millis(), lastScan = 0;
+    s_audDev = nullptr;
+    uint8_t cdcAddr = 0;
     while (!g_stop && !ok && millis() - t0 < 12000) {
         usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(50));
         if (millis() - lastScan < 300) continue;
@@ -1036,14 +1160,17 @@ static void usbTask(void*) {
         uint8_t list[8];
         int nd = 0;
         if (usb_host_device_addr_list_fill(8, list, &nd) != ESP_OK) continue;
+        g_audDiag = UsbAudDiag{(uint8_t) nd, 0, 0, 0, 0, -1, -1, 0, 0};
+        g_devInfoN = 0;
         for (int i = 0; i < nd && !ok; i++) {
             usb_device_handle_t h = nullptr;
             const usb_device_desc_t* dd = nullptr;
             const usb_config_desc_t* cd = nullptr;
-            if (usb_host_device_open(s_usbClient, list[i], &h) != ESP_OK) continue;
+            if (usb_host_device_open(s_usbClient, list[i], &h) != ESP_OK) { usbDescribe(i, nullptr, 0); continue; }
+            usbDescribe(i, h, 1);
             if (usb_host_get_device_descriptor(h, &dd) == ESP_OK &&
                 usb_host_get_active_config_descriptor(h, &cd) == ESP_OK && usbFindCdc(cd)) {
-                s_usbDev = h;
+                s_usbDev = h; cdcAddr = list[i];
                 g_usbAudAvail = usbFindAudio(cd);    // interfaccia audio UAC, se presente (CW Assist via USB)
                 if (dd->idVendor == 0x0C26) strcpy(g_radioName, dd->idProduct == 0x0036 ? "IC-705" : "Icom");
                 else strcpy(g_radioName, "USB");
@@ -1052,7 +1179,35 @@ static void usbTask(void*) {
         }
         if (!ok && nd > 0 && millis() - t0 > 6000) break;    // c'e' qualcosa, ma non e' una radio
     }
-    if (g_stop) { usb_host_client_deregister(s_usbClient); s_usbClient = nullptr; g_state = ST_IDLE; g_err = E_NONE; g_task = nullptr; vTaskDelete(nullptr); return; }
+    // v2.32: audio non trovato sul dispositivo del CI-V -> la radio potrebbe
+    // esporre il codec audio come dispositivo USB separato dietro un hub
+    // interno (schema tipico Icom). Si cercano le altre periferiche, per
+    // qualche secondo perche' dietro un hub si enumerano una alla volta.
+    if (ok && !g_usbAudAvail) {
+        UsbAudDiag base = g_audDiag;
+        uint32_t t1 = millis();
+        while (!g_stop && !g_usbAudAvail && millis() - t1 < 6000) {
+            usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(50));
+            if (millis() - lastScan < 300) continue;
+            lastScan = millis();
+            uint8_t list[8]; int nd = 0;
+            if (usb_host_device_addr_list_fill(8, list, &nd) != ESP_OK) continue;
+            g_audDiag = base; g_audDiag.nDev = (uint8_t) nd;
+            for (int i = 0; i < nd && !g_usbAudAvail; i++) {
+                if (list[i] == cdcAddr) continue;            // e' la radio (CI-V), gia' aperta
+                usb_device_handle_t h = nullptr;
+                const usb_config_desc_t* cd = nullptr;
+                if (usb_host_device_open(s_usbClient, list[i], &h) != ESP_OK) { usbDescribe(i, nullptr, 0); continue; }
+                usbDescribe(i, h, 1);
+                if (usb_host_get_active_config_descriptor(h, &cd) == ESP_OK && cd && usbFindAudio(cd)) {
+                    s_audDev = h; g_usbAudAvail = true; g_audDiag.onOtherDev = 1;
+                } else usb_host_device_close(s_usbClient, h);
+            }
+        }
+    }
+    if (g_stop) { if (s_audDev) { usb_host_device_close(s_usbClient, s_audDev); s_audDev = nullptr; }
+                  if (s_usbDev) { usb_host_device_close(s_usbClient, s_usbDev); s_usbDev = nullptr; }
+                  usb_host_client_deregister(s_usbClient); s_usbClient = nullptr; g_state = ST_IDLE; g_err = E_NONE; g_task = nullptr; vTaskDelete(nullptr); return; }
     if (!ok) {
         uint8_t list[8]; int nd = 0;
         usb_host_device_addr_list_fill(8, list, &nd);
@@ -1078,6 +1233,7 @@ static void usbTask(void*) {
         s_usbIn->callback = usbInDone;
         s_usbIn->num_bytes = s_usbMps;
         ok = usb_host_transfer_submit(s_usbIn) == ESP_OK;
+        s_usbInPending = ok;
     }
     if (!ok) { fail(E_USB_SETUP); usbCloseDevice(); usb_host_client_deregister(s_usbClient); s_usbClient = nullptr; g_task = nullptr; vTaskDelete(nullptr); return; }
 
@@ -1260,6 +1416,9 @@ static bool usbAudioAvailable()   { return g_usbAudAvail; }
 static bool usbAudioEnabled()     { return g_usbAudEnabled; }
 static uint32_t usbAudioSampleRateHz() { return s_audSampleRateHz; }
 static uint8_t  usbAudioChannels()     { return s_audChannels; }
+static const UsbAudDiag& usbAudioDiag() { return g_audDiag; }
+static int usbDevInfoCount() { return g_devInfoN; }
+static const UsbDevInfo& usbDevInfo(int i) { return g_devInfo[i < 0 ? 0 : (i > 3 ? 3 : i)]; }
 
 static bool ready() { return g_state == ST_READY; }
 
