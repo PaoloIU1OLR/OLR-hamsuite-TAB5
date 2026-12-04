@@ -2,7 +2,8 @@
 //
 // v2.27 (04/12/2026): DIAGNOSTICA TEMPORANEA delle pause del waterfall IC-705 (~5 s di
 // movimento, 1-2 s fermo, senza disconnessioni): riga gialla in basso a destra nel waterfall
-// + monitor seriale (vedi diagTick() in panels/panel_spectrum.h). Nessun'altra modifica.
+// + monitor seriale (vedi diagTick() in panels/panel_spectrum.h). Corretto anche il riavvio in
+// doppio pannello quando si chiude un pannello toccando la sua icona (drawPanelInto()).
 //
 // v2.26 (04/12/2026): schermata d'avvio grafica (drawSplashInto()/bootStep()): titolo, le 8
 // icone delle funzioni che si accendono una alla volta durante l'avvio, waterfall decorativo,
@@ -2254,6 +2255,10 @@ static constexpr unsigned long kHeavyPanelIntervalMs = 120;   // ~8 ridisegni/se
 
 static void drawPanelInto(M5Canvas &pc, int panelIdx, int w, int h, int x, int y,
                            int &lastPanelIdx, unsigned long &lastDrawMs) {
+  // v2.27 fix crash (segnalato dall'utente): in doppio pannello, un tocco letto da
+  // pollInputAgain() TRA il disegno del pannello A e del B puo' chiudere un pannello
+  // (selectPanel() -> activePanel[1] = -1). Prima si chiamava panels[-1]->draw() -> reboot.
+  if (panelIdx < 0 || panelIdx >= (int) (sizeof(panels) / sizeof(panels[0]))) return;
   bool needResize = (pc.width() != w || pc.height() != h || !pc.getBuffer());
   if (needResize) {
     pc.createSprite(w, h);
@@ -2762,6 +2767,9 @@ void loop() {
       // v1.90: canvas persistenti (vedi drawPanelInto()), non piu' creati/distrutti ad ogni frame
       drawPanelInto(g_panelCanvasA, activePanel[0], halfW, panelH, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);
       pollInputAgain();   // v2.08: tra i due pannelli in doppio pannello, il piu' lento non ritarda la lettura dell'altro tocco
+      // v2.27: il tocco appena letto puo' aver chiuso un pannello o spento il doppio pannello:
+      // in quel caso il B non si disegna, il giro dopo ridisegna tutto nel layout nuovo.
+      if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0)
       drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB);
 
       canvas.drawFastVLine(sbw + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
