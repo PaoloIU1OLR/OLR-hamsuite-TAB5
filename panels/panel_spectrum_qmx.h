@@ -139,6 +139,7 @@ private:
   void drawToggle(M5Canvas &canvas, bool connected) {
     uint32_t col = !connected ? Theme::COL_SIDEBAR_BG : (iqOn_ ? Theme::COL_OK : Theme::COL_ACCENT_DIM);
     canvas.fillRoundRect(toggleX_, toggleY_, toggleW_, toggleH_, 8, col);
+    KeyNav::add(toggleX_, toggleY_, toggleW_, toggleH_);   // v2.28
     canvas.setTextColor(connected ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(iqOn_ ? T("Spegni I/Q", "I/Q OFF") : T("Accendi I/Q", "I/Q ON"), toggleX_ + 14, toggleY_ + 12);

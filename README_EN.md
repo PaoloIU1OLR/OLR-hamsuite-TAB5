@@ -44,7 +44,8 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 
 Also: split view with two panels, slim coloured icon sidebar (with Home, rotation and split view), automatic/locked
 rotation, on-screen keyboard when the A164 is missing (the A164 is detected
-even if plugged in after power-on), display sleep after inactivity with wake
+even if plugged in after power-on) and **full A164 control** (arrows = move the
+orange selection box, Enter = tap, Tab = next, Esc = back to Home), display sleep after inactivity with wake
 on key or touch, boot splash, SD configuration shared with the Cardputer suite
 (`/suite_config.txt`).
 
@@ -123,6 +124,9 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.30** (04/12/2026) — Split view: every CW tab now fits half the screen (rows wrap, scrolling).
+- **v2.29** (04/12/2026) — Split view: Log, Cluster, Satellites, Loop and Rotator no longer overflow their half; panels taller than the screen now scroll (bar on the right, or keyboard arrows).
+- **v2.28** (04/12/2026) — Full navigation from the A164 physical keyboard: arrows/Enter/Tab/Esc on Home, sidebar and every panel.
 - **v2.26** (04/12/2026) — Graphic boot screen: the function icons light up as each module starts, with the real boot phase shown.
 - **v2.25** (04/12/2026) — **App-style icon home**: one coloured tile per function with live status; inside each function a slim icon sidebar (Home, functions, rotation, split view).
 - **v2.24** (04/12/2026) — New home screen with 5 tappable tiles (portrait too).

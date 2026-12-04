@@ -198,6 +198,10 @@ public:
     if (dropdownOpen_) drawDropdown(canvas);
   }
 
+  // v2.28: Esc da tastiera fisica chiude la tendina (invece di tornare alla Home)
+  bool wantsKey(const KeyEvent &ev) override { return dropdownOpen_ && ev.action == KeyAction::Esc; }
+  void onKey(const KeyEvent &ev) override { if (ev.action == KeyAction::Esc) dropdownOpen_ = false; }
+
   void onTouch(int x, int y) override {
     // Con la tendina aperta, il tocco va SOLO a lei (modale): un tocco fuori dalle
     // righe la chiude senza fare altro, cosi' come un tocco su una riga seleziona e
@@ -473,6 +477,19 @@ private:
 
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
+  bool hdrTwoRows_ = false;   // v2.29
+
+  // v2.29: in colonna (doppio pannello/verticale) Dati, Vista polare, Rotore, Doppler e Log
+  // non stanno nei ~664 px (la card Rotore era tagliata in fondo): si scorre.
+  int contentHeight(int w, int h) override {
+    const int M = 16;
+    if ((w - 2 * M) >= 760) return h;
+    int hdrH = ((w - 2 * M) < 900) ? 108 : 56;
+    int row1Y = M + hdrH + 22 + 52 + 16;
+    int row2Y = row1Y + (2 * 220 + M) + M;
+    int need = row2Y + 3 * 210 + M;
+    return need > h ? need : h;
+  }
   Rect hdr_, searchBtn_, tleBtn_, favBtn_, radarBtn_, selector_, ddList_;
   Rect ddNavUp_, ddNavDn_;   // v2.12: bottoni Su/Giu della tendina
   Rect dataCard_, polarCard_, rotorCard_, dopplerCard_, logCard_;
@@ -487,12 +504,25 @@ private:
     lastW_ = w; lastH_ = h;
     const int M = 16;
 
-    hdr_ = {M, M, w - 2 * M, 56};
+    // v2.29: sotto i 900 px (doppio pannello, foto dell'utente del 04/12/2026) i 4 tasti a
+    // destra del titolo uscivano a sinistra coprendo "Satelliti": intestazione su due righe,
+    // titolo sopra e i tasti divisi in parti uguali sotto.
+    hdrTwoRows_ = (w - 2 * M) < 900;
+    hdr_ = {M, M, w - 2 * M, hdrTwoRows_ ? 108 : 56};
+    if (hdrTwoRows_) {
+      int n = (panelIdxRadar_ >= 0) ? 4 : 3, gap = 10;
+      int bw = (hdr_.w - 24 - (n - 1) * gap) / n, by = hdr_.y + 58, bx = hdr_.x + 12;
+      if (panelIdxRadar_ >= 0) { radarBtn_ = {bx, by, bw, 40}; bx += bw + gap; } else radarBtn_ = {0, 0, 0, 0};
+      favBtn_    = {bx, by, bw, 40}; bx += bw + gap;
+      tleBtn_    = {bx, by, bw, 40}; bx += bw + gap;
+      searchBtn_ = {bx, by, bw, 40};
+    } else {
     int bw1 = 150, bw2 = 170, bw3 = 170, bw4 = 130, gap = 10;
     searchBtn_ = {hdr_.x + hdr_.w - bw1, hdr_.y + 8, bw1, 40};
     tleBtn_    = {searchBtn_.x - gap - bw2, hdr_.y + 8, bw2, 40};
     favBtn_    = {tleBtn_.x - gap - bw3, hdr_.y + 8, bw3, 40};
     radarBtn_  = {favBtn_.x - gap - bw4, hdr_.y + 8, bw4, 40};   // v1.99: "Radar" (ex voce propria nel menu)
+    }
     statusX_ = hdr_.x + 16; statusY_ = hdr_.y + hdr_.h + 2;
 
     int selY = hdr_.y + hdr_.h + 22;
@@ -542,18 +572,24 @@ private:
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString(T("Satelliti", "Satellites"), hdr_.x + 16, hdr_.y + 16);
+    // v2.29: etichette corte quando l'intestazione e' su due righe (tasti stretti)
+    if (hdrTwoRows_)
+      UI::button(canvas, favBtn_, favOnly_ ? T("Pref.: SI", "Fav: YES") : T("Pref.: NO", "Fav: NO"), favOnly_ ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
+    else
     UI::button(canvas, favBtn_, favOnly_ ? T("Solo preferiti: SI", "Favorites only: YES") : T("Solo preferiti: NO", "Favorites only: NO"),
                favOnly_ ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
-    UI::button(canvas, tleBtn_, T("Aggiorna TLE", "Update TLE"), UI::Btn::SECONDARY);
+    UI::button(canvas, tleBtn_, hdrTwoRows_ ? String("TLE") : String(T("Aggiorna TLE", "Update TLE")), UI::Btn::SECONDARY);
     if (panelIdxRadar_ >= 0) UI::button(canvas, radarBtn_, "Radar", UI::Btn::SECONDARY);
     UI::button(canvas, searchBtn_,
-               satcore::predRunning() ? String(String(T("Ricerca ", "Searching ")) + satcore::predProgress() + "%") : String(T("Cerca passaggi", "Find passes")),
+               satcore::predRunning() ? String(String(hdrTwoRows_ ? "" : T("Ricerca ", "Searching ")) + satcore::predProgress() + "%")
+                                      : String(hdrTwoRows_ ? T("Cerca", "Find") : T("Cerca passaggi", "Find passes")),
                satcore::predRunning() ? UI::Btn::WARN : UI::Btn::PRIMARY);
   }
 
   // ---------------- selettore a tendina ----------------
   void drawSelector(M5Canvas &canvas) {
     UI::card(canvas, selector_);
+    KeyNav::add(selector_.x, selector_.y, selector_.w, selector_.h);   // v2.28: apre la tendina
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
     uint32_t now = satcore::clockSet() ? satcore::nowEpoch() : 0;
@@ -575,6 +611,7 @@ private:
   }
 
   void drawDropdown(M5Canvas &canvas) {
+    KeyNav::overlay();   // v2.28: tendina aperta -> il focus va solo sulle sue righe
     canvas.fillRoundRect(ddList_.x, ddList_.y, ddList_.w, ddList_.h, 10, Theme::COL_PANEL2);
     canvas.drawRoundRect(ddList_.x, ddList_.y, ddList_.w, ddList_.h, 10, Theme::COL_BORDER);
     uint32_t now = satcore::clockSet() ? satcore::nowEpoch() : 0;
@@ -596,6 +633,7 @@ private:
       bool isSel = satSelected_ && p.sat == satcore::trkSat();
       canvas.fillRoundRect(ddList_.x + 8, ry, ddList_.w - 16, 40, 6,
                             isSel ? Theme::COL_ACCENT_DIM : (inProgress ? 0x24301C : Theme::COL_PANEL_BG));
+      KeyNav::add(ddList_.x + 8, ry, ddList_.w - 16, 40);
       canvas.setTextColor(s.fav ? Theme::COL_OK : Theme::COL_TEXT);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawString(String(s.name), ddList_.x + 24, ry + 8);
@@ -614,6 +652,8 @@ private:
     bool canDn = ddScroll_ + rowsVisible < passCount_;
     ddNavUp_ = {ddList_.x + 16, footY, 150, 40};
     ddNavDn_ = {ddList_.x + ddList_.w - 166, footY, 150, 40};
+    KeyNav::add(ddNavUp_.x, ddNavUp_.y, ddNavUp_.w, ddNavUp_.h);
+    KeyNav::add(ddNavDn_.x, ddNavDn_.y, ddNavDn_.w, ddNavDn_.h);
     canvas.fillRoundRect(ddNavUp_.x, ddNavUp_.y, ddNavUp_.w, ddNavUp_.h, 6,
                           canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);

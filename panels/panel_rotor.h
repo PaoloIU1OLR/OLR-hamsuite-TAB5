@@ -66,7 +66,7 @@ public:
     UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
     String stTxt = linked ? T("Collegato", "Linked") : (connecting ? T("Aggancio rete...", "Joining network...") :
                    (connected ? T("Agganciato (risposta assente)", "Joined (no reply)") : (error ? T("Errore: ", "Error: ") + rotorhttp::lastError() : T("Non agganciato", "Not joined"))));
-    UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
+    UI::pill(canvas, hdrTwoRows_ ? hdr_.x + 16 : hdr_.x + 280, hdr_.y + (hdrTwoRows_ ? 64 : 16), stTxt, st);
     UI::button(canvas, pairBtn_,
                connecting ? T("Aggancio...", "Joining...") : ((connected || error) ? T("Disconnetti", "Disconnect") : T("Connetti al rotore", "Connect to rotator")),
                connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
@@ -122,10 +122,11 @@ public:
     // --- Nota sull'app web del rotore per il tracciamento satellitare vero ---
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Tracking satellitare automatico: pannello Satelliti -> card Rotore -> Invia passaggio (via WiFi).", "Automatic satellite tracking: Satellites panel -> Rotator card -> Send pass (via WiFi)."),
-                       noteCard_.x, noteCard_.y);
-    canvas.drawString(T("In alternativa: app del rotore, http://192.168.4.1/app dal telefono.", "Alternatively: the rotator's app, http://192.168.4.1/app from your phone."),
-                       noteCard_.x, noteCard_.y + 22);
+    // v2.29: a capo invece di uscire a destra (doppio pannello)
+    int ny = Theme::drawWrap(canvas, T("Tracking satellitare automatico: pannello Satelliti -> card Rotore -> Invia passaggio (via WiFi).", "Automatic satellite tracking: Satellites panel -> Rotator card -> Send pass (via WiFi)."),
+                             noteCard_.x, noteCard_.y, noteCard_.w, 22);
+    Theme::drawWrap(canvas, T("In alternativa: app del rotore, http://192.168.4.1/app dal telefono.", "Alternatively: the rotator's app, http://192.168.4.1/app from your phone."),
+                    noteCard_.x, ny, noteCard_.w, 22);
   }
 
   void onTouch(int x, int y) override {
@@ -169,6 +170,16 @@ private:
   OlrConfig &cfg_;
   using Rect = UI::Rect;
   int lastW_ = 0, lastH_ = 0;
+  bool hdrTwoRows_ = false;   // v2.29
+
+  // v2.29: in colonna (doppio pannello) le card non stanno nei ~664 px: si scorre.
+  int contentHeight(int w, int h) override {
+    const int M = 16;
+    if ((w - 2 * M) >= 760) return h;
+    int hdrH = ((w - 2 * M) < 700) ? 112 : 64;
+    int need = M + hdrH + M + (2 * 200 + M) + M + 150 + M + 4 * 22 + M;
+    return need > h ? need : h;
+  }
   double targetAzDeg_ = 135.0, targetElDeg_ = 135.0;
 
   Rect hdr_, pairBtn_, stCard_, cmdCard_, calCard_, noteCard_;
@@ -186,12 +197,15 @@ private:
     lastW_ = w; lastH_ = h;
     const int M = 16;
 
-    hdr_ = {M, M, w - 2 * M, 64};
-    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + 12, 200, 40};
+    // v2.29: intestazione su due righe sotto i 700 px (il tasto "Connetti al rotore" copriva
+    // lo stato in doppio pannello - foto dell'utente del 04/12/2026).
+    hdrTwoRows_ = (w - 2 * M) < 700;
+    hdr_ = {M, M, w - 2 * M, hdrTwoRows_ ? 112 : 64};
+    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + (hdrTwoRows_ ? 60 : 12), 200, 40};
 
     int row1Y = hdr_.y + hdr_.h + M;
     bool sideBySide = (w - 2 * M) >= 760;
-    int cardH = sideBySide ? 180 : 170;
+    int cardH = 200;   // v2.29: era 180/170 - la riga VAI/PARK/STOP (fino a y+192) usciva dal bordo della card
     int row1TotalH;
 
     if (sideBySide) {

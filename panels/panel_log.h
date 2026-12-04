@@ -134,11 +134,13 @@ public:
     // v2.1x: richiesta esplicita dell'utente ("non c'e' un modo per
     // correggere il logbook") - tocca una riga della lista per aprirla in
     // modifica, vedi rowAt()/startEditEntry().
-    if (!formOpen_ && !entries_.empty()) info += T("  -  tocca un QSO per correggerlo", "  -  tap a QSO to edit it");
-    canvas.drawString(info, 20, 60);
+    if (!formOpen_ && !entries_.empty() && !narrow()) info += T("  -  tocca un QSO per correggerlo", "  -  tap a QSO to edit it");
+    bool refOnInfo = narrow() && editingIndex_ < 0 && cfg_.logActivation;   // v2.29: il riferimento sta qui a destra
+    Theme::drawFit(canvas, info, 20, 60, (refOnInfo ? refX() - 12 : lastW_ - 20) - 20);
 
     canvas.fillRoundRect(btnNewX_, btnNewY_, btnW_, btnH_, 8,
                           formOpen_ ? Theme::COL_ACCENT_DIM : Theme::COL_ACCENT);
+    KeyNav::add(btnNewX_, btnNewY_, btnW_, btnH_);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
     String btn1 = !formOpen_ ? T("Nuovo QSO", "New QSO") : (editingIndex_ >= 0 ? T("Annulla", "Cancel") : T("Chiudi", "Close"));
@@ -146,17 +148,20 @@ public:
 
     if (editingIndex_ >= 0) {
       // v2.1x: in correzione, al posto del tasto Contest ci sono Salva/Elimina.
-      canvas.fillRoundRect(btnSaveEditX_, btnContestY_, btnSaveEditW_, btnH_, 8, Theme::COL_OK);
+      canvas.fillRoundRect(saveX(), btnContestY_, saveW(), btnH_, 8, Theme::COL_OK);
+      KeyNav::add(saveX(), btnContestY_, saveW(), btnH_);
       canvas.setTextColor(Theme::COL_BG);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString(T("Salva modifiche", "Save changes"), btnSaveEditX_ + 14, btnContestY_ + 12);
+      Theme::drawFit(canvas, T("Salva modifiche", "Save changes"), saveX() + 14, btnContestY_ + 12, saveW() - 24);
 
-      canvas.fillRoundRect(btnDeleteX_, btnContestY_, btnDeleteW_, btnH_, 8, Theme::COL_ERR);
+      canvas.fillRoundRect(delX(), btnContestY_, delW(), btnH_, 8, Theme::COL_ERR);
+      KeyNav::add(delX(), btnContestY_, delW(), btnH_);
       canvas.setTextColor(Theme::COL_BG);
-      canvas.drawString(T("Elimina QSO", "Delete QSO"), btnDeleteX_ + 14, btnContestY_ + 12);
+      Theme::drawFit(canvas, T("Elimina QSO", "Delete QSO"), delX() + 14, btnContestY_ + 12, delW() - 24);
     } else {
       canvas.fillRoundRect(btnContestX_, btnContestY_, btnContestW_, btnH_, 8,
                            cfg_.logContest ? Theme::COL_OK : Theme::COL_PANEL_BG);
+      if (!formOpen_) KeyNav::add(btnContestX_, btnContestY_, btnContestW_, btnH_);
       canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawString(String("Contest: ") + (cfg_.logContest ? T("SI", "YES") : "NO"), btnContestX_ + 14, btnContestY_ + 12);
@@ -166,18 +171,21 @@ public:
       // riferimento (cfg_.myPota) si vede e si edita subito accanto, senza
       // dover entrare nei Settaggi - vedi fieldRef()/commitFieldEdit() per
       // il campo 50.
-      canvas.fillRoundRect(btnActX_, btnContestY_, btnActW_, btnH_, 8,
+      canvas.fillRoundRect(actX(), btnContestY_, actW(), btnH_, 8,
                            cfg_.logActivation ? Theme::COL_OK : Theme::COL_PANEL_BG);
+      if (!formOpen_) KeyNav::add(actX(), btnContestY_, actW(), btnH_);
+      if (!formOpen_ && cfg_.logActivation) KeyNav::add(refX(), refY(), refW(), refH());
       canvas.setTextColor(cfg_.logActivation ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString(String(T("Attivazione POTA/SOTA: ", "POTA/SOTA activation: ")) + (cfg_.logActivation ? T("SI", "YES") : "NO"),
-                         btnActX_ + 14, btnContestY_ + 12);
+      Theme::drawFit(canvas, String(narrow() ? "POTA/SOTA: " : T("Attivazione POTA/SOTA: ", "POTA/SOTA activation: ")) + (cfg_.logActivation ? T("SI", "YES") : "NO"),
+                     actX() + 14, btnContestY_ + 12, actW() - 24);
 
       if (cfg_.logActivation) {
         bool editingRef = (editingField_ == F_ACTREF);
         canvas.setTextColor(editingRef ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
         String shownRef = editingRef ? (buf_ + "_")
                                       : (cfg_.myPota.length() ? cfg_.myPota : String(T("(tocca per il riferimento)", "(tap to set reference)")));
-        Theme::drawFit(canvas, shownRef, btnActRefX_, btnContestY_ + 12, canvas.width() - btnActRefX_ - 20);
+        if (narrow()) canvas.setTextSize(Theme::TXT_SMALL);
+        Theme::drawFit(canvas, shownRef, refX(), refY() + (narrow() ? 8 : 12), refW());
       }
     }
 
@@ -210,15 +218,15 @@ public:
       return;
     }
     if (editingIndex_ >= 0) {
-      if (hit(x, y, btnSaveEditX_, btnContestY_, btnSaveEditW_, btnH_)) { saveEditedEntry(); return; }
-      if (hit(x, y, btnDeleteX_, btnContestY_, btnDeleteW_, btnH_)) { deleteEditedEntry(); return; }
+      if (hit(x, y, saveX(), btnContestY_, saveW(), btnH_)) { saveEditedEntry(); return; }
+      if (hit(x, y, delX(), btnContestY_, delW(), btnH_)) { deleteEditedEntry(); return; }
     } else if (hit(x, y, btnContestX_, btnContestY_, btnContestW_, btnH_)) {
       if (!formOpen_) { cfg_.logContest = !cfg_.logContest; configSave(cfg_); }
       return;
-    } else if (hit(x, y, btnActX_, btnContestY_, btnActW_, btnH_)) {
+    } else if (hit(x, y, actX(), btnContestY_, actW(), btnH_)) {
       if (!formOpen_) { cfg_.logActivation = !cfg_.logActivation; configSave(cfg_); }
       return;
-    } else if (cfg_.logActivation && hit(x, y, btnActRefX_, btnContestY_, btnActRefW_, btnH_)) {
+    } else if (cfg_.logActivation && hit(x, y, refX(), refY(), refW(), refH())) {
       if (!formOpen_) startFieldEdit(F_ACTREF);
       return;
     }
@@ -272,7 +280,11 @@ public:
     startFieldEdit(field);
   }
 
+  // v2.28: Esc da tastiera fisica chiude il selettore Modo (invece di tornare alla Home)
+  bool wantsKey(const KeyEvent &ev) override { return modePicking_ && ev.action == KeyAction::Esc; }
+
   void onKey(const KeyEvent &ev) override {
+    if (modePicking_ && editingField_ < 0) { if (ev.action == KeyAction::Esc) modePicking_ = false; return; }
     if (editingField_ < 0) return;
     switch (ev.action) {
       case KeyAction::Enter: commitFieldEdit(); break;
@@ -387,14 +399,27 @@ private:
   static constexpr int btnContestX_ = 200, btnContestY_ = 80, btnContestW_ = 150;
   // v2.1x: bottoni "Salva modifiche"/"Elimina QSO", stessa riga/altezza del
   // tasto Contest - visibili solo in correzione (editingIndex_ >= 0).
-  static constexpr int btnSaveEditX_ = 380, btnSaveEditW_ = 220;
-  static constexpr int btnDeleteX_ = 620, btnDeleteW_ = 190;
+  // v2.29: posizioni ora calcolate sulla larghezza vera (vedi narrow() sotto)
   // v2.1x: tasto "Attivazione POTA/SOTA: SI/NO", stessa riga di Contest,
   // visibile solo FUORI dalla correzione (stessa condizione di Contest) -
   // nessuna sovrapposizione reale con Salva/Elimina sopra, mai disegnati
   // insieme. Il riferimento (cfg_.myPota) si edita subito dopo, se attiva.
-  static constexpr int btnActX_ = 366, btnActW_ = 360;
-  static constexpr int btnActRefX_ = 742, btnActRefW_ = 260;
+  // v2.29: in doppio pannello (~600 px, foto dell'utente del 04/12/2026) "Attivazione
+  // POTA/SOTA" usciva dalla meta' e il riferimento, Salva ed Elimina finivano fuori
+  // schermo. Sotto i 1000 px: tasto Attivazione fino al bordo con etichetta corta,
+  // riferimento nella riga informativa in alto a destra, Salva/Elimina divisi a meta'
+  // nello spazio dopo "Annulla". A schermo intero le misure restano quelle di sempre.
+  bool narrow() const { return lastW_ < 1000; }
+  int actX() const { return 366; }
+  int actW() const { return narrow() ? lastW_ - 20 - 366 : 360; }
+  int refX() const { return narrow() ? lastW_ / 2 : 742; }
+  int refY() const { return narrow() ? 50 : btnContestY_; }
+  int refW() const { return narrow() ? lastW_ / 2 - 20 : 260; }
+  int refH() const { return narrow() ? 32 : btnH_; }
+  int saveW() const { return narrow() ? (lastW_ - 20 - 200 - 12) / 2 : 220; }
+  int saveX() const { return narrow() ? 200 : 380; }
+  int delX() const { return narrow() ? saveX() + saveW() + 12 : 620; }
+  int delW() const { return narrow() ? saveW() : 190; }
 
   // v2.02: geometria della griglia, calcolata da layoutGrid() (chiamato da
   // drawForm()) e riusata da onTouch() - stessa convenzione di
@@ -516,6 +541,7 @@ private:
   }
 
   void drawModePicker(M5Canvas &canvas) {
+    KeyNav::overlay();   // v2.28: con il selettore aperto il focus va solo sui 5 modi
     int w = canvas.width() - formX_ - 20;
     canvas.fillRoundRect(formX_, modePickY_ - 8, w, modePickH_, 8, Theme::COL_PANEL_BG);
     canvas.drawRoundRect(formX_, modePickY_ - 8, w, modePickH_, 8, Theme::COL_ACCENT);
@@ -528,6 +554,7 @@ private:
     for (int i = 0; i < kModeOptionCount; i++) {
       bool sel = draft_.mode == kModeOptions[i];
       canvas.fillRoundRect(bx, by, modePickBtnW_, modePickH_ - 16, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(bx, by, modePickBtnW_, modePickH_ - 16);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
       canvas.drawString(kModeOptions[i], bx + 14, by + 8);
       bx += modePickBtnW_ + modePickGap_;
@@ -775,6 +802,7 @@ private:
     int ch = cardH_ - 10;
     canvas.fillRoundRect(cx, cy, gridColW_, ch, 8, Theme::COL_PANEL_BG);
     canvas.drawRoundRect(cx, cy, gridColW_, ch, 8, editing ? Theme::COL_ACCENT : Theme::COL_BORDER);
+    KeyNav::add(cx, cy, gridColW_, ch);   // v2.28
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -799,6 +827,8 @@ private:
     canvas.fillRoundRect(cx, cy, gridColW_, ch, 8, Theme::COL_PANEL_BG);
     canvas.drawRoundRect(cx, cy, gridColW_, ch, 8, (editingA || editingB) ? Theme::COL_ACCENT : Theme::COL_BORDER);
     canvas.drawFastVLine(cx + gridColW_ / 2, cy + 8, ch - 16, Theme::COL_BORDER);
+    KeyNav::add(cx, cy, gridColW_ / 2 - 4, ch);                      // v2.28: RST TX
+    KeyNav::add(cx + gridColW_ / 2 + 4, cy, gridColW_ / 2 - 4, ch);  //        RST RX
 
     int halfW = gridColW_ / 2;
     drawHalfField(canvas, fieldA, cx + 14, cy, halfW - 20, editingA);
@@ -829,6 +859,8 @@ private:
     int bh = callBlockH_ - 10;
     canvas.fillRoundRect(formX_, formY_, bw, bh, 8, Theme::COL_PANEL_BG);
     canvas.drawRoundRect(formX_, formY_, bw, bh, 8, editing ? Theme::COL_ACCENT : Theme::COL_BORDER);
+    // v2.28: se c'e' il bottone QRZ, il blocco si registra solo a sinistra di esso
+    KeyNav::add(formX_, formY_, draft_.call.length() > 0 ? qrzBtnX() - formX_ - 12 : bw, bh);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
@@ -867,6 +899,7 @@ private:
     if (draft_.call.length() > 0) {
       int bx = qrzBtnX();
       canvas.fillRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_SIDEBAR_BG);
+      KeyNav::add(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_);
       canvas.drawRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_ACCENT);
       canvas.setTextColor(Theme::COL_ACCENT);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -956,12 +989,13 @@ private:
       if (cfg_.logContest) line += pad(e.serial, 5) + e.exchR;
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(line, formX_, y);
+      KeyNav::add(formX_ - 6, y - 6, canvas.width() - formX_ - 14, listRowH_ - 8);   // v2.28: QSO da correggere
       visibleRows_.push_back(i);
       y += listRowH_;
     }
     if (entries_.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString(T("Nessun QSO loggato in questa sessione.", "No QSOs logged in this session."), formX_, y);
+      Theme::drawFit(canvas, T("Nessun QSO loggato in questa sessione.", "No QSOs logged in this session."), formX_, y, lastW_ - formX_ - 20);   // v2.29
     }
   }
 

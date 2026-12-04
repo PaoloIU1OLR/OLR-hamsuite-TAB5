@@ -124,6 +124,23 @@ namespace Theme {
     g.drawString(s.substring(0, maxChars - 2) + "..", x, y);
   }
 
+  // v2.29: come drawFit() ma va a capo sulle parole invece di troncare (font monospazio).
+  // Ritorna la y della riga successiva all'ultima disegnata.
+  inline int drawWrap(lgfx::LGFXBase &g, const String &s, int x, int y, int maxW, int lineH) {
+    int maxChars = maxW / charW(g); if (maxChars < 8) maxChars = 8;
+    int start = 0, n = s.length();
+    while (start < n) {
+      int end = start + maxChars;
+      if (end >= n) { g.drawString(s.substring(start), x, y); return y + lineH; }
+      int cut = s.lastIndexOf(' ', end);
+      if (cut <= start) cut = end;
+      g.drawString(s.substring(start, cut), x, y);
+      y += lineH;
+      start = cut; while (start < n && s[start] == ' ') start++;
+    }
+    return y;
+  }
+
   // Target tocco minimo (dita, non stilo): almeno 64px lato
   constexpr int TOUCH_MIN = 64;
 }

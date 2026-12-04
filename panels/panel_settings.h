@@ -62,6 +62,7 @@ public:
       int tx = tabX(i);
       bool sel = (page_ == i);
       canvas.fillRoundRect(tx, TAB_Y, tabW(), TAB_H, 8, sel ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2);
+      KeyNav::add(tx, TAB_Y, tabW(), TAB_H);   // v2.28
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawCenterString(tabNames[i], tx + tabW() / 2, TAB_Y + 10);
@@ -73,6 +74,7 @@ public:
       const Row &row = rows_[r];
       int y = ROWS_Y + r * ROW_H;
       bool editing = (row.kind == Row::EDIT && editingField_ == row.id);
+      if (row.kind != Row::INFO) KeyNav::add(16, ROWS_Y - 10 + r * ROW_H + 1, canvas.width() - 32, ROW_H - 2);   // v2.28: riga toccabile
       if (editing) canvas.fillRoundRect(16, y - 6, canvas.width() - 32, ROW_H - 4, 6, Theme::COL_ACCENT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -87,8 +89,8 @@ public:
     canvas.setTextSize(Theme::TXT_SMALL);
     int helpY = ROWS_Y + rowCount_ * ROW_H + 6;
     if (helpY < canvas.height() - 24)
-      Theme::drawFit(canvas, T("Tocca una riga per modificarla. Invio = conferma, Esc = annulla.",
-                               "Tap a row to edit it. Enter = confirm, Esc = cancel."), 32, helpY, canvas.width() - 56);
+      Theme::drawFit(canvas, T("Tocca una riga (o frecce + Invio) per modificarla. Invio = conferma, Esc = annulla.",
+                               "Tap a row (or arrows + Enter) to edit it. Enter = confirm, Esc = cancel."), 32, helpY, canvas.width() - 56);
   }
 
   void onTouch(int x, int y) override {

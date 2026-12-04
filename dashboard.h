@@ -26,6 +26,7 @@
 // La maniglia apri/chiudi della v1.99 non esiste piu' (config.sidebarCollapsed resta nel file
 // ma non viene piu' usato).
 #pragma once
+#include "key_nav.h"   // v2.28
 #include <M5GFX.h>
 #include "theme.h"
 #include "icons.h"   // v2.25
@@ -141,6 +142,19 @@ public:
     }
     int sy = rowY(count + 2, step) + 8 + (step - fsz) / 2;
     Icons::badge(canvas, Icons::SPLIT, fx, sy, fsz, splitMode_ ? kSplitCol : kOffCol);
+  }
+
+  // v2.28: registra gli elementi toccabili della Home / barra laterale per la
+  // navigazione da tastiera fisica (key_nav.h). Da chiamare subito dopo draw().
+  void registerKeyNav(int count) {
+    KeyNav::beginShell();
+    if (home_) {
+      if (!homeLaidOut_) return;
+      for (int i = 0; i < tileCount_; i++) KeyNav::addShell(tileX_[i], tileY_[i], tileW_[i], tileH_);
+      return;
+    }
+    int step = rowStep(count, Theme::screenH());
+    for (int r = 0; r <= count + 2; r++) KeyNav::addShell(4, rowY(r, step) + 2, SIDEBAR_ICON_W - 8, step - 4);
   }
 
   static constexpr int HOME_TILES = 8;

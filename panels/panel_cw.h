@@ -140,9 +140,11 @@ public:
     canvas.setTextSize(Theme::TXT_TITLE);
     canvas.drawString("CW Trainer / CW Assist", 20, 20);
 
+    layoutTabs(canvas.width());   // v2.29
+    layoutAll(canvas.width());   // v2.29: posizioni di tutte le schede
     drawTab(canvas, 0, "Trainer", tabTrainerX_);
     drawTab(canvas, 1, "Assist", tabAssistX_);
-    drawTab(canvas, 2, "TX (paddle)", tabTxX_);
+    drawTab(canvas, 2, tabW_ < 180 ? "TX" : "TX (paddle)", tabTxX_);
     drawTab(canvas, 3, T("Impostazioni", "Settings"), tabSettingsX_);
 
     // v2.1x: il tasto fisico del paddle va letto ad ogni frame mentre la
@@ -183,28 +185,28 @@ public:
       startOrReplaySequence();
       return;
     }
-    if (hit(x, y, answerX_, answerY_, 400, 44)) {
+    if (hit(x, y, answerX_, answerY_, answerW_, 44)) {
       if (!editing_) {
         if (customEditing_) { customEditing_ = false; TextInput::setTextEntryMode(false); }   // v1.98: un editing alla volta
         editing_ = true; buf_ = ""; TextInput::setTextEntryMode(true);
       }
       return;
     }
-    if (hit(x, y, checkX_, checkY_, btnW_, btnH_)) { checkAnswer(); return; }
+    if (hit(x, y, checkX_, checkY_, checkW_, btnH_)) { checkAnswer(); return; }
   }
 
   void onTouchAssist(int x, int y) {
     if (hit(x, y, aStartX_, aRowY_, 160, 44)) { toggleAssist(); return; }
     if (hit(x, y, aSrcX_, aRowY_, aSrcW_, 44)) { toggleSource(); return; }
-    if (hit(x, y, aToneX_, aRowY_, aToneW_, 44)) { cycleToneMode(); return; }
-    if (hit(x, y, aDemoX_, aRowY_, aDemoW_, 44)) { toggleDemo(); return; }
+    if (hit(x, y, aToneX_, aToneY_, aToneW_, 44)) { cycleToneMode(); return; }
+    if (hit(x, y, aDemoX_, aDemoY_, aDemoW_, 44)) { toggleDemo(); return; }
     // 03/12/2026: tocco sulla riga diagnostica del microfono = cambia canale (auto/sin/des)
-    if (!cwassist::demoActive() && cwassist::source() == cwassist::SRC_MIC && y >= aRowY_ + 100 && y <= aRowY_ + 140 && x < 1100) {
+    if (!cwassist::demoActive() && cwassist::source() == cwassist::SRC_MIC && y >= aStatY_ - 12 && y <= aStatY_ + (narrow_ ? 70 : 28) && x < 1100) {
       cwassist::cycleMicChannelMode();
       { DecLock lk(decMux_); decoder_.begin(8000.0f, 600.0f, charWpm_); }   // ripartenza pulita della stima di velocita'
       return;
     }
-    int y2 = aRowY_ + 56;
+    int y2 = aRow2Y_;   // v2.29
     if (hit(x, y, aSensMinusX_, y2, 50, 40)) { adjSens(-1); return; }
     if (hit(x, y, aSensPlusX_ + 70, y2, 50, 40)) { adjSens(1); return; }
     if (hit(x, y, aClearX_, y2, 140, 40)) {
@@ -228,7 +230,7 @@ public:
     }
     if (hit(x, y, aWpmMinusX_, aTxY_, 50, aArmH_)) { cwTx_.setWpm(cwTx_.wpm() - 1); cfg_.cwaTxWpm = cwTx_.wpm(); saveToCfg(); return; }
     if (hit(x, y, aWpmPlusX_, aTxY_, 50, aArmH_)) { cwTx_.setWpm(cwTx_.wpm() + 1); cfg_.cwaTxWpm = cwTx_.wpm(); saveToCfg(); return; }
-    if (hit(x, y, aDxEditX_, aTxY_, aDxEditW_, aArmH_)) {
+    if (hit(x, y, aDxEditX_, aDxY_, aDxEditW_, aArmH_)) {
       if (!dxEditing_) {
         closeOtherEditors(EditField::Dx);
         dxEditing_ = true; dxBuf_ = cwSmart_.dxCall(); TextInput::setTextEntryMode(true);
@@ -245,10 +247,10 @@ public:
     // "Alternativa" (quella scelta a mano qui sotto, indipendente), ciascuna
     // col proprio pulsante Invia - niente piu' doppio tocco per inviare.
     if (hit(x, y, aPropInviaX_, aPropY_ + 6, aPropInviaW_, 32)) { sendMacroN(cwSmart_.proposedMacro()); return; }
-    if (hit(x, y, aAltInviaX_, aPropY_ + 6, aAltInviaW_, 32)) { sendMacroN(altMacro_); return; }
+    if (hit(x, y, aAltInviaX_, aAltY_ + 6, aAltInviaW_, 32)) { sendMacroN(altMacro_); return; }
     for (int i = 0; i < 5; i++) {
-      int cx = aChipX0_ + i * (aChipW_ + aChipGap_);
-      if (hit(x, y, cx, aChipY_, aChipW_, aChipH_)) { altMacro_ = i + 1; return; }
+      int cx = chipX(i);   // v2.29
+      if (hit(x, y, cx, chipY(i), aChipW_, aChipH_)) { altMacro_ = i + 1; return; }
     }
     if (hit(x, y, aFreeX_, aFreeY_, aFreeW_, aFreeH_)) {
       if (!txFreeEditing_) {
@@ -257,8 +259,8 @@ public:
       }
       return;
     }
-    if (hit(x, y, aFreeSendX_, aFreeY_, aFreeSendW_, aFreeH_)) { sendFreeText(); return; }
-    if (hit(x, y, aFreeClearX_, aFreeY_, aFreeClearW_, aFreeH_)) { txFreeBuf_ = ""; return; }
+    if (hit(x, y, aFreeSendX_, aFreeBtnY_, aFreeSendW_, aFreeH_)) { sendFreeText(); return; }
+    if (hit(x, y, aFreeClearX_, aFreeBtnY_, aFreeClearW_, aFreeH_)) { txFreeBuf_ = ""; return; }
   }
 
   // v2.1x: un solo campo di testo in editing alla volta tra quelli della
@@ -291,10 +293,10 @@ public:
   // proprio si legge dall'hardware ad ogni frame (keyerTick(), chiamato da
   // drawTx()), non dal tocco.
   void onTouchTx(int x, int y) {
-    if (hit(x, y, txModeFreeX_, txModeY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Free); return; }
-    if (hit(x, y, txModeEchoX_, txModeY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Echo); return; }
-    if (hit(x, y, txModePhraseX_, txModeY_, txModeW_, txModeH_)) { switchTxMode(TxMode::Phrase); return; }
-    if (hit(x, y, txModeQsoX_, txModeY_, txModeW_, txModeH_))    { switchTxMode(TxMode::Qso); return; }
+    if (hit(x, y, txModeFreeX_, txModeFreeY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Free); return; }
+    if (hit(x, y, txModeEchoX_, txModeEchoY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Echo); return; }
+    if (hit(x, y, txModePhraseX_, txModePhraseY_, txModeW_, txModeH_)) { switchTxMode(TxMode::Phrase); return; }
+    if (hit(x, y, txModeQsoX_, txModeQsoY_, txModeW_, txModeH_))    { switchTxMode(TxMode::Qso); return; }
     if (txMode_ != TxMode::Free) {
       if (txMode_ != TxMode::Phrase && hit(x, y, txListenX_, txListenY_, txListenW_, txListenH_)) { playTxTarget(); return; }
       if (hit(x, y, txSkipX_, txListenY_, txSkipW_, txListenH_)) { startNewTxTarget(); return; }
@@ -309,25 +311,25 @@ public:
     if (hit(x, y, modeX_, modeRowY_, 240, 40)) { cycleMode(); saveToCfg(); return; }
     // categorie (solo Caratteri/Gruppi-5)
     if (mode_ == CwMode::Standard || mode_ == CwMode::Groups5) {
-      int catX[4] = {catChip0X_, catChip1X_, catChip2X_, catChip3X_};
+      const int *catX = catX_;   // v2.29
       for (int c = 0; c < 4; c++) {
-        if (hit(x, y, catX[c], catRowY_, catChipW_, 40)) { catEnabled_[c] = !catEnabled_[c]; saveToCfg(); return; }
+        if (hit(x, y, catX[c], catY_[c], catChipW_, 40)) { catEnabled_[c] = !catEnabled_[c]; saveToCfg(); return; }
       }
     }
     // riga velocita': carattere (sx) e spaziatura/Farnsworth (dx)
     if (hit(x, y, wpmMinusX_, wpmY_, 50, 40)) { charWpm_ = constrain(charWpm_ - 1, 5, 40); if (effWpm_ > charWpm_) effWpm_ = charWpm_; saveToCfg(); return; }
     if (hit(x, y, wpmPlusX_, wpmY_, 50, 40)) { charWpm_ = constrain(charWpm_ + 1, 5, 40); saveToCfg(); return; }
-    if (hit(x, y, effMinusX_, wpmY_, 50, 40)) { effWpm_ = constrain(effWpm_ - 1, 5, charWpm_); saveToCfg(); return; }
-    if (hit(x, y, effPlusX_, wpmY_, 50, 40)) { effWpm_ = constrain(effWpm_ + 1, 5, charWpm_); saveToCfg(); return; }
+    if (hit(x, y, effMinusX_, effY_, 50, 40)) { effWpm_ = constrain(effWpm_ - 1, 5, charWpm_); saveToCfg(); return; }
+    if (hit(x, y, effPlusX_, effY_, 50, 40)) { effWpm_ = constrain(effWpm_ + 1, 5, charWpm_); saveToCfg(); return; }
     // riga volume (sx) e durata sessione (dx)
     if (hit(x, y, volMinusX_, volRowY_, 50, 40)) { volume_ = constrain(volume_ - 15, 20, 255); saveToCfg(); return; }
     if (hit(x, y, volPlusX_, volRowY_, 50, 40)) { volume_ = constrain(volume_ + 15, 20, 255); saveToCfg(); return; }
-    if (hit(x, y, durMinusX_, volRowY_, 50, 40)) { durationSec_ = constrain(durationSec_ - 10, 30, 600); saveToCfg(); return; }
-    if (hit(x, y, durPlusX_, volRowY_, 50, 40)) { durationSec_ = constrain(durationSec_ + 10, 30, 600); saveToCfg(); return; }
+    if (hit(x, y, durMinusX_, durY_, 50, 40)) { durationSec_ = constrain(durationSec_ - 10, 30, 600); saveToCfg(); return; }
+    if (hit(x, y, durPlusX_, durY_, 50, 40)) { durationSec_ = constrain(durationSec_ + 10, 30, 600); saveToCfg(); return; }
     // riga 2: auto-velocita' (sx), modo keyer (centro), inverti paddle (dx)
     if (hit(x, y, autoSpdX_, settRow2Y_, autoSpdW_, 40)) { autoSpeed_ = !autoSpeed_; saveToCfg(); return; }
-    if (hit(x, y, keyModeX_, settRow2Y_, keyModeW_, 40)) { keyMode_ = (keyMode_ + 1) % 3; saveToCfg(); return; }
-    if (hit(x, y, keySwapX_, settRow2Y_, keySwapW_, 40)) { keySwap_ = !keySwap_; saveToCfg(); return; }
+    if (hit(x, y, keyModeX_, keyRowY_, keyModeW_, 40)) { keyMode_ = (keyMode_ + 1) % 3; saveToCfg(); return; }
+    if (hit(x, y, keySwapX_, keyRowY_, keySwapW_, 40)) { keySwap_ = !keySwap_; saveToCfg(); return; }
     // v1.98: "Caratteri custom" - PORTATO dalla Cardputer, vedi commento in
     // testa al file. Mai per Koch (ha sempre il proprio set fisso).
     if (mode_ != CwMode::Koch) {
@@ -336,7 +338,7 @@ public:
         saveToCfg();
         return;
       }
-      if (hit(x, y, customFieldX_, customRowY_, customFieldW_, 40)) {
+      if (hit(x, y, customFieldX_, customFieldY_, customFieldW_, 40)) {
         if (!customEditing_) {
           if (editing_) { editing_ = false; TextInput::setTextEntryMode(false); }
           customEditing_ = true; customBuf_ = customChars_; TextInput::setTextEntryMode(true);
@@ -349,7 +351,7 @@ public:
     // qsoEditField_ (vedi onKeyQso()/qsoFieldRef()).
     for (int f = 0; f < 7; f++) {
       int fx = qsoFieldX_[f];
-      if (hit(x, y, fx, qsoRowY_, qsoFieldW_, 40)) {
+      if (hit(x, y, fx, qsoFieldY_[f], qsoFieldW_, 40)) {
         if (qsoEditField_ != f) {
           closeOtherEditors(EditField::None);
           if (editing_) { editing_ = false; TextInput::setTextEntryMode(false); }
@@ -678,9 +680,11 @@ private:
   // v1.90: bottoni allargati/riposizionati - col font reale "Sorgente: 705
   // (WiFi)" usciva dal suo bottone da 180 px finendo sopra "Tono", e il
   // bottone "Pulisci testo" (x=440) stava sopra la riga WPM/Tono (da x=260).
-  static constexpr int aStartX_ = 20, aSrcX_ = 200, aToneX_ = 460;
+  static constexpr int aStartX_ = 20, aSrcX_ = 200;
   static constexpr int aSrcW_ = 240, aToneW_ = 200;
-  static constexpr int aDemoX_ = 680, aDemoW_ = 140;   // 03/12/2026: pulsante Demo
+  int aToneX_ = 460, aToneY_ = 110;
+  static constexpr int aDemoW_ = 140;
+  int aDemoX_ = 680, aDemoY_ = 110;   // 03/12/2026: pulsante Demo
   // v2.12: l'etichetta "Sensibilita'" e' stata spostata dalla riga sopra
   // (dove si sovrapponeva al tasto Avvia di riga 1) alla riga 2 stessa,
   // a sinistra dei tasti -/+: c'e' spazio orizzontale a sufficienza su
@@ -688,7 +692,7 @@ private:
   // della stessa quantita' per fargli posto (vedi drawAssist()).
   static constexpr int aSensLabelX_ = 20;
   static constexpr int aSensMinusX_ = 150, aSensPlusX_ = 220, aClearX_ = 360;
-  static constexpr int aInfoX_ = 520;
+  int aInfoX_ = 520, aInfoY_ = 176, aRow2Y_ = 166, aStatY_ = 222, aTextY_ = 260;   // v2.29
 
   // v2.1x: scheda TX della scheda Assist (sotto il testo decodificato) -
   // arma/disarma, nominativo DX voltato, 5 macro (quella proposta/attiva
@@ -702,23 +706,96 @@ private:
   // passato da 4 a 2 in drawAssist()) e qui tutte le Y della scheda TX spostate
   // in alto di 50 px: il nuovo fondo (aFreeY_+aFreeH_+4 = 646) resta sotto i 664
   // con un margine di 18 px.
-  static constexpr int aTxY_ = 420;
+  int aTxY_ = 420;
   static constexpr int aArmX_ = 20, aArmW_ = 170, aArmH_ = 44;
   static constexpr int aWpmMinusX_ = 210, aWpmPlusX_ = 330;
-  static constexpr int aDxX_ = 420, aDxW_ = 260;
-  static constexpr int aDxEditX_ = 690, aDxEditW_ = 150;
+  static constexpr int aDxW_ = 260, aDxEditW_ = 150;
+  int aDxX_ = 420, aDxEditX_ = 690, aDxY_ = 420;
   // v2.1x (02/12/2026): "Proposta" (sempre la macro dal contesto del QSO) e
   // "Alternativa" (scelta a mano dai 5 chip sotto) fianco a fianco, sempre
   // visibili insieme - richiesta esplicita dell'utente, vedi onTouchAssist().
-  static constexpr int aPropY_ = 474, aPropH_ = 70;
-  static constexpr int aPropX_ = 20, aPropW_ = 500;
-  static constexpr int aPropInviaX_ = 404, aPropInviaW_ = 100;   // dentro il riquadro Proposta, in alto a destra
-  static constexpr int aAltX_ = 540, aAltW_ = 500;
-  static constexpr int aAltInviaX_ = 924, aAltInviaW_ = 100;     // dentro il riquadro Alternativa (aAltX_+404)
-  static constexpr int aChipY_ = 552, aChipH_ = 36, aChipW_ = 190, aChipGap_ = 10, aChipX0_ = 20;
-  static constexpr int aFreeY_ = 598, aFreeX_ = 20, aFreeW_ = 400, aFreeH_ = 44;
-  static constexpr int aFreeSendX_ = 440, aFreeSendW_ = 150;
-  static constexpr int aFreeClearX_ = 610, aFreeClearW_ = 150;
+  static constexpr int aPropH_ = 70, aPropX_ = 20, aPropInviaW_ = 100, aAltInviaW_ = 100;
+  int aPropY_ = 474, aPropW_ = 500;
+  int aPropInviaX_ = 404;   // dentro il riquadro Proposta, in alto a destra
+  int aAltX_ = 540, aAltY_ = 474, aAltW_ = 500;
+  int aAltInviaX_ = 924;     // dentro il riquadro Alternativa (aAltX_+404)
+  static constexpr int aChipH_ = 36, aChipGap_ = 10, aChipX0_ = 20;
+  int aChipY_ = 552, aChipW_ = 190, aChipPerRow_ = 5;
+  int chipX(int i) const { return aChipX0_ + (i % aChipPerRow_) * (aChipW_ + aChipGap_); }
+  int chipY(int i) const { return aChipY_ + (i / aChipPerRow_) * (aChipH_ + 10); }
+  static constexpr int aFreeX_ = 20, aFreeH_ = 44, aFreeSendW_ = 150, aFreeClearW_ = 150;
+  int aFreeY_ = 598, aFreeW_ = 400, aFreeBtnY_ = 598;
+  int aFreeSendX_ = 440;
+  int aFreeClearX_ = 610;
+
+  // v2.29: layout di tutte le schede. A schermo intero (>= 1000 px) i valori storici; sotto
+  // (doppio pannello, ~574 px utili) le righe troppo larghe vanno a capo: in quel caso il
+  // pannello e' piu' alto dello schermo e scorre (vedi contentHeight()).
+  bool narrow_ = false;
+  void layoutAll(int w) {
+    narrow_ = w < 1000;
+    int R = w - 20;   // bordo destro utile
+    if (!narrow_) {
+      checkX_ = 440; checkW_ = 160; answerW_ = 400;
+      aToneX_ = 460; aToneY_ = aRowY_; aDemoX_ = 680; aDemoY_ = aRowY_;
+      aRow2Y_ = aRowY_ + 56; aInfoX_ = 520; aInfoY_ = aRow2Y_ + 10; aStatY_ = aRowY_ + 112; aTextY_ = aRowY_ + 150;
+      aTxY_ = 420; aDxX_ = 420; aDxEditX_ = 690; aDxY_ = aTxY_;
+      aPropY_ = 474; aPropW_ = 500; aPropInviaX_ = 404; aAltX_ = 540; aAltY_ = 474; aAltW_ = 500; aAltInviaX_ = 924;
+      aChipY_ = 552; aChipW_ = 190; aChipPerRow_ = 5;
+      aFreeY_ = 598; aFreeW_ = 400; aFreeBtnY_ = 598; aFreeSendX_ = 440; aFreeClearX_ = 610;
+      txModeW_ = 190; txModeFreeX_ = 20; txModeEchoX_ = 224; txModePhraseX_ = 428; txModeQsoX_ = 632;
+      txModeFreeY_ = txModeEchoY_ = txModePhraseY_ = txModeQsoY_ = txModeY_;
+      txListenY_ = 204; txStatusY_ = 268; txOnAirY_ = 360; txOnAirW_ = 200; txEvalX_ = 240; txEvalW_ = 180; txClearX_ = 440; txClearW_ = 180; txTextY_ = 460;
+      catChipW_ = 190; for (int c = 0; c < 4; c++) { catX_[c] = 20 + c * 210; catY_[c] = catRowY_; }
+      wpmY_ = 260; effMinusX_ = 400; effPlusX_ = 560; effY_ = wpmY_;
+      volRowY_ = 370; durMinusX_ = 400; durPlusX_ = 560; durY_ = volRowY_;
+      settRow2Y_ = 420; keyModeX_ = 320; keyModeW_ = 260; keyRowY_ = settRow2Y_; keySwapX_ = 620; keySwapW_ = 220;
+      customRowY_ = 530; customFieldX_ = 260; customFieldW_ = 420; customFieldY_ = customRowY_;
+      qsoRowY_ = 610; qsoFieldW_ = 130; for (int f = 0; f < 7; f++) { qsoFieldX_[f] = 20 + f * 140; qsoFieldY_[f] = qsoRowY_; }
+      return;
+    }
+    // ---- Trainer: risposta piu' corta, Verifica al bordo destro
+    checkW_ = 150; checkX_ = R - checkW_; answerW_ = checkX_ - 20 - 16;
+    // ---- Assist
+    aToneX_ = 20; aToneY_ = aRowY_ + 52; aDemoX_ = 20 + aToneW_ + 10; aDemoY_ = aToneY_;
+    aRow2Y_ = aToneY_ + 56; aInfoX_ = 20; aInfoY_ = aRow2Y_ + 52; aStatY_ = aInfoY_ + 30; aTextY_ = aStatY_ + 76;
+    aTxY_ = aTextY_ + 88; aDxY_ = aTxY_ + 56; aDxX_ = 20; aDxEditX_ = R - aDxEditW_;
+    aPropW_ = R - aPropX_; aPropY_ = aDxY_ + 56; aPropInviaX_ = aPropX_ + aPropW_ - aPropInviaW_ - 6;
+    aAltX_ = aPropX_; aAltW_ = aPropW_; aAltY_ = aPropY_ + aPropH_ + 8; aAltInviaX_ = aAltX_ + aAltW_ - aAltInviaW_ - 6;
+    aChipPerRow_ = 3; aChipW_ = (R - aChipX0_ - 2 * aChipGap_) / 3; aChipY_ = aAltY_ + aPropH_ + 10;
+    aFreeY_ = aChipY_ + 2 * (aChipH_ + 10); aFreeW_ = R - aFreeX_; aFreeBtnY_ = aFreeY_ + aFreeH_ + 8;
+    aFreeSendX_ = aFreeX_; aFreeClearX_ = aFreeX_ + aFreeSendW_ + 16;
+    // ---- TX: modalita' 2 per riga, ON AIR/Valuta/Cancella divisi in tre
+    txModeW_ = (R - 20 - txModeGap_) / 2;
+    txModeFreeX_ = 20; txModeEchoX_ = 20 + txModeW_ + txModeGap_; txModePhraseX_ = 20; txModeQsoX_ = txModeEchoX_;
+    txModeFreeY_ = txModeEchoY_ = txModeY_; txModePhraseY_ = txModeQsoY_ = txModeY_ + txModeH_ + 10;
+    txListenY_ = txModePhraseY_ + txModeH_ + 16; txStatusY_ = txListenY_ + 64; txOnAirY_ = txStatusY_ + 92;
+    txOnAirW_ = (R - 20 - 20) / 3; txEvalW_ = txClearW_ = txOnAirW_;
+    txEvalX_ = 20 + txOnAirW_ + 10; txClearX_ = txEvalX_ + txOnAirW_ + 10; txTextY_ = txOnAirY_ + txOnAirH_ + 40;
+    // ---- Impostazioni: categorie 2 per riga, ogni coppia -/+ su una riga propria
+    catChipW_ = (R - 20 - 10) / 2;
+    for (int c = 0; c < 4; c++) { catX_[c] = 20 + (c % 2) * (catChipW_ + 10); catY_[c] = catRowY_ + (c / 2) * 50; }
+    wpmY_ = catRowY_ + 50 + 80; effMinusX_ = 20; effPlusX_ = 180; effY_ = wpmY_ + 80;
+    volRowY_ = effY_ + 80; durMinusX_ = 20; durPlusX_ = 180; durY_ = volRowY_ + 80;
+    settRow2Y_ = durY_ + 80; keyRowY_ = settRow2Y_ + 80; keyModeX_ = 20; keyModeW_ = 260; keySwapX_ = 290; keySwapW_ = R - keySwapX_;
+    customRowY_ = keyRowY_ + 80; customFieldX_ = 20; customFieldW_ = R - 20; customFieldY_ = customRowY_ + 50;
+    qsoRowY_ = customFieldY_ + 80; qsoFieldW_ = (R - 20 - 3 * 10) / 4;
+    for (int f = 0; f < 7; f++) { qsoFieldX_[f] = 20 + (f % 4) * (qsoFieldW_ + 10); qsoFieldY_[f] = qsoRowY_ + (f / 4) * 50; }
+  }
+
+  // Altezza del contenuto: a schermo intero quella di sempre, stretta dipende dalla scheda.
+  int contentHeight(int w, int h) override {
+    if (w >= 1000) return h;
+    layoutAll(w);
+    int need = h;
+    switch (tab_) {
+      case 1: need = aFreeBtnY_ + aFreeH_ + 40; break;
+      case 2: need = txTextY_ + 10 * 26 + 20; break;
+      case 3: need = qsoFieldY_[6] + 40 + 24; break;
+      default: break;
+    }
+    return need > h ? need : h;
+  }
 
   // Ordine classico del metodo Koch (si aggiunge un carattere alla volta)
   static constexpr const char *kKochOrder = "KMRSUAPTLOWI.NJEF0YV,G5/Q9ZH38B?427C1D6X";
@@ -748,11 +825,17 @@ private:
   };
   static constexpr int kCallPrefixCount = sizeof(kCallPrefixes) / sizeof(kCallPrefixes[0]);
 
-  static constexpr int tabY_ = 60, tabH_ = 40, tabW_ = 220;
-  static constexpr int tabTrainerX_ = 20;
-  static constexpr int tabAssistX_ = 250;
-  static constexpr int tabTxX_ = 480;          // v2.1x: nuova scheda TX (paddle)
-  static constexpr int tabSettingsX_ = 710;    // v2.1x: nuova scheda Impostazioni
+  static constexpr int tabY_ = 60, tabH_ = 40;
+  // v2.29: le 4 schede si dividono la larghezza vera del pannello (tetto 220 px come prima) -
+  // in doppio pannello (~600 px) la quarta (Impostazioni) finiva fuori e "TX (paddle)" tagliata.
+  int lastW_ = 1200;
+  int tabW_ = 220;
+  int tabTrainerX_ = 20, tabAssistX_ = 250, tabTxX_ = 480, tabSettingsX_ = 710;
+  void layoutTabs(int w) {
+    lastW_ = w;
+    tabW_ = (w - 40 - 3 * 10) / 4; if (tabW_ > 220) tabW_ = 220;
+    tabTrainerX_ = 20; tabAssistX_ = 20 + (tabW_ + 10); tabTxX_ = 20 + 2 * (tabW_ + 10); tabSettingsX_ = 20 + 3 * (tabW_ + 10);
+  }
 
   // ---- Trainer: solo il percorso di allenamento (v2.1x) ----
   // v2.1x: righe piu' distanziate (richiesta esplicita dell'utente, "diamo
@@ -761,7 +844,8 @@ private:
   // logica, solo piu' margine libero tra un blocco e il successivo.
   static constexpr int listenX_ = 20, listenY_ = 170, btnW_ = 160, btnH_ = 48;
   static constexpr int answerX_ = 20, answerY_ = 280;
-  static constexpr int checkX_ = 440, checkY_ = 280;
+  static constexpr int checkY_ = 280;
+  int checkX_ = 440, checkW_ = 160, answerW_ = 400;   // v2.29: calcolati in layoutAll()
   static constexpr int resultY_ = 380;
 
   // ---- Impostazioni (v2.1x: tutto cio' che prima stava nella Trainer, piu'
@@ -776,28 +860,33 @@ private:
   // mantiene invariata la spaziatura fra le righe sottostanti.
   static constexpr int modeRowY_ = 140;
   static constexpr int modeX_ = 20;
-  static constexpr int catRowY_ = 210, catChipW_ = 190;   // v2.12: +30, vedi nota su modeRowY_
-  static constexpr int catChip0X_ = 20, catChip1X_ = 230, catChip2X_ = 440, catChip3X_ = 650;
-  static constexpr int wpmY_ = 260;
+  // v2.29: da qui in giu' posizioni non piu' costanti ma calcolate in layoutAll(): a schermo
+  // intero restano i valori storici, sotto i 1000 px (doppio pannello) le righe troppo
+  // larghe vanno a capo e il pannello scorre (contentHeight()).
+  static constexpr int catRowY_ = 210;   // v2.12: +30, vedi nota su modeRowY_
+  int catChipW_ = 190;
+  int catX_[4] = {20, 230, 440, 650}, catY_[4] = {210, 210, 210, 210};
+  int wpmY_ = 260;
   static constexpr int wpmMinusX_ = 20, wpmPlusX_ = 180;          // vel. carattere
-  static constexpr int effMinusX_ = 400, effPlusX_ = 560;          // v1.97: spaziatura
-  static constexpr int volRowY_ = 370;   // v2.12: +30, vedi nota su modeRowY_
+  int effMinusX_ = 400, effPlusX_ = 560, effY_ = 260;              // v1.97: spaziatura
+  int volRowY_ = 370;   // v2.12: +30, vedi nota su modeRowY_
   static constexpr int volMinusX_ = 20, volPlusX_ = 180;           // volume
-  static constexpr int durMinusX_ = 400, durPlusX_ = 560;          // v2.1x: durata sessione (s)
-  static constexpr int settRow2Y_ = 420;
+  int durMinusX_ = 400, durPlusX_ = 560, durY_ = 370;              // v2.1x: durata sessione (s)
+  int settRow2Y_ = 420;
   static constexpr int autoSpdX_ = 20, autoSpdW_ = 260;            // v2.1x: auto-velocita' ON/OFF
-  static constexpr int keyModeX_ = 320, keyModeW_ = 260;           // v2.1x: modo keyer paddle (ciclico)
-  static constexpr int keySwapX_ = 620, keySwapW_ = 220;           // v2.1x: inverti paddle
+  int keyModeX_ = 320, keyModeW_ = 260, keyRowY_ = 420;            // v2.1x: modo keyer paddle (ciclico)
+  int keySwapX_ = 620, keySwapW_ = 220;                            // v2.1x: inverti paddle
   // v1.98: riga "Caratteri custom" - mai per Koch.
-  static constexpr int customRowY_ = 530;   // v2.12: +30, vedi nota su modeRowY_
+  int customRowY_ = 530;   // v2.12: +30, vedi nota su modeRowY_
   static constexpr int customToggleX_ = 20, customToggleW_ = 220;
-  static constexpr int customFieldX_ = 260, customFieldW_ = 420;
+  int customFieldX_ = 260, customFieldW_ = 420, customFieldY_ = 530;
 
   // v2.1x: "Dati per le macro CW" (Nome/QTH/RIG/ANT/PWR/RST/rif. SOTA) -
   // 7 campi compatti in una riga sola, sotto "Caratteri custom".
-  static constexpr int qsoRowY_ = 610;   // v2.12: +30, vedi nota su modeRowY_ (ultima riga: 610+40=650, entro i ~664px disponibili)
-  static constexpr int qsoFieldW_ = 130;
-  static constexpr int qsoFieldX_[7] = {20, 160, 300, 440, 580, 720, 860};
+  int qsoRowY_ = 610;   // v2.12: +30, vedi nota su modeRowY_ (ultima riga: 610+40=650, entro i ~664px disponibili)
+  int qsoFieldW_ = 130;
+  int qsoFieldX_[7] = {20, 160, 300, 440, 580, 720, 860};
+  int qsoFieldY_[7] = {610, 610, 610, 610, 610, 610, 610};
   static constexpr const char *qsoFieldLabel_[7] = {"Nome", "QTH", "RIG", "ANT", "PWR", "RST", "Rif. SOTA"};
 
   // ---- TX (paddle) - v2.1x: 4 modalita' (richiesta esplicita dell'utente,
@@ -810,19 +899,19 @@ private:
   // bottoni) 2) Riascolta/Nuovo bersaglio (se non Libero) 3) stato (tempo/
   // OK/ER/WPM o bersaglio/"tocca a te") 4) indicatore ON AIR + (solo se in
   // attesa d'invio) Valuta + Cancella. Sotto: testo decodificato.
-  static constexpr int txModeY_ = 140, txModeH_ = 48, txModeW_ = 190, txModeGap_ = 14;
-  static constexpr int txModeFreeX_ = 20;
-  static constexpr int txModeEchoX_ = txModeFreeX_ + txModeW_ + txModeGap_;
-  static constexpr int txModePhraseX_ = txModeEchoX_ + txModeW_ + txModeGap_;
-  static constexpr int txModeQsoX_ = txModePhraseX_ + txModeW_ + txModeGap_;
-  static constexpr int txListenY_ = 204, txListenH_ = 44;
+  static constexpr int txModeY_ = 140, txModeH_ = 48, txModeGap_ = 14;
+  int txModeW_ = 190;
+  int txModeFreeX_ = 20, txModeEchoX_ = 224, txModePhraseX_ = 428, txModeQsoX_ = 632;
+  int txModeFreeY_ = 140, txModeEchoY_ = 140, txModePhraseY_ = 140, txModeQsoY_ = 140;
+  int txListenY_ = 204; static constexpr int txListenH_ = 44;
   static constexpr int txListenX_ = 20, txListenW_ = 220;      // "Riascolta", nascosto in modo Frase
   static constexpr int txSkipX_ = 260, txSkipW_ = 220;         // "Nuovo bersaglio"/"Nuova frase"/"Salta passo"
-  static constexpr int txStatusY_ = 268;
-  static constexpr int txOnAirX_ = 20, txOnAirY_ = 360, txOnAirW_ = 200, txOnAirH_ = 60;
-  static constexpr int txEvalX_ = 240, txEvalW_ = 180;         // "Valuta", solo se in attesa d'invio
-  static constexpr int txClearX_ = 440, txClearW_ = 180;
-  static constexpr int txTextY_ = 460;
+  int txStatusY_ = 268;
+  static constexpr int txOnAirX_ = 20, txOnAirH_ = 60;
+  int txOnAirY_ = 360, txOnAirW_ = 200;
+  int txEvalX_ = 240, txEvalW_ = 180;                          // "Valuta", solo se in attesa d'invio
+  int txClearX_ = 440, txClearW_ = 180;
+  int txTextY_ = 460;
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -831,9 +920,10 @@ private:
   void drawTab(M5Canvas &canvas, int idx, const char *label, int x) {
     bool sel = (tab_ == idx);
     canvas.fillRoundRect(x, tabY_, tabW_, tabH_, 8, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(x, tabY_, tabW_, tabH_);   // v2.28
     canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(label, x + 14, tabY_ + 10);
+    Theme::drawFit(canvas, label, x + 12, tabY_ + 10, tabW_ - 20);   // v2.29
   }
 
   const char *modeLabel() const {
@@ -899,9 +989,10 @@ private:
     } else {
       info2 = T("Tocca Ascolta per iniziare una sessione di ", "Tap Listen to start a session of ") + String(durationSec_) + T("s  -  serie corrette di fila: ", "s  -  correct in a row: ") + String(streak_);
     }
-    canvas.drawString(info2, 20, 148);   // v2.12: +12px, segue lo spostamento della riga sopra
+    Theme::drawFit(canvas, info2, 20, 148, lastW_ - 40);   // v2.29: drawFit; v2.12: +12px, segue lo spostamento della riga sopra
 
     canvas.fillRoundRect(listenX_, listenY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
+    KeyNav::add(listenX_, listenY_, btnW_, btnH_);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(T("Ascolta", "Listen"), listenX_ + 30, listenY_ + 14);
@@ -912,9 +1003,11 @@ private:
     canvas.setTextColor(editing_ ? Theme::COL_ACCENT : Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
     String shown = editing_ ? (buf_ + "_") : (buf_.length() ? buf_ : T("(tocca per scrivere)", "(tap to type)"));
-    canvas.drawString(shown, answerX_, answerY_ + 8);
+    Theme::drawFit(canvas, shown, answerX_, answerY_ + 8, answerW_);   // v2.29
+    KeyNav::add(answerX_, answerY_, answerW_, 44);   // v2.28: campo risposta
 
-    canvas.fillRoundRect(checkX_, checkY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
+    canvas.fillRoundRect(checkX_, checkY_, checkW_, btnH_, 8, Theme::COL_ACCENT);
+    KeyNav::add(checkX_, checkY_, checkW_, btnH_);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
     canvas.drawString(T("Verifica", "Check"), checkX_ + 24, checkY_ + 14);
 
@@ -923,7 +1016,7 @@ private:
       canvas.setTextSize(Theme::TXT_BODY);
       String msg = lastCorrect_ ? (T("Corretto! Era: ", "Correct! It was: ") + sequence_)
                                  : (T("Non proprio: era ", "Not quite: it was ") + sequence_ + T(", hai scritto ", ", you wrote ") + buf_);
-      canvas.drawString(msg, 20, resultY_);
+      Theme::drawWrap(canvas, msg, 20, resultY_, lastW_ - 40, 30);   // v2.29: a capo
     } else if (!sessionActive_ && (sessCorrect_ > 0 || sessWrong_ > 0)) {
       // v2.1x: riepilogo lasciato a schermo dopo la fine della sessione a
       // tempo, finche' non se ne avvia una nuova (Ascolta) - PORTATO dalla
@@ -935,10 +1028,18 @@ private:
     }
   }
 
+  // v2.29: riga diagnostica sotto i controlli - a schermo intero troncata, stretta a capo (3 righe max)
+  void drawStat(M5Canvas &canvas, const String &t) {
+    if (!narrow_) { Theme::drawFit(canvas, t, 20, aStatY_, lastW_ - 40); return; }
+    int maxC = (lastW_ - 40) / Theme::charW(canvas);
+    Theme::drawWrap(canvas, (int) t.length() > 3 * maxC ? t.substring(0, 3 * maxC - 2) + ".." : t, 20, aStatY_, lastW_ - 40, 22);
+  }
+
   void drawAssist(M5Canvas &canvas) {
 
     // riga 1: avvia/ferma, sorgente, modo tono
     canvas.fillRoundRect(aStartX_, aRowY_, 160, 44, 8, assistOn_ ? Theme::COL_OK : Theme::COL_ACCENT);
+    KeyNav::add(aStartX_, aRowY_, 160, 44);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(assistOn_ ? T("Ferma", "Stop") : T("Avvia", "Start"), aStartX_ + 40, aRowY_ + 12);
@@ -947,26 +1048,30 @@ private:
     bool wifiSrc = (curSrc == cwassist::SRC_WIFI);
     bool usbSrc = (curSrc == cwassist::SRC_USB);
     canvas.fillRoundRect(aSrcX_, aRowY_, aSrcW_, 44, 8, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aSrcX_, aRowY_, aSrcW_, 44);   // v2.28
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT);
     const char *srcLabel = wifiSrc ? T("Sorgente: 705 (WiFi)", "Source: 705 (WiFi)") : usbSrc ? T("Sorgente: 705 (USB)", "Source: 705 (USB)") : T("Sorgente: microfono", "Source: microphone");
     canvas.drawString(srcLabel, aSrcX_ + 10, aRowY_ + 12);
 
-    canvas.fillRoundRect(aToneX_, aRowY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(aToneX_, aToneY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aToneX_, aToneY_, aToneW_, 44);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     const char *toneLabels[3] = {T("Tono: fisso", "Tone: fixed"), T("Tono: vicino", "Tone: near"), T("Tono: auto", "Tone: auto")};
-    canvas.drawString(toneLabels[userToneMode_ % 3], aToneX_ + 10, aRowY_ + 12);
+    canvas.drawString(toneLabels[userToneMode_ % 3], aToneX_ + 10, aToneY_ + 12);
 
     // riga 2: sensibilita', WPM stimato, pulisci
-    int y2 = aRowY_ + 56;
+    int y2 = aRow2Y_;   // v2.29
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(T("Sensibilita'", "Sensitivity"), aSensLabelX_, y2 + 10);   // v2.12: ora sulla riga 2, non piu' sopra (si sovrapponeva al tasto Avvia)
     canvas.fillRoundRect(aSensMinusX_, y2, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aSensMinusX_, y2, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("-", aSensMinusX_ + 20, y2 + 10);
     canvas.drawString(String(decoder_.sens()), aSensMinusX_ + 60, y2 + 10);
     canvas.fillRoundRect(aSensPlusX_ + 70, y2, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aSensPlusX_ + 70, y2, 50, 40);   // v2.28
     canvas.drawString("+", aSensPlusX_ + 90, y2 + 10);
 
     // v2.08-RTOSexp21: livello audio visto dal decoder (gia' calcolato da
@@ -977,15 +1082,17 @@ private:
                   T("   Tono: ", "   Tone: ") + String((int) decoder_.toneHz()) + " Hz" +
                   T("   Liv: ", "   Lvl: ") + String((int) decoder_.levelDb()) + " dB";
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(info, aInfoX_, y2 + 10);
+    canvas.drawString(info, aInfoX_, aInfoY_);
 
     {   // 03/12/2026: pulsante Demo (riga 1, a destra di "Tono")
       bool d = cwassist::demoActive();
-      canvas.fillRoundRect(aDemoX_, aRowY_, aDemoW_, 44, 6, d ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(aDemoX_, aDemoY_, aDemoW_, 44, 6, d ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(aDemoX_, aDemoY_, aDemoW_, 44);   // v2.28
       canvas.setTextColor(d ? Theme::COL_PANEL_BG : Theme::COL_TEXT);
-      canvas.drawString(d ? "Demo: ON" : "Demo", aDemoX_ + 12, aRowY_ + 12);
+      canvas.drawString(d ? "Demo: ON" : "Demo", aDemoX_ + 12, aDemoY_ + 12);
     }
     canvas.fillRoundRect(aClearX_, y2, 140, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aClearX_, y2, 140, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString(T("Pulisci testo", "Clear text"), aClearX_ + 10, y2 + 10);
 
@@ -993,9 +1100,8 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     if (cwassist::demoActive()) {
       canvas.setTextColor(Theme::COL_ACCENT);
-      canvas.drawString(T("DEMO: CW sintetico 22 WPM, 600 Hz - audio vero escluso   giro schermo max: ", "DEMO: synthetic CW 22 WPM, 600 Hz - real audio off   max screen loop: ") +
-                        String(gapMaxShown_) + T(" ms   persi: ", " ms   lost: ") + String(cwassist::diagOverflows()),
-                        20, aRowY_ + 112);
+      drawStat(canvas, T("DEMO: CW sintetico 22 WPM, 600 Hz - audio vero escluso   giro schermo max: ", "DEMO: synthetic CW 22 WPM, 600 Hz - real audio off   max screen loop: ") +
+                        String(gapMaxShown_) + T(" ms   persi: ", " ms   lost: ") + String(cwassist::diagOverflows()));
     } else if (wifiSrc) {
       bool connected = radio_ && radio_->isConnected();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
@@ -1003,35 +1109,33 @@ private:
       // solo "collegata": sessione audio UDP pronta?, pacchetti/s ricevuti,
       // campioni/s a 8 kHz arrivati al decoder (atteso ~8000), pitch letto.
       if (!connected) {
-        canvas.drawString(T("IC-705 non collegata (vedi Settaggi) - niente audio", "IC-705 not connected (see Settings) - no audio"), 20, aRowY_ + 112);
+        drawStat(canvas, T("IC-705 non collegata (vedi Settaggi) - niente audio", "IC-705 not connected (see Settings) - no audio"));
       } else {
         bool aud = radio_->netAudioReady();
         if (!aud || diagPktRate_ == 0 || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
-        canvas.drawString(String("Audio WiFi: ") + (aud ? T("sessione OK", "session OK") : T("sessione NON aperta", "session NOT open")) +
+        drawStat(canvas, String("Audio WiFi: ") + (aud ? T("sessione OK", "session OK") : T("sessione NON aperta", "session NOT open")) +
                           T("   pacchetti/s: ", "   packets/s: ") + String(diagPktRate_) +
                           T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +
                           T("   pitch radio: ", "   radio pitch: ") + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
                           T("   modo: ", "   mode: ") + (radio_->modeCode() < 0 ? String("?") : (radio_->modeIsCw() ? String("CW") : String(T("non CW", "not CW")))) +
-                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()),
-                          20, aRowY_ + 112);
+                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()));
       }
     } else if (usbSrc) {
       bool connected = radio_ && radio_->isConnected() && radio_->usbAudioAvailable();
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
       if (!connected) {
-        canvas.drawString((cfg_.radioMode != 2)
+        drawStat(canvas, (cfg_.radioMode != 2)
                               ? T("USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia", "USB: in Settings choose radio mode 'USB cable', connect the radio, then Start")
-                              : T("IC-705 non collegata via USB o audio USB non trovato - niente audio", "IC-705 not connected via USB or USB audio not found - no audio"), 20, aRowY_ + 112);
+                              : T("IC-705 non collegata via USB o audio USB non trovato - niente audio", "IC-705 not connected via USB or USB audio not found - no audio"));
       } else {
         // 03/12/2026: stessa diagnostica del WiFi - se campioni/s resta 0 lo
         // streaming isocrono non consegna nulla (vedi log seriale [usbFindAudio]).
         if (!radio_->usbAudioEnabled() || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
-        canvas.drawString(String("Audio USB: ") + (radio_->usbAudioEnabled() ? T("streaming attivo", "streaming active") : T("streaming NON attivo", "streaming NOT active")) +
+        drawStat(canvas, String("Audio USB: ") + (radio_->usbAudioEnabled() ? T("streaming attivo", "streaming active") : T("streaming NON attivo", "streaming NOT active")) +
                           "   " + String(radio_->usbAudioSampleRateHz()) + " Hz" +
                           T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +
                           T("   pitch radio: ", "   radio pitch: ") + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
-                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()),
-                          20, aRowY_ + 112);
+                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()));
       }
     } else {
       // v2.08-RTOSexp21: al posto del placeholder fisso, diagnostica vera
@@ -1062,7 +1166,7 @@ private:
                   T("  persi: ", "  lost: ") + String(cwassist::diagOverflows());
         if (blocks == 0) canvas.setTextColor(Theme::COL_WARN); // avviato ma zero blocchi: nessun campione mai arrivato
       }
-      canvas.drawString(micLine, 20, aRowY_ + 112);
+      drawStat(canvas, micLine);
     }
 
     // testo decodificato, a scorrimento (ultime righe che entrano
@@ -1072,7 +1176,7 @@ private:
     canvas.setTextSize(Theme::TXT_BODY);
     // v2.08-RTOSexp22: da 4 a 2 righe per recuperare spazio verticale per la
     // scheda TX sotto (vedi nota su aTxY_ in cima al file).
-    drawWrappedColored(canvas, assistText_, assistAttr_, 20, aRowY_ + 150, canvas.width() - 40, 2);
+    drawWrappedColored(canvas, assistText_, assistAttr_, 20, aTextY_, canvas.width() - 40, 2);
 
     drawTxSection(canvas);
   }
@@ -1180,6 +1284,7 @@ private:
   void drawTxSection(M5Canvas &canvas) {
     bool armed = cwTx_.armed();
     canvas.fillRoundRect(aArmX_, aTxY_, aArmW_, aArmH_, 8, armed ? Theme::COL_WARN : Theme::COL_ACCENT);
+    KeyNav::add(aArmX_, aTxY_, aArmW_, aArmH_);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(armed ? T("TX ARMATA", "TX ARMED") : T("Arma TX", "Arm TX"), aArmX_ + 14, aTxY_ + 12);
@@ -1194,19 +1299,22 @@ private:
     }
 
     canvas.fillRoundRect(aWpmMinusX_, aTxY_, 50, aArmH_, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aWpmMinusX_, aTxY_, 50, aArmH_);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("-", aWpmMinusX_ + 20, aTxY_ + 12);
     canvas.drawString(String(cwTx_.wpm()) + " wpm", aWpmMinusX_ + 60, aTxY_ + 12);
     canvas.fillRoundRect(aWpmPlusX_, aTxY_, 50, aArmH_, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aWpmPlusX_, aTxY_, 50, aArmH_);   // v2.28
     canvas.drawString("+", aWpmPlusX_ + 20, aTxY_ + 12);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("DX:", aDxX_, aTxY_ + 12);
+    canvas.drawString("DX:", aDxX_, aDxY_ + 12);
     canvas.setTextColor(Theme::COL_ACCENT);
-    canvas.drawString(cwSmart_.dxCall().length() ? cwSmart_.dxCall() : "-", aDxX_ + 50, aTxY_ + 12);
-    canvas.fillRoundRect(aDxEditX_, aTxY_, aDxEditW_, aArmH_, 6, dxEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.drawString(cwSmart_.dxCall().length() ? cwSmart_.dxCall() : "-", aDxX_ + 50, aDxY_ + 12);
+    canvas.fillRoundRect(aDxEditX_, aDxY_, aDxEditW_, aArmH_, 6, dxEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aDxEditX_, aDxY_, aDxEditW_, aArmH_);   // v2.28
     canvas.setTextColor(dxEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
-    canvas.drawString(dxEditing_ ? dxBuf_ + "_" : T("Correggi DX", "Edit DX"), aDxEditX_ + 10, aTxY_ + 12);
+    canvas.drawString(dxEditing_ ? dxBuf_ + "_" : T("Correggi DX", "Edit DX"), aDxEditX_ + 10, aDxY_ + 12);
 
     // v2.1x (02/12/2026): "Proposta" (dal contesto del QSO) e "Alternativa"
     // (scelta a mano dai 5 chip sotto) sempre visibili insieme, ciascuna col
@@ -1214,40 +1322,44 @@ private:
     // dell'utente, avendo il Tab5 molto piu' spazio del Cardputer.
     static const char *const macroNames[6] = {"", "CQ", T("Rispondi DX", "Answer DX"), T("Rapporto", "Report"), T("73 finali", "Final 73"), "QRZ?"};
     int proposed = cwSmart_.proposedMacro();
-    drawMacroBox(canvas, aPropX_, aPropW_, T("Proposta", "Suggested"), proposed, aPropInviaX_, aPropInviaW_, Theme::COL_OK);
-    drawMacroBox(canvas, aAltX_, aAltW_, T("Alternativa", "Alternative"), altMacro_, aAltInviaX_, aAltInviaW_, Theme::COL_ACCENT);
+    drawMacroBox(canvas, aPropX_, aPropY_, aPropW_, T("Proposta", "Suggested"), proposed, aPropInviaX_, aPropInviaW_, Theme::COL_OK);
+    drawMacroBox(canvas, aAltX_, aAltY_, aAltW_, T("Alternativa", "Alternative"), altMacro_, aAltInviaX_, aAltInviaW_, Theme::COL_ACCENT);
 
     // 5 chip per scegliere l'Alternativa (la Proposta segue sempre da sola
     // il contesto del QSO, non si tocca qui).
     for (int i = 0; i < 5; i++) {
       int n = i + 1;
-      int cx = aChipX0_ + i * (aChipW_ + aChipGap_);
+      int cx = chipX(i);   // v2.29
       bool sel = (n == altMacro_);
-      canvas.fillRoundRect(cx, aChipY_, aChipW_, aChipH_, 6, sel ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(cx, chipY(i), aChipW_, aChipH_, 6, sel ? Theme::COL_ACCENT : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(cx, chipY(i), aChipW_, aChipH_);   // v2.28
       canvas.setTextColor(sel ? Theme::COL_BG : (n == proposed ? Theme::COL_OK : Theme::COL_TEXT));
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(String(n) + " " + macroNames[n], cx + 8, aChipY_ + 10);
+      canvas.drawString(String(n) + " " + macroNames[n], cx + 8, chipY(i) + 10);
     }
 
     // testo libero + Invia + Cancella
     canvas.fillRoundRect(aFreeX_, aFreeY_, aFreeW_, aFreeH_, 6, txFreeEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aFreeX_, aFreeY_, aFreeW_, aFreeH_);   // v2.28
     canvas.setTextColor(txFreeEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
     String shown = txFreeBuf_.length() ? txFreeBuf_ : T("Testo libero...", "Free text...");
-    canvas.drawString(txFreeEditing_ ? txFreeBuf_ + "_" : shown, aFreeX_ + 10, aFreeY_ + 16);
-    canvas.fillRoundRect(aFreeSendX_, aFreeY_, aFreeSendW_, aFreeH_, 6, Theme::COL_ACCENT);
+    Theme::drawFit(canvas, txFreeEditing_ ? txFreeBuf_ + "_" : shown, aFreeX_ + 10, aFreeY_ + 16, aFreeW_ - 20);   // v2.29
+    canvas.fillRoundRect(aFreeSendX_, aFreeBtnY_, aFreeSendW_, aFreeH_, 6, Theme::COL_ACCENT);
+    KeyNav::add(aFreeSendX_, aFreeBtnY_, aFreeSendW_, aFreeH_);   // v2.28
     canvas.setTextColor(Theme::COL_BG);
-    canvas.drawString(T("Invia", "Send"), aFreeSendX_ + 50, aFreeY_ + 16);
-    canvas.fillRoundRect(aFreeClearX_, aFreeY_, aFreeClearW_, aFreeH_, 6, Theme::COL_SIDEBAR_BG);
+    canvas.drawString(T("Invia", "Send"), aFreeSendX_ + 50, aFreeBtnY_ + 16);
+    canvas.fillRoundRect(aFreeClearX_, aFreeBtnY_, aFreeClearW_, aFreeH_, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(aFreeClearX_, aFreeBtnY_, aFreeClearW_, aFreeH_);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString(T("Cancella", "Clear"), aFreeClearX_ + 30, aFreeY_ + 16);
+    canvas.drawString(T("Cancella", "Clear"), aFreeClearX_ + 30, aFreeBtnY_ + 16);
 
     if (cwTx_.busy() || cwTx_.queuedChars()) {
       // v2.1x: sotto la riga del testo libero (non a fianco) per restare
       // dentro lo schermo anche con la barra laterale espansa.
       canvas.setTextColor(Theme::COL_WARN);
       canvas.drawString(T("In trasmissione... (", "Transmitting... (") + String((int) cwTx_.queuedChars()) + T(" caratteri in coda)", " characters queued)"),
-                         aFreeX_, aFreeY_ + aFreeH_ + 4);
+                         aFreeX_, aFreeBtnY_ + aFreeH_ + 4);
     }
   }
 
@@ -1255,25 +1367,26 @@ private:
   // completo che verrebbe inviato (o il motivo per cui non si puo'), e un
   // pulsante Invia proprio. n==0 (nessuna proposta/alternativa ancora
   // scelta) mostra solo un placeholder, senza pulsante Invia attivo.
-  void drawMacroBox(M5Canvas &canvas, int x, int w, const char *title, int n, int inviaX, int inviaW, uint32_t accent) {
+  void drawMacroBox(M5Canvas &canvas, int x, int by, int w, const char *title, int n, int inviaX, int inviaW, uint32_t accent) {
     static const char *const macroNames[6] = {"", "CQ", T("Rispondi DX", "Answer DX"), T("Rapporto", "Report"), T("73 finali", "Final 73"), "QRZ?"};
-    canvas.fillRoundRect(x, aPropY_, w, aPropH_, 8, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(x, by, w, aPropH_, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(String(title) + (n ? (": " + String(n) + " " + macroNames[n]) : T(" (nessuna)", " (none)")), x + 10, aPropY_ + 6);
+    canvas.drawString(String(title) + (n ? (": " + String(n) + " " + macroNames[n]) : T(" (nessuna)", " (none)")), x + 10, by + 6);
     canvas.setTextSize(Theme::TXT_BODY);
     if (n) {
       String txt; const char *err = "";
       bool ok = cwSmart_.buildMacro(n, txt, &err);
       canvas.setTextColor(ok ? Theme::COL_TEXT : Theme::COL_WARN);
-      canvas.drawString(ok ? txt : String(err), x + 10, aPropY_ + 34);
-      canvas.fillRoundRect(inviaX, aPropY_ + 6, inviaW, 32, 6, accent);
+      canvas.drawString(ok ? txt : String(err), x + 10, by + 34);
+      canvas.fillRoundRect(inviaX, by + 6, inviaW, 32, 6, accent);
+      KeyNav::add(inviaX, by + 6, inviaW, 32);   // v2.28
       canvas.setTextColor(Theme::COL_BG);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(T("Invia", "Send"), inviaX + 26, aPropY_ + 16);
+      canvas.drawString(T("Invia", "Send"), inviaX + 26, by + 16);
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString(T("Tocca una delle 5 macro qui sotto", "Tap one of the 5 macros below"), x + 10, aPropY_ + 34);
+      canvas.drawString(T("Tocca una delle 5 macro qui sotto", "Tap one of the 5 macros below"), x + 10, by + 34);
     }
   }
 
@@ -1296,6 +1409,7 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(T("Modo esercizio", "Exercise mode"), modeX_, modeRowY_ - 28);
     canvas.fillRoundRect(modeX_, modeRowY_, 240, 40, 8, Theme::COL_ACCENT_DIM);
+    KeyNav::add(modeX_, modeRowY_, 240, 40);   // v2.28
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(modeLabel(), modeX_ + 14, modeRowY_ + 10);
@@ -1304,14 +1418,15 @@ private:
     if (mode_ == CwMode::Standard || mode_ == CwMode::Groups5) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(T("Categorie (tocca per attivare/disattivare)", "Categories (tap to toggle)"), catChip0X_, catRowY_ - 28);
+      Theme::drawFit(canvas, T("Categorie (tocca per attivare/disattivare)", "Categories (tap to toggle)"), 20, catRowY_ - 28, lastW_ - 40);
       const char *catLabels[4] = {T("Lettere", "Letters"), T("Numeri", "Numbers"), T("Punteggiat.", "Punct."), T("Abbreviaz.", "Abbrev.")};
-      int catX[4] = {catChip0X_, catChip1X_, catChip2X_, catChip3X_};
+      const int *catX = catX_;   // v2.29
       for (int c = 0; c < 4; c++) {
-        canvas.fillRoundRect(catX[c], catRowY_, catChipW_, 40, 8, catEnabled_[c] ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+        canvas.fillRoundRect(catX[c], catY_[c], catChipW_, 40, 8, catEnabled_[c] ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+        KeyNav::add(catX[c], catY_[c], catChipW_, 40);   // v2.28
         canvas.setTextColor(catEnabled_[c] ? Theme::COL_BG : Theme::COL_TEXT_DIM);
         canvas.setTextSize(Theme::TXT_BODY);
-        canvas.drawString(catLabels[c], catX[c] + 10, catRowY_ + 10);
+        canvas.drawString(catLabels[c], catX[c] + 10, catY_[c] + 10);
       }
     }
 
@@ -1320,93 +1435,106 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(T("Vel. carattere", "Char speed"), wpmMinusX_, wpmY_ - 28);
     canvas.fillRoundRect(wpmMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(wpmMinusX_, wpmY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString("-", wpmMinusX_ + 20, wpmY_ + 10);
     canvas.drawString(String(charWpm_) + " WPM", wpmMinusX_ + 60, wpmY_ + 10);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.fillRoundRect(wpmPlusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(wpmPlusX_, wpmY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("+", wpmPlusX_ + 20, wpmY_ + 10);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Spaziatura (eff.)", "Spacing (eff.)"), effMinusX_, wpmY_ - 28);
-    canvas.fillRoundRect(effMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.drawString(T("Spaziatura (eff.)", "Spacing (eff.)"), effMinusX_, effY_ - 28);
+    canvas.fillRoundRect(effMinusX_, effY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(effMinusX_, effY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("-", effMinusX_ + 20, wpmY_ + 10);
-    canvas.drawString(String(effWpm_) + " WPM", effMinusX_ + 60, wpmY_ + 10);
+    canvas.drawString("-", effMinusX_ + 20, effY_ + 10);
+    canvas.drawString(String(effWpm_) + " WPM", effMinusX_ + 60, effY_ + 10);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.fillRoundRect(effPlusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(effPlusX_, effY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(effPlusX_, effY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("+", effPlusX_ + 20, wpmY_ + 10);
+    canvas.drawString("+", effPlusX_ + 20, effY_ + 10);
 
     // riga volume (sx) + durata sessione (dx)
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString("Volume", volMinusX_, volRowY_ - 28);
     canvas.fillRoundRect(volMinusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(volMinusX_, volRowY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString("-", volMinusX_ + 20, volRowY_ + 10);
     canvas.drawString(String(volume_), volMinusX_ + 60, volRowY_ + 10);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.fillRoundRect(volPlusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(volPlusX_, volRowY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("+", volPlusX_ + 20, volRowY_ + 10);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Durata esercizio (s)", "Exercise length (s)"), durMinusX_, volRowY_ - 28);
-    canvas.fillRoundRect(durMinusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.drawString(T("Durata esercizio (s)", "Exercise length (s)"), durMinusX_, durY_ - 28);
+    canvas.fillRoundRect(durMinusX_, durY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(durMinusX_, durY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("-", durMinusX_ + 20, volRowY_ + 10);
-    canvas.drawString(String(durationSec_) + "s", durMinusX_ + 60, volRowY_ + 10);
+    canvas.drawString("-", durMinusX_ + 20, durY_ + 10);
+    canvas.drawString(String(durationSec_) + "s", durMinusX_ + 60, durY_ + 10);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.fillRoundRect(durPlusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(durPlusX_, durY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(durPlusX_, durY_, 50, 40);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("+", durPlusX_ + 20, volRowY_ + 10);
+    canvas.drawString("+", durPlusX_ + 20, durY_ + 10);
 
     // riga 2: auto-velocita' (sx), modo keyer (centro), inverti paddle (dx)
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Auto-velocita' (+2 WPM ogni 10 corrette, -1 ogni 2 errate)", "Auto-speed (+2 WPM every 10 correct, -1 every 2 wrong)"), autoSpdX_, settRow2Y_ - 28);
+    Theme::drawFit(canvas, T("Auto-velocita' (+2 WPM ogni 10 corrette, -1 ogni 2 errate)", "Auto-speed (+2 WPM every 10 correct, -1 every 2 wrong)"), autoSpdX_, settRow2Y_ - 28, lastW_ - 20 - autoSpdX_);
     canvas.fillRoundRect(autoSpdX_, settRow2Y_, autoSpdW_, 40, 8, autoSpeed_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(autoSpdX_, settRow2Y_, autoSpdW_, 40);   // v2.28
     canvas.setTextColor(autoSpeed_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(autoSpeed_ ? T("Auto-vel.: ON", "Auto-spd: ON") : T("Auto-vel.: OFF", "Auto-spd: OFF"), autoSpdX_ + 14, settRow2Y_ + 10);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Paddle (scheda TX, Grove G53/G54)", "Paddle (TX tab, Grove G53/G54)"), keyModeX_, settRow2Y_ - 28);
-    canvas.fillRoundRect(keyModeX_, settRow2Y_, keyModeW_, 40, 8, Theme::COL_ACCENT_DIM);
+    Theme::drawFit(canvas, T("Paddle (scheda TX, Grove G53/G54)", "Paddle (TX tab, Grove G53/G54)"), keyModeX_, keyRowY_ - 28, lastW_ - 20 - keyModeX_);
+    canvas.fillRoundRect(keyModeX_, keyRowY_, keyModeW_, 40, 8, Theme::COL_ACCENT_DIM);
+    KeyNav::add(keyModeX_, keyRowY_, keyModeW_, 40);   // v2.28
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(keyModeLabel(keyMode_), keyModeX_ + 14, settRow2Y_ + 10);
+    canvas.drawString(keyModeLabel(keyMode_), keyModeX_ + 14, keyRowY_ + 10);
 
-    canvas.fillRoundRect(keySwapX_, settRow2Y_, keySwapW_, 40, 8, keySwap_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    canvas.fillRoundRect(keySwapX_, keyRowY_, keySwapW_, 40, 8, keySwap_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(keySwapX_, keyRowY_, keySwapW_, 40);   // v2.28
     canvas.setTextColor(keySwap_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.drawString(keySwap_ ? T("Paddle: invertito", "Paddle: reversed") : T("Paddle: normale", "Paddle: normal"), keySwapX_ + 10, settRow2Y_ + 10);
+    canvas.drawString(keySwap_ ? T("Paddle: invertito", "Paddle: reversed") : T("Paddle: normale", "Paddle: normal"), keySwapX_ + 10, keyRowY_ + 10);
 
     // v1.98: riga "Caratteri custom" - mai per Koch (set fisso proprio).
     if (mode_ != CwMode::Koch) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(T("Caratteri custom (se ON, sostituisce le scelte sopra)", "Custom characters (if ON, replaces the choices above)"), customToggleX_, customRowY_ - 28);
+      Theme::drawFit(canvas, T("Caratteri custom (se ON, sostituisce le scelte sopra)", "Custom characters (if ON, replaces the choices above)"), customToggleX_, customRowY_ - 28, lastW_ - 20 - customToggleX_);
 
       bool can = customChars_.length() > 0;
       canvas.fillRoundRect(customToggleX_, customRowY_, customToggleW_, 40, 8,
                             useCustomChars_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(customToggleX_, customRowY_, customToggleW_, 40);   // v2.28
       canvas.setTextColor(useCustomChars_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       canvas.drawString(useCustomChars_ ? "Custom: ON" : "Custom: OFF", customToggleX_ + 14, customRowY_ + 10);
 
-      canvas.fillRoundRect(customFieldX_, customRowY_, customFieldW_, 40, 8, Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(customFieldX_, customFieldY_, customFieldW_, 40, 8, Theme::COL_SIDEBAR_BG);
+      KeyNav::add(customFieldX_, customFieldY_, customFieldW_, 40);   // v2.28
       canvas.setTextColor(customEditing_ ? Theme::COL_ACCENT : (can ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
       String shownC = customEditing_ ? (customBuf_ + "_") : (can ? customChars_ : T("(tocca per digitare, es. KM59)", "(tap to type, e.g. KM59)"));
-      canvas.drawString(shownC, customFieldX_ + 12, customRowY_ + 10);
+      Theme::drawFit(canvas, shownC, customFieldX_ + 12, customFieldY_ + 10, customFieldW_ - 20);   // v2.29
     }
 
     // v2.1x: "Dati per le macro CW" - usati dalle macro di risposta della
@@ -1415,17 +1543,18 @@ private:
     // gia' le impostazioni generali (Settaggi -> Parco POTA / Contest).
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Dati per le macro CW (Assist) - segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}", "Data for CW macros (Assist) - placeholders {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}"),
-                       qsoFieldX_[0], qsoRowY_ - 28);
+    Theme::drawFit(canvas, T("Dati per le macro CW (Assist) - segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}", "Data for CW macros (Assist) - placeholders {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}"),
+                       qsoFieldX_[0], qsoRowY_ - 28, lastW_ - 20 - qsoFieldX_[0]);
     for (int f = 0; f < 7; f++) {
       bool ed = (qsoEditField_ == f);
       String *ref = qsoFieldRef(f);
       String val = ref ? *ref : "";
-      canvas.fillRoundRect(qsoFieldX_[f], qsoRowY_, qsoFieldW_, 40, 6, ed ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(qsoFieldX_[f], qsoFieldY_[f], qsoFieldW_, 40, 6, ed ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(qsoFieldX_[f], qsoFieldY_[f], qsoFieldW_, 40);   // v2.28
       canvas.setTextColor(ed ? Theme::COL_BG : (val.length() ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
       static const char *const qsoFieldLabelEn[7] = {"Name", "QTH", "RIG", "ANT", "PWR", "RST", "SOTA ref."};   // v2.20
       String shown = ed ? (qsoBuf_ + "_") : (val.length() ? val : String(T(qsoFieldLabel_[f], qsoFieldLabelEn[f])));
-      canvas.drawString(shown, qsoFieldX_[f] + 8, qsoRowY_ + 10);
+      Theme::drawFit(canvas, shown, qsoFieldX_[f] + 8, qsoFieldY_[f] + 10, qsoFieldW_ - 14);   // v2.29
     }
   }
 
@@ -1599,17 +1728,17 @@ private:
     // v2.1x: a y=104 (subito sotto la barra delle schede, tabY_=60/tabH_=40 ->
     // finisce a 100), bug di sovrapposizione con la barra schede gia'
     // corretto in precedenza (v2.08-RTOSexp7).
-    canvas.drawString(T("Paddle su Grove: G53=punto (dit), G54=linea (dah) - ", "Paddle on Grove: G53=dot (dit), G54=dash (dah) - ") +
+    Theme::drawFit(canvas, T("Paddle su Grove: G53=punto (dit), G54=linea (dah) - ", "Paddle on Grove: G53=dot (dit), G54=dash (dah) - ") +
                        String(keyModeLabel(keyMode_)) + (keySwap_ ? T(", invertito", ", reversed") : ""),
-                       20, 104);
+                       20, 104, lastW_ - 40);   // v2.29
 
     // ---- selettore modalita' (4 bottoni) - richiesta esplicita dell'utente
     // (01/12/2026): Libera / Eco (nota o serie) / Frase (da inviare col
     // paddle) / QSO simulato.
-    drawTxModeBtn(canvas, txModeFreeX_,   T("Libero", "Free"),    txMode_ == TxMode::Free);
-    drawTxModeBtn(canvas, txModeEchoX_,   T("Esercizio", "Exercise"), txMode_ == TxMode::Echo);
-    drawTxModeBtn(canvas, txModePhraseX_, T("Frase", "Phrase"),     txMode_ == TxMode::Phrase);
-    drawTxModeBtn(canvas, txModeQsoX_,    "QSO sim.",  txMode_ == TxMode::Qso);
+    drawTxModeBtn(canvas, txModeFreeX_, txModeFreeY_,   T("Libero", "Free"),    txMode_ == TxMode::Free);
+    drawTxModeBtn(canvas, txModeEchoX_, txModeEchoY_,   T("Esercizio", "Exercise"), txMode_ == TxMode::Echo);
+    drawTxModeBtn(canvas, txModePhraseX_, txModePhraseY_, T("Frase", "Phrase"),     txMode_ == TxMode::Phrase);
+    drawTxModeBtn(canvas, txModeQsoX_, txModeQsoY_,    "QSO sim.",  txMode_ == TxMode::Qso);
 
     if (txMode_ != TxMode::Free) {
       if (txMode_ != TxMode::Phrase) {
@@ -1617,12 +1746,14 @@ private:
         // (non suonato), si copia a vista e si invia, non c'e' nulla da
         // riascoltare.
         canvas.fillRoundRect(txListenX_, txListenY_, txListenW_, txListenH_, 8, Theme::COL_ACCENT_DIM);
+        KeyNav::add(txListenX_, txListenY_, txListenW_, txListenH_);   // v2.28
         canvas.setTextColor(Theme::COL_ACCENT);
         canvas.setTextSize(Theme::TXT_BODY);
         canvas.drawString(T("Riascolta", "Replay"), txListenX_ + 14, txListenY_ + 10);
       }
 
       canvas.fillRoundRect(txSkipX_, txListenY_, txSkipW_, txListenH_, 8, Theme::COL_SIDEBAR_BG);
+      KeyNav::add(txSkipX_, txListenY_, txSkipW_, txListenH_);   // v2.28
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
       const char *skipLabel = (txMode_ == TxMode::Phrase) ? T("Nuova frase", "New phrase")
@@ -1640,13 +1771,13 @@ private:
         } else {
           msg = T("Non proprio: attesa \"", "Not quite: expected \"") + txExpect_ + T("\", hai inviato \"", "\", you sent \"") + txLastGot_ + "\"";
         }
-        canvas.drawString(msg, 20, txStatusY_);
+        Theme::drawWrap(canvas, msg, 20, txStatusY_, lastW_ - 40, 30);   // v2.29
       } else if (txWaitingSend_) {
         canvas.setTextColor(Theme::COL_OK);
         String hint = (txMode_ == TxMode::Echo)
                         ? T("Tocca a te - invia col paddle quello che hai sentito, poi Valuta", "Your turn - send with the paddle what you heard, then Evaluate")
                         : T("Invia col paddle: ", "Send with the paddle: ") + txExpect_;
-        canvas.drawString(hint, 20, txStatusY_);
+        Theme::drawWrap(canvas, hint, 20, txStatusY_, lastW_ - 40, 30);   // v2.29
       } else {
         canvas.setTextColor(Theme::COL_TEXT_DIM);
         canvas.drawString(T("Ascolta...", "Listen..."), 20, txStatusY_);
@@ -1662,21 +1793,23 @@ private:
       if (autoSpeed_) info2 += "  (auto)";
       // v2.1x: 34px sotto la riga di stato (prima 26, richiesta esplicita
       // "diamo piu' spazio tra le righe" estesa a tutte le schermate).
-      canvas.drawString(info2, 20, txStatusY_ + 34);
+      Theme::drawFit(canvas, info2, 20, txStatusY_ + (narrow_ ? 62 : 34), lastW_ - 40);   // v2.29
     }
 
     canvas.fillRoundRect(txOnAirX_, txOnAirY_, txOnAirW_, txOnAirH_, 10, keying_ ? Theme::COL_ERR : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(keying_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(keying_ ? T("IN TRASMISSIONE", "TRANSMITTING") : T("fermo", "idle"), txOnAirX_ + 16, txOnAirY_ + 20);
+    Theme::drawFit(canvas, keying_ ? T("IN TRASMISSIONE", "TRANSMITTING") : T("fermo", "idle"), txOnAirX_ + 12, txOnAirY_ + 20, txOnAirW_ - 20);
 
     if (txMode_ != TxMode::Free && txWaitingSend_) {
       canvas.fillRoundRect(txEvalX_, txOnAirY_, txEvalW_, txOnAirH_, 10, Theme::COL_ACCENT);
+      KeyNav::add(txEvalX_, txOnAirY_, txEvalW_, txOnAirH_);   // v2.28
       canvas.setTextColor(Theme::COL_BG);
       canvas.drawString(T("Valuta", "Evaluate"), txEvalX_ + 40, txOnAirY_ + 20);
     }
 
     canvas.fillRoundRect(txClearX_, txOnAirY_, txClearW_, txOnAirH_, 10, Theme::COL_SIDEBAR_BG);
+    KeyNav::add(txClearX_, txOnAirY_, txClearW_, txOnAirH_);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString(T("Cancella", "Clear"), txClearX_ + 30, txOnAirY_ + 20);
 
@@ -1686,11 +1819,12 @@ private:
     drawWrapped(canvas, shown, 20, txTextY_, canvas.width() - 40, 10);
   }
 
-  void drawTxModeBtn(M5Canvas &canvas, int x, const char *label, bool active) {
-    canvas.fillRoundRect(x, txModeY_, txModeW_, txModeH_, 8, active ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+  void drawTxModeBtn(M5Canvas &canvas, int x, int y, const char *label, bool active) {
+    canvas.fillRoundRect(x, y, txModeW_, txModeH_, 8, active ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+    KeyNav::add(x, y, txModeW_, txModeH_);   // v2.28
     canvas.setTextColor(active ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(label, x + 14, txModeY_ + 10);
+    Theme::drawFit(canvas, label, x + 14, y + 10, txModeW_ - 24);
   }
 
   // ---- modalita' TX (v2.1x) - vedi commento sui membri txMode_ ecc.

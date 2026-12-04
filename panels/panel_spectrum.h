@@ -209,6 +209,16 @@ public:
     }
   }
 
+  // v2.28: Sinistra/Destra restano la sintonia (passo PASSO) anche fuori
+  // dall'editing; Esc chiude il menu a comparsa se aperto. Su/Giu/Tab/Invio
+  // muovono il focus sui tasti (key_nav.h).
+  bool wantsKey(const KeyEvent &ev) override {
+    if (ev.action == KeyAction::Esc) return popup_ != POP_NONE;
+    if (ev.action == KeyAction::Left || ev.action == KeyAction::Right)
+      return popup_ == POP_NONE && icom_ && icom_->isConnected();
+    return false;
+  }
+
   void onKey(const KeyEvent &ev) override {
     if (!icom_ || !icom_->isConnected()) return;
     if (ev.action == KeyAction::Left)  { tuneBy(-stepHz()); dirty_ = true; }
@@ -326,6 +336,7 @@ private:
       }
       c.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
       if (i != HB_GAIN_LBL) c.drawRoundRect(r.x, r.y, r.w, r.h, 8, Theme::COL_BORDER);
+      if (i != HB_GAIN_LBL) KeyNav::add(r.x, r.y, r.w, r.h);   // v2.28
       c.setTextColor(connected || i != HB_SCOPE ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
       c.setTextSize(Theme::TXT_SMALL);
       int tw = c.textWidth(lbl);
@@ -714,6 +725,7 @@ private:
   void drawBtn(M5Canvas &c, const Rect &r, const String &lbl, uint32_t bg, uint32_t fg = Theme::COL_TEXT, float sz = Theme::TXT_BODY) {
     c.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
     c.drawRoundRect(r.x, r.y, r.w, r.h, 8, Theme::COL_BORDER);
+    KeyNav::add(r.x, r.y, r.w, r.h);   // v2.28
     c.setTextSize(sz);
     c.setTextColor(fg);
     int tw = c.textWidth(lbl);
@@ -724,6 +736,7 @@ private:
   void drawChip(M5Canvas &c, const Rect &r, const char *title, const String &val, bool active) {
     c.fillRoundRect(r.x, r.y, r.w, r.h, 8, active ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2);
     c.drawRoundRect(r.x, r.y, r.w, r.h, 8, active ? Theme::COL_ACCENT : Theme::COL_BORDER);
+    KeyNav::add(r.x, r.y, r.w, r.h);   // v2.28
     c.setTextSize(Theme::TXT_SMALL);
     c.setTextColor(Theme::COL_TEXT_DIM);
     c.drawString(title, r.x + 8, r.y + 4);
@@ -882,6 +895,7 @@ private:
   }
 
   void drawPopup(M5Canvas &c) {
+    KeyNav::overlay();   // v2.28: menu aperto -> il focus resta sulle sue voci
     int n = popupCount();
     int perRow = n <= 4 ? n : (barR_.w >= 760 ? n : (n + 1) / 2);
     int rows = (n + perRow - 1) / perRow;

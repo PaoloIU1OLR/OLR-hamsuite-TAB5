@@ -75,6 +75,9 @@ public:
   // Passa tra modalita' navigazione (frecce/Invio=comandi) e testo libero
   // (lettere/cifre tradotte in evt.ch)
   void setTextEntryMode(bool enabled);
+  // v2.28: true se un campo di testo e' in editing (frecce/Invio vanno al
+  // pannello); false = frecce/Invio/Tab/Esc muovono il focus (key_nav.h).
+  bool textEntryMode() const { return textMode_; }
 
 private:
   bool present_ = false;

@@ -286,6 +286,7 @@ private:
 
       if (ganttRowCount_ < satcore::MAX_PASSES) {
         ganttRows_[ganttRowCount_] = {ganttCard_.x + 8, ry - 4, ganttCard_.w - 16, rowH};
+        KeyNav::add(ganttCard_.x + 8, ry - 4, ganttCard_.w - 16, rowH);   // v2.28
         ganttRowToPass_[ganttRowCount_] = passIdx_[r];
         ganttRowCount_++;
       }

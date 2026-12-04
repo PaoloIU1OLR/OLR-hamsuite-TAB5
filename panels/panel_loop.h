@@ -92,7 +92,7 @@ public:
     UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
     String stTxt = linked ? T("Collegata", "Linked") : (connecting ? T("Aggancio rete...", "Joining network...") :
                    (connected ? T("Agganciata (risposta assente)", "Joined (no reply)") : (error ? T("Errore: ", "Error: ") + loophttp::lastError() : T("Non agganciata", "Not joined"))));
-    UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
+    UI::pill(canvas, hdrTwoRows_ ? hdr_.x + 16 : hdr_.x + 300, hdr_.y + (hdrTwoRows_ ? 64 : 16), stTxt, st);
     UI::button(canvas, pairBtn_,
                connecting ? T("Aggancio...", "Joining...") : ((connected || error) ? T("Disconnetti", "Disconnect") : T("Connetti alla Loop", "Connect to Loop")),
                connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
@@ -129,7 +129,7 @@ public:
     cy = UI::card(canvas, memCard_, T("Memorie (freq -> posizione)", "Memories (freq -> position)"));
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(T("Tocca il nome per andare, SALVA per registrare la posizione attuale", "Tap a name to go there, SAVE to store the current position"), memCard_.x + 16, cy);
+    Theme::drawFit(canvas, T("Tocca il nome per andare, SALVA per registrare la posizione attuale", "Tap a name to go there, SAVE to store the current position"), memCard_.x + 16, cy, memCard_.w - 32);   // v2.29
 
     // --- v2.11: Accordo automatico (ROS via CI-V) - riga sotto la spiegazione sopra ---
     {
@@ -161,7 +161,7 @@ public:
       else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = T("Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)", "IC-705 via USB required (WiFi is used by the Loop)");
       else if (!icomRadio_.isConnected()) st = T("IC-705 non collegato", "IC-705 not connected");
       else st = T("Pronto - modo FM e potenza bassa impostati e ripristinati in automatico", "Ready - FM mode and low power are set and restored automatically");
-      canvas.drawString(st, atBtn_.x, atBtn_.y + atBtn_.h + 10);
+      Theme::drawFit(canvas, st, atBtn_.x, atBtn_.y + atBtn_.h + 10, memCard_.w - 32);   // v2.29
     }
 
     for (int i = 0; i < LOOP_MEM_N; i++) {
@@ -313,8 +313,12 @@ private:
     lastW_ = w; lastH_ = h;
     const int M = 16;
 
-    hdr_ = {M, M, w - 2 * M, 64};
-    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + 12, 200, 40};
+    // v2.29: in doppio pannello (foto dell'utente, 04/12/2026) il tasto "Connetti alla Loop"
+    // copriva lo stato "Non agganciata": sotto i 700 px l'intestazione va su due righe
+    // (titolo sopra, stato a sinistra e tasto a destra sotto).
+    hdrTwoRows_ = (w - 2 * M) < 700;
+    hdr_ = {M, M, w - 2 * M, hdrTwoRows_ ? 112 : 64};
+    pairBtn_ = {hdr_.x + hdr_.w - 216, hdr_.y + (hdrTwoRows_ ? 60 : 12), 200, 40};
 
     int row1Y = hdr_.y + hdr_.h + M;
     bool sideBySide = (w - 2 * M) >= 760;  // sotto questa larghezza le due card vanno in colonna
@@ -388,6 +392,23 @@ private:
   }
 
   int canvasRow1H_ = 220;
+  bool hdrTwoRows_ = false;
+
+  // v2.29: in colonna (doppio pannello) il contenuto non sta nei ~664 px: le memorie
+  // finivano fuori dal fondo. Altezza richiesta = fino all'ultima riga di memorie; il .ino
+  // fa scorrere il pannello (barra a destra, o le frecce della tastiera).
+  int contentHeight(int w, int h) override {
+    const int M = 16;
+    if ((w - 2 * M) >= 760) return h;
+    int hdrH = ((w - 2 * M) < 700) ? 112 : 64;
+    int row2Y = M + hdrH + M + (2 * 180 + M) + M;
+    int memW = w - 2 * M;
+    int cols = 4;
+    while (cols > 1 && (memW - 32 - (cols - 1) * 16) / cols < 230) cols--;
+    int rows = (LOOP_MEM_N + cols - 1) / cols;
+    int need = row2Y + 80 + 44 + 36 + rows * 64 + 10 + M;
+    return need > h ? need : h;
+  }
 
   // =====================================================================
   //  v2.11 - ACCORDO AUTOMATICO (ROS via CI-V)

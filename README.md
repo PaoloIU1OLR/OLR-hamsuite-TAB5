@@ -44,7 +44,9 @@ un task FreeRTOS dedicato, decoder CW in un task proprio. Il vecchio fork
 
 Altre comodità: doppio pannello affiancato, barra laterale a icone colorate (con Home, rotazione e doppio pannello), rotazione
 automatica/bloccata, tastiera touch se la A164 non c'è (la A164 viene
-riconosciuta anche se collegata dopo l'accensione), spegnimento display
+riconosciuta anche se collegata dopo l'accensione) e **uso completo dalla A164**
+(frecce = sposta il riquadro arancio di selezione, Invio = tocca, Tab = successivo,
+Esc = torna alla Home), spegnimento display
 dopo inattività con risveglio da tasto o tocco, splash di avvio, config su SD
 condivisa con la suite del Cardputer (`/suite_config.txt`).
 
@@ -123,6 +125,9 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.30** (04/12/2026) — Doppio pannello: tutte le schede del CW si adattano alla metà schermo (righe a capo, scorrimento).
+- **v2.29** (04/12/2026) — Doppio pannello: Log, Cluster, Satelliti, Loop e Rotore non escono più dalla metà; pannelli troppo alti ora scorrono (barra a destra, o frecce della tastiera).
+- **v2.28** (04/12/2026) — Navigazione completa dalla tastiera fisica A164: frecce/Invio/Tab/Esc su Home, barra laterale e tutti i pannelli.
 - **v2.26** (04/12/2026) — Schermata d'avvio grafica: le icone delle funzioni si accendono man mano che i moduli partono, con la fase reale dell'avvio.
 - **v2.25** (04/12/2026) — Home **a icone** tipo app: un riquadro colorato per ogni funzione con lo stato dal vivo; dentro le funzioni barra laterale a sole icone (Home, funzioni, rotazione, doppio pannello).
 - **v2.24** (04/12/2026) — Nuova schermata principale a 5 riquadri toccabili (anche in verticale).

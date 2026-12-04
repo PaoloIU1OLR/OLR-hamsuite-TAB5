@@ -48,6 +48,9 @@ namespace TextInput {
     return VKeyboard.onTouch(x, y, screenW, screenH);
   }
 
+  // v2.28: un campo di testo e' in editing? (fisica o touch)
+  inline bool editing() { return Keyboard5.textEntryMode() || VKeyboard.isVisible(); }
+
   inline void draw(M5Canvas &canvas, int screenW, int screenH) {
     VKeyboard.draw(canvas, screenW, screenH);
   }

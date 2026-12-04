@@ -15,6 +15,7 @@
 #pragma once
 #include <M5GFX.h>
 #include "theme.h"
+#include "key_nav.h"   // v2.28: i bottoni si registrano per la navigazione da tastiera
 
 namespace UI {
 
@@ -85,6 +86,7 @@ namespace UI {
       default:             bg = Theme::COL_ACCENT_DIM; fg = Theme::COL_TEXT; break;
     }
     canvas.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
+    KeyNav::add(r.x, r.y, r.w, r.h);   // v2.28
     canvas.setTextColor(fg);
     canvas.setTextSize(Theme::TXT_BODY);
     // Centratura verticale approssimata per una riga di testo a TXT_BODY

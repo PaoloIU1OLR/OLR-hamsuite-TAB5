@@ -1,4 +1,31 @@
-// OLR Suite Tab5 - v2.27 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.30 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.30 (04/12/2026): CW in doppio pannello - segnalato dall'utente che anche Assist, TX e
+// Impostazioni venivano tagliate a destra come la Trainer. Le posizioni delle 4 schede non sono
+// piu' costanti ma calcolate in PanelCW::layoutAll(): a schermo intero identiche a prima, sotto
+// i 1000 px le righe troppo larghe vanno a capo (Assist: Tono/Demo, Proposta e Alternativa una
+// sotto l'altra, macro 3 per riga, Invia/Cancella sotto il testo libero; TX: modalita' 2 per riga;
+// Impostazioni: categorie 2 per riga, ogni -/+ su riga propria, campi macro 4 per riga) e la
+// scheda scorre (contentHeight() per scheda). Testi lunghi troncati o a capo.
+//
+// v2.29 (04/12/2026): DOPPIO PANNELLO, correzioni dalle foto dell'utente (meta' larghe ~600 px).
+// Log: "Attivazione POTA/SOTA" non esce piu' dalla meta' (etichetta corta, riferimento nella riga
+// in alto a destra), Salva/Elimina divisi nello spazio. Cluster: filtri banda/modo e tasto
+// POTA/SOTA si dividono la larghezza vera. CW: le 4 schede si dividono la larghezza. Satelliti,
+// Loop, Rotore: intestazione su due righe (tasti che coprivano titolo/stato). NUOVO: pannelli
+// scorrevoli quando il contenuto e' piu' alto dello spazio (Panel::contentHeight(), barra a destra:
+// tocco in alto/in basso = su/giu' di 2/3 di pagina; con la tastiera lo scorrimento segue il
+// focus). Usato da Satelliti, Loop (memorie tagliate in fondo) e Rotore (nota tagliata).
+//
+// v2.28 (04/12/2026): NAVIGAZIONE DA TASTIERA FISICA A164 (frecce/Invio/Tab/Esc), richiesta
+// dell'utente. Nuovo key_nav.h: fuori dall'editing di un campo le frecce spostano un riquadro
+// arancio tra tutti gli elementi toccabili (riquadri Home, icone barra laterale, bottoni,
+// campi e righe di lista dei pannelli, anche tra i due pannelli in doppio pannello); Invio
+// "tocca" l'elemento a fuoco con un tocco sintetico nella stessa coda del touch (nessuna
+// logica nuova nei pannelli); Tab = elemento successivo; Esc = torna alla Home (chiude prima
+// tendina Satelliti / selettore Modo del Log / menu dello Spettro se aperti). Dentro un campo
+// in editing frecce/Invio/Esc funzionano come prima. Spettro IC-705: Sinistra/Destra restano
+// la sintonia. Il focus compare solo alla prima freccia e sparisce al primo tocco sullo schermo.
 //
 // v2.27 (04/12/2026): DIAGNOSTICA TEMPORANEA delle pause del waterfall IC-705 (~5 s di
 // movimento, 1-2 s fermo, senza disconnessioni): riga gialla in basso a destra nel waterfall
@@ -1503,6 +1530,7 @@
 #include "dashboard.h"   // v2.25: include anche icons.h
 #include "status_bar.h"
 #include "panel_base.h"
+#include "key_nav.h"   // v2.28: navigazione frecce/Invio/Tab/Esc dalla tastiera fisica
 #include "radio_link.h"
 #include "radio_icom705.h"
 #include "radio_icom705_link.h"
@@ -1860,6 +1888,111 @@ static void inputPollTask(void *) {
 
 static void updateHomeInfo();               // v2.24: definita piu' sotto
 
+// ---------------------------------------------------------------------------
+// v2.28: navigazione da tastiera fisica (vedi key_nav.h). Fuori dall'editing:
+//   frecce = sposta il focus sull'elemento vicino in quella direzione (Home,
+//            barra laterale, bottoni/campi/righe dei pannelli, anche tra i due
+//            pannelli in doppio pannello)
+//   Invio  = "tocca" l'elemento a fuoco (tocco sintetico nella coda del touch)
+//   Tab    = elemento successivo in ordine di lettura
+//   Esc    = torna alla Home (come l'icona Home); sulla Home nasconde il focus
+// La prima freccia/Tab/Invio rende solo visibile il focus, senza agire.
+// v2.29: scorrimento verticale dei pannelli piu' alti dello spazio visibile (doppio pannello,
+// verticale). Uno stato per slot di disegno (0 = canvas A / pannello singolo, 1 = canvas B).
+struct SlotScroll { int panel = -1, scroll = 0, maxScroll = 0, x = 0, y = 0, w = 0, h = 0; };
+static SlotScroll g_scroll[2];
+static constexpr int SCROLLBAR_W = 26;
+
+// Sposta lo slot di d pixel (positivo = contenuto verso l'alto) e tiene allineato il focus.
+static void scrollSlotBy(int s, int d) {
+  SlotScroll &ss = g_scroll[s];
+  int ns = ss.scroll + d;
+  if (ns > ss.maxScroll) ns = ss.maxScroll;
+  if (ns < 0) ns = 0;
+  int real = ns - ss.scroll;
+  if (real == 0) return;
+  ss.scroll = ns;
+  KeyNav::shiftSlot(s, -real);
+  if (KeyNav::fx >= ss.x && KeyNav::fx < ss.x + ss.w) KeyNav::fy -= real;
+}
+
+// Dopo uno spostamento del focus: se l'elemento e' fuori dalla parte visibile, scorre.
+static void keyNavEnsureVisible() {
+  int i = KeyNav::current(); if (i < 0) return;
+  const KeyNav::R &r = KeyNav::at(i);
+  for (int s = 0; s < 2; s++) {
+    SlotScroll &ss = g_scroll[s];
+    if (ss.panel < 0 || ss.maxScroll <= 0 || KeyNav::fx < ss.x || KeyNav::fx >= ss.x + ss.w) continue;
+    if (r.y < ss.y + 6) scrollSlotBy(s, r.y - (ss.y + 12));
+    else if (r.y + r.h > ss.y + ss.h - 6) scrollSlotBy(s, (r.y + r.h) - (ss.y + ss.h - 12));
+  }
+}
+
+static int g_keyNavInjected = 0;            // tocchi sintetici ancora in coda (non nascondono il focus)
+static int g_keyNavPrevA = -2, g_keyNavPrevB = -2;
+
+static void keyNavGoHome() {
+  if (activePanel[0] >= 0) panels[activePanel[0]]->onExit();
+  if (activePanel[1] >= 0) panels[activePanel[1]]->onExit();
+  activePanel[0] = activePanel[1] = -1;
+  focusedSlot = 0;
+  dashboard.setHome(true);
+  updateHomeInfo();
+}
+
+static void keyNavHandle(const KeyEvent &ev) {
+  bool home = activePanel[0] < 0 && activePanel[1] < 0;
+  if (ev.action == KeyAction::Esc) {
+    if (home) KeyNav::visible = false;
+    else keyNavGoHome();   // il focus passa da solo al primo riquadro (keyNavFrame)
+    return;
+  }
+  bool nav = ev.action == KeyAction::Up || ev.action == KeyAction::Down || ev.action == KeyAction::Left ||
+             ev.action == KeyAction::Right || ev.action == KeyAction::Tab || ev.action == KeyAction::Enter;
+  if (!nav) return;
+  if (!KeyNav::visible) { KeyNav::show(focusedSlot); return; }   // prima pressione: mostra dove si e'
+  switch (ev.action) {
+    case KeyAction::Up:    KeyNav::move(0); break;
+    case KeyAction::Down:  KeyNav::move(1); break;
+    case KeyAction::Left:  KeyNav::move(2); break;
+    case KeyAction::Right: KeyNav::move(3); break;
+    case KeyAction::Tab:   KeyNav::next(); break;
+    case KeyAction::Enter: {
+      int i = KeyNav::current();
+      if (i < 0 || !g_touchQueue) break;
+      const KeyNav::R &r = KeyNav::at(i);
+      TouchTapEvt e{ (int16_t) (r.x + r.w / 2), (int16_t) (r.y + r.h / 2) };
+      if (xQueueSend(g_touchQueue, &e, 0) == pdTRUE) g_keyNavInjected++;
+      break;
+    }
+    default: break;
+  }
+  if (ev.action != KeyAction::Enter) keyNavEnsureVisible();   // v2.29: segue il focus se il pannello scorre
+  // in doppio pannello lo slot "a fuoco" (quello che riceve i tasti) segue il focus
+  if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0 && KeyNav::fx >= 0) {
+    int halfX = dashboard.width() + (Theme::screenW() - dashboard.width()) / 2;
+    if (KeyNav::fx > dashboard.width()) focusedSlot = (KeyNav::fx >= halfX) ? 1 : 0;
+  }
+}
+
+// Una volta per fotogramma, dopo aver disegnato pannelli e barra: dopo un cambio
+// di pannello porta il focus sul primo elemento del pannello nuovo (o della Home),
+// poi disegna il riquadro arancio.
+static void keyNavFrame() {
+  if (activePanel[0] != g_keyNavPrevA || activePanel[1] != g_keyNavPrevB) {
+    bool home = activePanel[0] < 0 && activePanel[1] < 0;
+    if (KeyNav::visible && g_keyNavPrevA != -2) {
+      if (home) KeyNav::focusOn(KeyNav::firstOf(0, KeyNav::shellN));
+      else {
+        bool split = dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0;
+        KeyNav::pendingPanelSlot = split ? focusedSlot : 0;   // a pannello singolo si disegna sempre nello slot 0
+      }
+    }
+    g_keyNavPrevA = activePanel[0]; g_keyNavPrevB = activePanel[1];
+  }
+  KeyNav::drawOverlay(canvas, focusedSlot);
+}
+
 void handleTouch() {
   TouchTapEvt t;
   if (xQueueReceive(g_touchQueue, &t, 0) != pdTRUE) return;   // v2.00-RTOS: niente di nuovo in coda
@@ -1869,6 +2002,8 @@ void handleTouch() {
   // quel che si trovava sotto il dito quando lo schermo era spento).
   if (g_displayAsleep) { wakeDisplay(); return; }
   g_lastActivityMs = millis();
+  // v2.28: un tocco vero nasconde il focus della tastiera; quello sintetico di INVIO no
+  if (g_keyNavInjected > 0) g_keyNavInjected--; else KeyNav::visible = false;
 
   int sw = Theme::screenW();
   int sh = Theme::screenH();
@@ -1928,20 +2063,37 @@ void handleTouch() {
 
   int localX = t.x - dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
   int localY = t.y - Theme::TOPBAR_H;   // v0.83: i pannelli iniziano sotto la barra di stato
+  // v2.29: pannello scorrevole - tocco sulla barra a destra = scorre di 2/3 di pagina
+  // (meta' alta su, meta' bassa giu'); altrove la y si sposta dello scorrimento attuale.
+  auto scrolled = [&](int rs, int lx, int &ly) -> bool {
+    SlotScroll &ss = g_scroll[rs];
+    if (ss.maxScroll <= 0) return false;
+    if (lx >= ss.w - SCROLLBAR_W) {
+      int step = ss.h * 2 / 3;
+      scrollSlotBy(rs, (ly < ss.h / 2) ? -step : step);
+      return true;
+    }
+    ly += ss.scroll;
+    return false;
+  };
   if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0) {
     int halfW = (sw - dashboard.width()) / 2;
     if (localX < halfW) {
       focusedSlot = 0;
+      if (scrolled(0, localX, localY)) return;
       panels[activePanel[0]]->onTouch(localX, localY);
     } else {
       focusedSlot = 1;
+      if (scrolled(1, localX - halfW, localY)) return;
       panels[activePanel[1]]->onTouch(localX - halfW, localY);
     }
   } else if (activePanel[0] >= 0) {
     focusedSlot = 0;
+    if (scrolled(0, localX, localY)) return;
     panels[activePanel[0]]->onTouch(localX, localY);
   } else if (activePanel[1] >= 0) {
     focusedSlot = 1;
+    if (scrolled(0, localX, localY)) return;   // a pannello singolo si disegna sempre nello slot 0
     panels[activePanel[1]]->onTouch(localX, localY);
   }
 
@@ -1971,7 +2123,14 @@ void handleKeyboard() {
     g_lastActivityMs = millis();
     KeyEvent ev = TextInput::nextEvent();
     int target = activePanel[focusedSlot];
-    if (target >= 0) panels[target]->onKey(ev);
+    // v2.28: campo di testo in editing (o tasto voluto dal pannello, es. sintonia
+    // nello Spettro) -> al pannello come sempre; altrimenti navigazione col focus.
+    if (target >= 0 && (TextInput::editing() || ev.action == KeyAction::Char ||
+                        ev.action == KeyAction::Backspace || panels[target]->wantsKey(ev))) {
+      panels[target]->onKey(ev);
+      continue;
+    }
+    keyNavHandle(ev);
   }
 }
 
@@ -2255,25 +2414,52 @@ static bool isHeavyPanel(int idx) {
 static constexpr unsigned long kHeavyPanelIntervalMs = 120;   // ~8 ridisegni/secondo
 
 static void drawPanelInto(M5Canvas &pc, int panelIdx, int w, int h, int x, int y,
-                           int &lastPanelIdx, unsigned long &lastDrawMs) {
+                           int &lastPanelIdx, unsigned long &lastDrawMs, int navSlot = 0) {
   // v2.27 fix crash (segnalato dall'utente): in doppio pannello, un tocco letto da
   // pollInputAgain() TRA il disegno del pannello A e del B puo' chiudere un pannello
   // (selectPanel() -> activePanel[1] = -1). Prima si chiamava panels[-1]->draw() -> reboot.
   if (panelIdx < 0 || panelIdx >= (int) (sizeof(panels) / sizeof(panels[0]))) return;
-  bool needResize = (pc.width() != w || pc.height() != h || !pc.getBuffer());
+  // v2.29: pannello piu' alto dello spazio -> canvas alto quanto il contenuto (largo w meno la
+  // barra di scorrimento) e si mostra solo la finestra [scroll, scroll+h).
+  SlotScroll &ss = g_scroll[navSlot];
+  if (ss.panel != panelIdx) { ss.panel = panelIdx; ss.scroll = 0; }
+  int pw = w, ch = h;
+  if (panels[panelIdx]->contentHeight(w, h) > h) {
+    pw = w - SCROLLBAR_W;
+    ch = panels[panelIdx]->contentHeight(pw, h);
+    if (ch < h) ch = h;
+  }
+  ss.maxScroll = ch - h; ss.x = x; ss.y = y; ss.w = w; ss.h = h;
+  if (ss.scroll > ss.maxScroll) ss.scroll = ss.maxScroll;
+  if (ss.scroll < 0) ss.scroll = 0;
+  bool needResize = (pc.width() != pw || pc.height() != ch || !pc.getBuffer());
   if (needResize) {
-    pc.createSprite(w, h);
+    pc.createSprite(pw, ch);
     Theme::applyFont(pc);
   }
   bool panelChanged = (panelIdx != lastPanelIdx);
   bool throttle = isHeavyPanel(panelIdx) && !needResize && !panelChanged &&
                   (millis() - lastDrawMs < kHeavyPanelIntervalMs);
+  KeyNav::beginPanel(navSlot, panelIdx, x, y - ss.scroll, pw, ch);   // v2.28: raccoglie i bottoni disegnati da draw()
   if (!throttle) {
     panels[panelIdx]->draw(pc);
     lastDrawMs = millis();
     lastPanelIdx = panelIdx;
   }
-  pc.pushSprite(x, y);
+  KeyNav::endPanel(!throttle);
+  if (ss.maxScroll <= 0) { pc.pushSprite(x, y); return; }
+  canvas.setClipRect(x, y, w, h);
+  pc.pushSprite(x, y - ss.scroll);
+  // barra di scorrimento: binario, cursore proporzionale, frecce su/giu' (tocco: meta' alta/bassa)
+  int bx = x + w - SCROLLBAR_W;
+  canvas.fillRect(bx, y, SCROLLBAR_W, h, Theme::COL_SIDEBAR_BG);
+  int th = h * h / ch; if (th > h - 70) th = h - 70; if (th < 40) th = 40;
+  int ty = y + 30 + (int) ((long) (h - 60 - th) * ss.scroll / ss.maxScroll);
+  canvas.fillRoundRect(bx + 6, ty, SCROLLBAR_W - 12, th, 6, Theme::COL_ACCENT_DIM);
+  int cx = bx + SCROLLBAR_W / 2;
+  canvas.fillTriangle(cx, y + 8, cx - 8, y + 22, cx + 8, y + 22, ss.scroll > 0 ? Theme::COL_ACCENT : Theme::COL_BORDER);
+  canvas.fillTriangle(cx, y + h - 8, cx - 8, y + h - 22, cx + 8, y + h - 22, ss.scroll < ss.maxScroll ? Theme::COL_ACCENT : Theme::COL_BORDER);
+  canvas.clearClipRect();
 }
 
 static int g_lastPanelIdxA = -1;
@@ -2314,7 +2500,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.27"
+#define OLR_FW_VERSION "v2.30"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;
@@ -2760,6 +2946,7 @@ void loop() {
     dashboard.setHome(activePanel[0] < 0 && activePanel[1] < 0);   // v2.25
     phMark(3, phT);   // backup log, config, rotazione, orologio
     dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
+    dashboard.registerKeyNav(sidebarCount);   // v2.28: riquadri Home / icone barra per la navigazione da tastiera
     phMark(4, phT);   // barra laterale
 
     int sbw = dashboard.width();   // v2.00: prima Theme::SIDEBAR_W fisso, ora dinamico (sidebar comprimibile)
@@ -2773,13 +2960,19 @@ void loop() {
       // v2.27: il tocco appena letto puo' aver chiuso un pannello o spento il doppio pannello:
       // in quel caso il B non si disegna, il giro dopo ridisegna tutto nel layout nuovo.
       if (dashboard.splitMode() && activePanel[0] >= 0 && activePanel[1] >= 0)
-      drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB);
+      drawPanelInto(g_panelCanvasB, activePanel[1], sw - sbw - halfW, panelH, sbw + halfW, Theme::TOPBAR_H, g_lastPanelIdxB, g_lastDrawMsB, 1);
 
       canvas.drawFastVLine(sbw + halfW, Theme::TOPBAR_H, panelH, Theme::COL_ACCENT_DIM);
     } else if (activePanel[0] >= 0 || activePanel[1] >= 0) {
       int idx = (activePanel[0] >= 0) ? activePanel[0] : activePanel[1];
       drawPanelInto(g_panelCanvasA, idx, sw - sbw, sh - Theme::TOPBAR_H, sbw, Theme::TOPBAR_H, g_lastPanelIdxA, g_lastDrawMsA);   // v1.90
+      KeyNav::clearSlot(1);
+      g_scroll[1].panel = -1; g_scroll[1].maxScroll = 0;   // v2.29
+    } else {
+      KeyNav::clearSlot(0); KeyNav::clearSlot(1);   // v2.28: Home, nessun pannello
+      g_scroll[0].panel = g_scroll[1].panel = -1; g_scroll[0].maxScroll = g_scroll[1].maxScroll = 0;
     }
+    keyNavFrame();   // v2.28: riquadro di focus della navigazione da tastiera
 
     phMark(5, phT);   // pannello/i
     pollInputAgain();   // v2.08: subito prima di comporre/mandare il fotogramma a schermo

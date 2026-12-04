@@ -60,6 +60,7 @@ private:
 
   void drawCard(M5Canvas &canvas, const Rect &r, const char *title, const char *desc, bool enabled) {
     int y = UI::card(canvas, r, title);
+    if (enabled) KeyNav::add(r.x, r.y, r.w, r.h);   // v2.28
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     Theme::drawFit(canvas, desc, r.x + 16, y + 4, r.w - 32);

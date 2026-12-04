@@ -127,12 +127,12 @@ public:
       else { userDisconnected_ = false; connectCluster(); }
       return;
     }
-    if (hit(x, y, hostFieldX_, hostFieldY_, 260, 36)) { startFieldEdit(0); return; }
+    if (hit(x, y, hostFieldX_, hostFieldY_, hostFieldW(), 36)) { startFieldEdit(0); return; }
 
     // Filtro banda: tasti a scorrimento orizzontale
     for (size_t i = 0; i < bandOptions_.size(); i++) {
-      int bx = filterX_ + (int) i * bandBtnW_;
-      if (hit(x, y, bx, filterY_, bandBtnW_ - 4, 40)) {
+      int bx = filterX_ + (int) i * bandBtnW();
+      if (hit(x, y, bx, filterY_, bandBtnW() - 4, 40)) {
         bandFilter_ = (int) i;
         cfg_.clusterBandFilter = bandFilter_; configSave(cfg_);   // v2.04
         return;
@@ -140,8 +140,8 @@ public:
     }
     // Filtro modo
     for (size_t i = 0; i < modeOptions_.size(); i++) {
-      int bx = filterX_ + (int) i * modeBtnW_;
-      if (hit(x, y, bx, filterY_ + 48, modeBtnW_ - 4, 40)) {
+      int bx = filterX_ + (int) i * modeBtnW();
+      if (hit(x, y, bx, filterY_ + 48, modeBtnW() - 4, 40)) {
         modeFilter_ = (int) i;
         cfg_.clusterModeFilter = modeFilter_; configSave(cfg_);   // v2.04
         return;
@@ -279,7 +279,12 @@ private:
   static constexpr int connBtnX_ = 20, connBtnY_ = 60, connBtnW_ = 140, connBtnH_ = 36;
   static constexpr int hostFieldX_ = 180, hostFieldY_ = 60;
   static constexpr int filterX_ = 20, filterY_ = 110;
-  static constexpr int bandBtnW_ = 100, modeBtnW_ = 110;
+  static constexpr int potaBtnW_ = 190, potaBtnGap_ = 14;   // v2.29: spostati qui, servono a modeBtnW()
+  // v2.29: larghezze dei filtri calcolate sulla larghezza vera del pannello - in doppio
+  // pannello (~600 px) i 9 filtri banda da 100 px uscivano a destra (si vedeva solo fino a
+  // 15m) e il tasto POTA/SOTA dopo i filtri Modo spariva. Tetto ai valori di sempre.
+  int bandBtnW() const { int w = (lastW_ - filterX_ - 16) / (int) bandOptions_.size(); return w > 100 ? 100 : w; }
+  int modeBtnW() const { int w = (lastW_ - filterX_ - 16 - potaBtnW_ - potaBtnGap_) / (int) modeOptions_.size(); return w > 110 ? 110 : w; }
   // v2.1x: a 240 (prima 210) - col filtro Modo che occupa 158..194px,
   // l'intestazione della lista (listY_-26) cadeva DENTRO il filtro
   // Modo (184, sovrapposizione) - bug di spaziatura segnalato dall'utente
@@ -290,10 +295,10 @@ private:
   // v1.90: prima fisso a x=900 - in doppio pannello (~530 px) il bottone
   // "Vai in QRG" finiva fuori dal pannello. Ora ancorato al bordo destro.
   int qrgBtnX() const { return lastW_ - qrgBtnW_ - 20; }
+  int hostFieldW() const { int w = qrgBtnX() - hostFieldX_ - 12; return w > 260 ? 260 : (w < 120 ? 120 : w); }   // v2.29
   // v2.1x: pulsante "solo POTA/SOTA", subito dopo l'ultimo filtro Modo
   // sulla stessa riga (filterY_+48) - vedi richiesta utente in cima al file.
-  static constexpr int potaBtnW_ = 190, potaBtnGap_ = 14;
-  int potaBtnX() const { return filterX_ + (int) modeOptions_.size() * modeBtnW_ + potaBtnGap_; }
+  int potaBtnX() const { return filterX_ + (int) modeOptions_.size() * modeBtnW() + potaBtnGap_; }
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -607,6 +612,8 @@ private:
     bool connected = client_.connected();
     canvas.fillRoundRect(connBtnX_, connBtnY_, connBtnW_, connBtnH_, 8,
                           connected ? Theme::COL_OK : Theme::COL_ACCENT);
+    KeyNav::add(connBtnX_, connBtnY_, connBtnW_, connBtnH_);   // v2.28
+    KeyNav::add(hostFieldX_, hostFieldY_, hostFieldW(), 36);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(connected ? T("Disconnetti", "Disconnect") : T("Connetti", "Connect"), connBtnX_ + 10, connBtnY_ + 10);
@@ -615,11 +622,12 @@ private:
     canvas.setTextColor(editingHost ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
     String shownHost = editingHost ? (buf_ + "_")
                                     : (cfg_.clusterHost.length() ? (cfg_.clusterHost + ":" + String(cfg_.clusterPort)) : String(T("(host non impostato - tocca qui)", "(host not set - tap here)")));
-    canvas.drawString(shownHost, hostFieldX_, hostFieldY_ + 10);
+    Theme::drawFit(canvas, shownHost, hostFieldX_, hostFieldY_ + 10, hostFieldW());   // v2.29: non finisce sotto "Vai in QRG"
 
     if (radio() && radio()->isConnected()) {
       bool can = selFreqKHz_ > 0;
       canvas.fillRoundRect(qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_, 8, can ? Theme::COL_ACCENT : Theme::COL_ACCENT_DIM);
+      KeyNav::add(qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_);
       canvas.setTextColor(can ? Theme::COL_BG : Theme::COL_ACCENT);
       canvas.drawString(T("Vai in QRG", "Go to QRG"), qrgBtnX() + 10, qrgBtnY_ + 10);
     }
@@ -628,18 +636,20 @@ private:
   void drawFilters(M5Canvas &canvas) {
     canvas.setTextSize(Theme::TXT_SMALL);
     for (size_t i = 0; i < bandOptions_.size(); i++) {
-      int bx = filterX_ + (int) i * bandBtnW_;
+      int bx = filterX_ + (int) i * bandBtnW();
       bool sel = ((int) i == bandFilter_);
-      canvas.fillRoundRect(bx, filterY_, bandBtnW_ - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(bx, filterY_, bandBtnW() - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(bx, filterY_, bandBtnW() - 4, 36);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
-      canvas.drawString(bandOptions_[i] == "Tutte" ? String(T("Tutte", "All")) : bandOptions_[i], bx + 8, filterY_ + 8);   // v2.20: valore interno resta "Tutte"
+      Theme::drawFit(canvas, bandOptions_[i] == "Tutte" ? String(T("Tutte", "All")) : bandOptions_[i], bx + 6, filterY_ + 8, bandBtnW() - 14);   // v2.29: drawFit   // v2.20: valore interno resta "Tutte"
     }
     for (size_t i = 0; i < modeOptions_.size(); i++) {
-      int bx = filterX_ + (int) i * modeBtnW_;
+      int bx = filterX_ + (int) i * modeBtnW();
       bool sel = ((int) i == modeFilter_);
-      canvas.fillRoundRect(bx, filterY_ + 48, modeBtnW_ - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      canvas.fillRoundRect(bx, filterY_ + 48, modeBtnW() - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
+      KeyNav::add(bx, filterY_ + 48, modeBtnW() - 4, 36);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
-      canvas.drawString(modeOptions_[i] == "Tutti" ? String(T("Tutti", "All")) : modeOptions_[i], bx + 8, filterY_ + 56);
+      Theme::drawFit(canvas, modeOptions_[i] == "Tutti" ? String(T("Tutti", "All")) : modeOptions_[i], bx + 6, filterY_ + 56, modeBtnW() - 14);   // v2.29: drawFit
     }
     // v2.1x: pulsante "solo POTA/SOTA", stessa riga dei filtri Modo, colore
     // OK (verde, come gli spot POTA in lista) quando attivo per riconoscerlo
@@ -648,8 +658,9 @@ private:
       bool sel = potaSotaOnly_ || noPotaSota_;
       canvas.fillRoundRect(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36, 6,
                            potaSotaOnly_ ? Theme::COL_OK : (noPotaSota_ ? Theme::COL_WARN : Theme::COL_SIDEBAR_BG));
+      KeyNav::add(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36);
       canvas.setTextColor(sel ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString(potaSotaOnly_ ? T("Solo POTA/SOTA", "POTA/SOTA only") : (noPotaSota_ ? "No POTA/SOTA" : T("Tutti gli spot", "All spots")), potaBtnX() + 8, filterY_ + 56);
+      Theme::drawFit(canvas, potaSotaOnly_ ? T("Solo POTA/SOTA", "POTA/SOTA only") : (noPotaSota_ ? "No POTA/SOTA" : T("Tutti gli spot", "All spots")), potaBtnX() + 8, filterY_ + 56, potaBtnW_ - 18);
     }
   }
 
@@ -675,6 +686,7 @@ private:
       bool sel = selFreqKHz_ > 0 && s.call == selCall_ && fabs(s.freqKHz - selFreqKHz_) < 0.05;
       uint32_t col = s.isPota ? Theme::COL_OK : (s.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
       if (sel) canvas.fillRect(16, y - 4, canvas.width() - 32, rowH_ - 4, Theme::COL_ACCENT_DIM);
+      KeyNav::add(16, y - 2, canvas.width() - 32, rowH_ - 6);   // v2.28: riga spot selezionabile da tastiera
 
       String line = s.timeUtc + " " + pad(s.call, 11) + pad(String(s.freqKHz, 1), 10) +
                     pad(s.band, 7) + pad(s.spotter, 14) + s.comment;
@@ -693,10 +705,12 @@ private:
     bool canUp = clusterScroll_ > 0;
     bool canDn = clusterScroll_ + visibleRows_ < (int) filtered.size();
     canvas.fillRoundRect(navUpX_, navUpY_, navBtnW_, navBtnH_, 6, canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    KeyNav::add(navUpX_, navUpY_, navBtnW_, navBtnH_);
     canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.drawString(T("^ Su", "^ Up"), navUpX_ + 12, navUpY_ + 8);
     canvas.fillRoundRect(navDnX_, navDnY_, navBtnW_, navBtnH_, 6, canDn ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
+    KeyNav::add(navDnX_, navDnY_, navBtnW_, navBtnH_);
     canvas.setTextColor(canDn ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.drawString(T("Giu v", "Down v"), navDnX_ + 6, navDnY_ + 8);
     if (!filtered.empty()) {

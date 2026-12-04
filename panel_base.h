@@ -5,6 +5,7 @@
 #pragma once
 #include <M5GFX.h>
 #include "keyboard.h"
+#include "key_nav.h"   // v2.28: KeyNav::add() per i bottoni disegnati a mano
 
 // Navigazione cross-pannello (v1.4x): un pannello puo' chiedere di passare a
 // un altro (es. Satelliti -> Log, per il nuovo tasto "Log QSO rapido") senza
@@ -38,4 +39,15 @@ public:
   // Tasto proveniente dalla tastiera A164 (modalita' Normal per i comandi,
   // Character quando un campo e' in editing - vedi keyboard.h)
   virtual void onKey(const KeyEvent &ev) {}
+
+  // v2.28: tasti che il pannello vuole per se' anche FUORI dall'editing di un
+  // campo (default: nessuno - frecce/Invio/Tab/Esc muovono il focus, vedi
+  // key_nav.h). Es. Spettro IC-705: Sinistra/Destra sintonizzano.
+  virtual bool wantsKey(const KeyEvent &ev) { return false; }
+
+  // v2.29: altezza che il contenuto richiede a questa larghezza. Se supera
+  // l'altezza visibile h, il .ino disegna il pannello su un canvas piu' alto
+  // e lo fa scorrere (barra a destra, frecce della tastiera che seguono il
+  // focus). Default: nessuno scorrimento.
+  virtual int contentHeight(int w, int h) { return h; }
 };
