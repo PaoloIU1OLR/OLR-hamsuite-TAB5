@@ -5,7 +5,9 @@
 // ognuno con icona colorata, nome e stato dal vivo; 4x2 in orizzontale, 2x4 in verticale. Sulla
 // Home niente barra laterale. Dentro le funzioni la barra e' a sole icone colorate (80 px invece
 // di 220): in cima l'icona Home, poi le funzioni, subito sotto (dopo una linea) Rotazione schermo
-// e Doppio pannello come icone (azzurro = attivo). Nuovo icons.h: icone disegnate con primitive
+// e Doppio pannello come icone: Rotazione con la lettera del modo (A = auto, O = orizzontale,
+// V = verticale; in inglese A/L/P), ogni tocco cambia modo; Doppio pannello grigio = spento,
+// colorato = acceso. Nuovo icons.h: icone disegnate con primitive
 // M5GFX, nessuna bitmap. Batteria e alba/tramonto sono ora nel riquadro Settaggi. La maniglia
 // apri/chiudi del menu non c'e' piu' (SIDEBAR_COLLAPSED nel config viene ignorato).
 //

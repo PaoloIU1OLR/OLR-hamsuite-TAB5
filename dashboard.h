@@ -119,22 +119,28 @@ public:
       }
     }
     // v2.25: subito sotto l'ultima funzione, separate da una linea: Rotazione e Doppio pannello,
-    // solo icone (richiesta utente). Stato dal colore: Rotazione azzurra = automatica (sensore),
-    // grigia = bloccata, con un rettangolino che mostra in che verso; Doppio pannello azzurro = ON.
+    // solo icone (richiesta utente). Rotazione: lettera al centro dell'icona = modo attuale
+    // (A = automatica, O/L = bloccata orizzontale, V/P = bloccata verticale), ogni tocco passa
+    // al successivo. Doppio pannello: grigio = spento, colorato = acceso.
     int sepY = rowY(count + 1, step) + 2;
     canvas.drawFastHLine(12, sepY, sbw - 24, Theme::COL_BORDER);
     int fsz = isz - 6;
     int fx = (sbw - fsz) / 2;
     int ry = rowY(count + 1, step) + 8 + (step - fsz) / 2;
-    bool autoRot = (rotationMode % 3) == 0;
-    Icons::badge(canvas, Icons::ROTATE, fx, ry, fsz, autoRot ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2);
-    if (!autoRot) {   // bloccata: rettangolino orizzontale o verticale nell'angolo
-      bool land = (rotationMode % 3) == 1;
-      int bw = land ? 14 : 9, bh = land ? 9 : 14;
-      canvas.fillRect(fx + fsz - bw - 1, ry + fsz - bh - 1, bw, bh, Theme::COL_WARN);
+    canvas.fillRoundRect(fx, ry, fsz, fsz, fsz / 5, kRotCol);
+    {
+      int r1 = fsz * 36 / 100, r0 = r1 - (fsz > 50 ? 4 : 3);
+      canvas.fillArc(fx + fsz / 2, ry + fsz / 2, r0, r1, 60, 330, 0xFFFFFF);
+      int ex = fx + fsz / 2 + r1 * 87 / 100 - 1, ey = ry + fsz / 2 - r1 / 2;   // punta freccia a ~330 gradi
+      canvas.fillTriangle(ex - 5, ey - 5, ex + 5, ey - 5, ex, ey + 4, 0xFFFFFF);
+      const char *lt[3] = {"A", T("O", "L"), T("V", "P")};
+      const char *L = lt[rotationMode % 3];
+      canvas.setTextSize(Theme::TXT_BODY);
+      canvas.setTextColor(0xFFFFFF);
+      canvas.drawString(L, fx + (fsz - canvas.textWidth(L)) / 2 + 1, ry + (fsz - canvas.fontHeight()) / 2 + 1);
     }
     int sy = rowY(count + 2, step) + 8 + (step - fsz) / 2;
-    Icons::badge(canvas, Icons::SPLIT, fx, sy, fsz, splitMode_ ? Theme::COL_ACCENT : Theme::COL_PANEL2);
+    Icons::badge(canvas, Icons::SPLIT, fx, sy, fsz, splitMode_ ? kSplitCol : kOffCol);
   }
 
   static constexpr int HOME_TILES = 8;
@@ -186,6 +192,9 @@ private:
   bool homeLaidOut_ = false;
 
   static constexpr int kTopPad = 8;
+  static constexpr uint32_t kRotCol = 0x4B5EAA;    // Rotazione (indaco)
+  static constexpr uint32_t kSplitCol = 0xDB2777;  // Doppio pannello acceso (fucsia)
+  static constexpr uint32_t kOffCol = 0x3A4048;    // spento (grigio)
 
   int rowY(int row, int step) const { return Theme::TOPBAR_H + kTopPad + row * step + (row > count_ ? 8 : 0); }
   // Passo verticale: Home + count voci + Rotazione + Doppio pannello (+8 px di separatore).
