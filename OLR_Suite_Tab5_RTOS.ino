@@ -1,4 +1,9 @@
-// OLR Suite Tab5 - v2.22 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.23 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.23 (04/12/2026): tolto il pannello "Contest" (calendario WA7BNM) su richiesta dell'utente
+// ("poco utile"): via panel_contest.h, contest_core.h, contestcal.h, voce di menu e oggetto.
+// Indici in panels[] rinumerati: SPECTRUM705=7, SPECTRUM_QMX=8, RADAR=9, WATERFALL=10.
+// Il modo Contest del Light QRP Log (scambio + progressivo) resta, e' indipendente.
 //
 // v2.22 (04/12/2026): tracking satellitare col rotore via WiFi/HTTP (il Tab5 non ha ESP-NOW).
 // Pannello Satelliti -> card Rotore: calibrazione del treppiede (centro-arco, come prima) e
@@ -1472,7 +1477,6 @@
 #include "radio_icom705_link.h"
 #include "qmx.h"
 #include "radio_qmx_link.h"
-#include "contest_core.h"
 #include "espnow_loop_rotor.h"
 #include "http_loop_rotor.h"   // v2.09: trasporto HTTP per i pannelli manuali Loop/Rotore (vedi quel file)
 #include "esp_sntp.h"   // v1.90: notifica di sincronizzazione NTP avvenuta (per salvare l'ora nell'RTC del Tab5)
@@ -1493,7 +1497,6 @@ void setActiveRadioType(uint8_t radioType);
 #include "panels/panel_rotor.h"
 #include "panels/panel_sat.h"
 #include "panels/panel_radar.h"
-#include "panels/panel_contest.h"
 #include "panels/panel_spectrum.h"
 #include "panels/panel_spectrum_qmx.h"
 #include "panels/panel_waterfall.h"
@@ -1534,9 +1537,9 @@ void setActiveRadioType(uint8_t radioType) {
 
 constexpr int PANEL_LOG = 0;   // indice in panels[]/sidebarItems - usato dal "Log QSO rapido" di SatPanel (v1.4x)
 constexpr int PANEL_SAT = 5;   // indice in panels[]/sidebarItems - usato dal "tocca una barra" di RadarPanel (v1.5x)
-constexpr int PANEL_SPECTRUM705 = 8;    // v2.00: usato dal nuovo WaterfallPanel (voce unica "Waterfall")
-constexpr int PANEL_SPECTRUM_QMX = 9;   // v2.00: idem
-constexpr int PANEL_RADAR = 10;         // v2.00: usato dal bottone "Radar" dentro SatPanel (ex voce propria nel menu)
+constexpr int PANEL_SPECTRUM705 = 7;    // v2.00: usato dal nuovo WaterfallPanel (voce unica "Waterfall")
+constexpr int PANEL_SPECTRUM_QMX = 8;   // v2.00: idem
+constexpr int PANEL_RADAR = 9;         // v2.00: usato dal bottone "Radar" dentro SatPanel (ex voce propria nel menu)
 
 SettingsPanel settingsPanel(config, &radioLink, &qmxRadioLink);
 LogPanel logPanel(config, &g_activeRadio);   // v1.90: + radio attiva, per precompilare frequenza/banda dal VFO
@@ -1545,17 +1548,16 @@ CwPanel cwPanel(config, &radioLink);   // v2.04: + config, per ritrovare le impo
 LoopPanel loopPanel(config, radioLink);   // v2.11: + radioLink (Icom705Link&), per l'accordo automatico ROS via CI-V
 RotorPanel rotorPanel(config);         // v2.09: + config, per SSID/pass AP e trim salvati
 SatPanel satPanel(config, &radioLink, &logPanel, PANEL_LOG, PANEL_RADAR);   // v1.4x: stesso radioLink condiviso di Cluster/CW Assist, + puntatore al Log per "Log QSO rapido"; v2.00: + indice di RadarPanel per il bottone "Radar"
-ContestPanel contestPanel(config, &g_activeRadio);   // novità v0.95: calendario WA7BNM, stessa indirezione radio di Cluster
 SpectrumPanel spectrumPanel(&radioLink, &clusterPanel);   // novità v1.06: scope CI-V solo IC-705 (legato concretamente, come CwPanel/SatPanel), overlay spot dal Cluster condiviso
 SpectrumQmxPanel spectrumQmxPanel(&qmxRadioLink, &clusterPanel);   // novità v1.26: panadapter I/Q USB solo QMX/RedCorner, FFT nostra
 RadarPanel radarPanel(config, &satPanel, PANEL_SAT);   // novità v1.5x: vista d'insieme su tutti i satelliti/passaggi, "tocca una barra" rimanda a Satelliti; v2.04: + config, "solo preferiti" condiviso con Satelliti
 WaterfallPanel waterfallPanel(PANEL_SPECTRUM705, PANEL_SPECTRUM_QMX);   // v2.00: voce unica "Waterfall" nel menu, sceglie poi 705/QMX
 
 Panel *panels[] = {
-  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &contestPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel, &waterfallPanel
+  &logPanel, &clusterPanel, &cwPanel, &loopPanel, &rotorPanel, &satPanel, &settingsPanel, &spectrumPanel, &spectrumQmxPanel, &radarPanel, &waterfallPanel
 };
 constexpr int PANEL_SETTINGS = 6;   // indice in panels[]/sidebarItems - scorciatoia dalla barra di stato (v0.83)
-constexpr int PANEL_WATERFALL = 11; // v2.00: indice del nuovo WaterfallPanel
+constexpr int PANEL_WATERFALL = 10; // v2.00: indice del nuovo WaterfallPanel
 
 // v2.00: etichette accorciate ("Logbook", "CW", ...) e menu ridotto da 9 a 8
 // voci, su richiesta esplicita dell'utente (30/11/2026): "Spettro IC-705" e
@@ -1574,7 +1576,6 @@ const SidebarItem sidebarItems[] = {
   // raggiungeva da due posti (menu laterale E scorciatoia nella barra di
   // stato, vedi StatusBar::Action::OPEN_SETTINGS/PANEL_SETTINGS sopra),
   // ridondante; resta raggiungibile solo dalla barra di stato.
-  {"Contest",      7},
   {"Waterfall",    PANEL_WATERFALL},
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);

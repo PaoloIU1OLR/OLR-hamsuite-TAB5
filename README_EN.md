@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.22
+# OLR Suite Tab5 — v2.23
 
 *Versione italiana: [README.md](README.md)*
 
@@ -40,7 +40,6 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 | **Az/El Rotator** | Control over **WiFi/HTTP** (the rotator's access point): goto/park, trim, azimuth reverse; from the Satellites panel the **full pass is uploaded** (the rotator follows it on its own) |
 | **Satellites** | SGP4/TLE (Celestrak/AMSAT), background pass search with **SD cache**, satellite data, polar view, IC-705 **Doppler** (split/VFO/tones), quick QSO log, DEMO satellite; **Radar** with sky view and pass Gantt chart |
 | **Waterfall** | **IC-705**: CI-V scope in 705/JTDX style with a full radio bar (see below). **QMX**: USB I/Q panadapter with our own FFT |
-| **Contest** | WA7BNM calendar (RSS feed + SD cache) |
 | **Settings** | General (language, callsign, locator, altitude, time zone, brightness, display sleep, QRZ credentials, POTA park), Network (4 home WiFi networks, Cluster, log backup), Radio (IC-705 WiFi AP / network / USB, QMX, RedCorner) |
 
 Also: split view with two panels, collapsible sidebar, automatic/locked
@@ -82,7 +81,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
   VFO) and 5-byte span parsing (the red VFO line must sit on the tuned signal).
 - Doppler on a real satellite pass; rotator on a real pass.
 - QMX / RedCorner (CAT and USB I/Q panadapter).
-- HTTP log backup upload, contest calendar, battery indicator.
+- HTTP log backup upload, battery indicator.
 - Loop automatic tuning on all bands.
 
 ### Known hardware limits
@@ -116,7 +115,6 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 | `/suite_config.txt` | Configuration (shared with the Cardputer suite); `LANG=IT` / `LANG=EN` |
 | `/OLR_TAB5/LOG/log_YYYYMMDD.adi` | ADIF log of the day |
 | `/OLR_TAB5/LOG_BACKUP/` | Log backup copy |
-| `/OLR_TAB5/CONTEST/cache.txt` | Contest calendar cache |
 | `/705SAT/radio_restore.txt` | Radio snapshot restored on disconnect |
 
 ---
@@ -125,6 +123,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.23** (04/12/2026) — Contest panel (WA7BNM calendar) removed. The Log's Contest mode stays.
 - **v2.22** (04/12/2026) — **Rotator tracking over WiFi**: from the Satellites panel the full pass is sent to the rotator (/api/passload), with automatic WiFi switching radio ↔ rotator.
 - **v2.21** (04/12/2026) — English translation completed: CW, Cluster, Satellites, Radar, Loop, Rotator, Contest, QMX.
 - **v2.20** (04/12/2026) — **Italian / English** interface (round 1): language chosen on first start, then Settings → *Lingua / Language*.

@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.22
+# OLR Suite Tab5 — v2.23
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -38,7 +38,6 @@ un task FreeRTOS dedicato, decoder CW in un task proprio. Il vecchio fork
 | **Rotore az/el** | Comando via **WiFi/HTTP** (AP del rotore): goto/park, trim, inversione azimut; dal pannello Satelliti **invio del passaggio completo** (il rotore lo segue da solo) |
 | **Satelliti** | SGP4/TLE (Celestrak/AMSAT), passaggi in background con **cache su SD**, dati satellite, vista polare, **Doppler** sull'IC-705 (split/VFO/toni), "Log QSO rapido", satellite DEMO; **Radar** con vista cielo e Gantt dei passaggi |
 | **Waterfall** | **IC-705**: scope CI-V stile 705/JTDX con barra radio completa (vedi sotto). **QMX**: panadapter I/Q USB con FFT nostra |
-| **Contest** | Calendario WA7BNM (feed RSS + cache SD) |
 | **Settaggi** | Generale (lingua, nominativo, locatore, quota, fuso, luminosità, spegnimento display, credenziali QRZ, parco POTA), Rete (4 reti WiFi di casa, Cluster, backup log), Radio (IC-705 WiFi AP / rete / USB, QMX, RedCorner) |
 
 **Lingua**: italiano o inglese (*Lingua / Language* in Settaggi, vale dal riavvio; al primo avvio senza configurazione la si sceglie subito).
@@ -83,7 +82,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
   segnale sintonizzato).
 - Doppler su un passaggio satellitare vero; rotore con un passaggio vero.
 - QMX / RedCorner (CAT e panadapter I/Q USB).
-- Upload HTTP del backup log, calendario contest, indicatore batteria.
+- Upload HTTP del backup log, indicatore batteria.
 - Accordo automatico della Loop su tutte le bande.
 
 ### Limiti noti dell'hardware
@@ -116,7 +115,6 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 | `/suite_config.txt` | Configurazione (condivisa con la suite Cardputer) |
 | `/OLR_TAB5/LOG/log_YYYYMMDD.adi` | Log ADIF del giorno |
 | `/OLR_TAB5/LOG_BACKUP/` | Copia di backup del log |
-| `/OLR_TAB5/CONTEST/cache.txt` | Cache calendario contest |
 | `/705SAT/radio_restore.txt` | Fotografia della radio da ripristinare alla disconnessione |
 
 ---
@@ -125,6 +123,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.23** (04/12/2026) — Tolto il pannello Contest (calendario WA7BNM). Il modo Contest del Log resta.
 - **v2.22** (04/12/2026) — **Tracking col rotore via WiFi**: dal pannello Satelliti il passaggio completo viene inviato al rotore (/api/passload), con scambio automatico del WiFi radio ↔ rotore.
 - **v2.21** (04/12/2026) — Traduzione inglese completata: CW, Cluster, Satelliti, Radar, Loop, Rotore, Contest, QMX.
 - **v2.20** (04/12/2026) — Interfaccia **italiano / English** (giro 1: Settaggi, Home, menu, barra di stato, Log, Waterfall): lingua scelta al primo avvio, poi in Settaggi → *Lingua / Language*.
