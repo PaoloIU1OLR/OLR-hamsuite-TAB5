@@ -1,0 +1,144 @@
+# OLR Suite Tab5 — v2.21
+
+*Versione italiana: [README.md](README.md)*
+
+Ham radio suite by **IU1OLR** for the **M5Stack Tab5** (ESP32-P4, 5" 1280×720
+touch screen, 32 MB PSRAM, optional A164 physical keyboard). It is the
+touch/large-screen redesign of the OLR Suite QRP born on the Cardputer ADV:
+POTA/SOTA logging, DX cluster, CW, waterfall, satellites, magnetic loop and
+rotator, with the IC-705 connected over WiFi or USB.
+
+The interface is available in **English and Italian**: the language is chosen
+on first start (when no configuration file exists) and can be changed later
+in Settings → *Lingua / Language* (applies after restart).
+
+> **Quick install:** the suite is available **OTA through M5Burner**:
+> https://burner.m5stack.com/5CTM9F
+
+> **Videos:** YouTube channel [@iu1olr](https://www.youtube.com/@iu1olr) — on the Tab5:
+> [Loop autotune with M5Stack Tab5 and Icom 705](https://youtu.be/znwqM6CqEFM) ·
+> [Smart CW: advanced decoding with Icom 705 and Tab5](https://youtu.be/mSuMPE7Tlng)
+> (videos in Italian)
+
+The main branch is the **RTOS** fork (`OLR_Suite_Tab5_RTOS.ino`): touch is
+sampled by a dedicated FreeRTOS task and the CW decoder runs in its own task.
+The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
+
+---
+
+## Modules
+
+| Menu item | What it does |
+|---|---|
+| **Home** | Status bar (UTC/local time, WiFi, CAT, battery), "Next satellite" and "Latest spots" widgets updated in the background |
+| **Light QRP Log** | Fast logging for activations: big callsign field with dupe check, pile-up flow (Enter: Callsign → RST TX → RST RX → save), mode buttons (read from the 705 when connected), frequency → band, my POTA/SOTA activation or the worked station's reference, automatic **QRZ.com** lookup, Contest mode (exchange + serial), edit/delete QSOs, ADIF on SD + backup |
+| **Cluster / POTA-SOTA** | Telnet DX cluster (auto reconnect, `sh/dx 30`) + **POTA/SOTA spots from the public APIs** in the same list (10 min refresh); band/mode/POTA-SOTA filters; **Go to QRG** sets frequency and mode from the band plan; scrollable list |
+| **CW** | **Trainer** (Characters, 5-groups, Callsigns, Koch; Farnsworth, volume, custom characters), **Assist** (CW decoder from 705 WiFi / Tab5 microphone / USB, callsign highlighting, reply macros sent by the radio via CI-V 0x17, free text), **TX paddle** (iambic A/B keyer on Grove, local practice only: Free, Exercise, Phrase, simulated QSO), Settings |
+| **Magnetic Loop** | Control over **WiFi/HTTP** (the loop's access point): steps, per-band memories, calibration, **automatic tuning** on the lowest SWR read from the 705 (nearest band memory + fine search at low power) |
+| **Az/El Rotator** | Control over **WiFi/HTTP** (the rotator's access point): goto/park, trim, azimuth reverse |
+| **Satellites** | SGP4/TLE (Celestrak/AMSAT), background pass search with **SD cache**, satellite data, polar view, IC-705 **Doppler** (split/VFO/tones), quick QSO log, DEMO satellite; **Radar** with sky view and pass Gantt chart |
+| **Waterfall** | **IC-705**: CI-V scope in 705/JTDX style with a full radio bar (see below). **QMX**: USB I/Q panadapter with our own FFT |
+| **Contest** | WA7BNM calendar (RSS feed + SD cache) |
+| **Settings** | General (language, callsign, locator, altitude, time zone, brightness, display sleep, QRZ credentials, POTA park), Network (4 home WiFi networks, Cluster, log backup), Radio (IC-705 WiFi AP / network / USB, QMX, RedCorner) |
+
+Also: split view with two panels, collapsible sidebar, automatic/locked
+rotation, on-screen keyboard when the A164 is missing (the A164 is detected
+even if plugged in after power-on), display sleep after inactivity with wake
+on key or touch, boot splash, SD configuration shared with the Cardputer suite
+(`/suite_config.txt`).
+
+### IC-705 Waterfall
+- Ring-buffer waterfall, FAST sweep requested from the radio, redraw only when
+  new data arrives.
+- JTDX-like palette, automatic level (Auto ON/OFF) + gain; filled spectrum
+  with grid and MHz scale; **VFO** marker in red, filter **passband**
+  highlighted, **split TX** frequency in yellow; Cluster spots on spectrum and
+  waterfall (all / no POTA-SOTA / none), optional spot list.
+- **Tap to tune** on spectrum or waterfall.
+- **Radio bar**: frequency with `<` `>` and step (also A164 arrow keys),
+  S-meter, **Mode, Filter, Span, AGC, Preamp/ATT, Power, NB, NR, Split,
+  VFO A/B, A=B, other VFO** — read from the radio in rotation and adjustable
+  from the Tab.
+
+---
+
+## Status
+
+**Tested on real Tab5 hardware**
+- Build and boot, touch (RTOS task), PPA screen push (~49 ms), A164 keyboard
+  (also hot-plugged), display sleep.
+- IC-705 over **WiFi AP** and **USB** (**USB-A** port only, see limits):
+  frequency, mode, scope/waterfall.
+- Telnet cluster and POTA/SOTA API spots, "Go to QRG".
+- Light QRP Log, CW Trainer, CW Assist decoder.
+- Magnetic Loop over HTTP, including WiFi switching Loop ↔ 705.
+- Satellites: pass list, SD cache, Home widget.
+
+**To be verified** (written, not yet confirmed in the field)
+- Waterfall v2.14–v2.15: new CI-V commands (27 1A sweep speed, 27 15 span,
+  16 xx AGC/preamp/NB/NR, 11 ATT, 15 02 S-meter, 0F split, 07 VFO, 25 other
+  VFO) and 5-byte span parsing (the red VFO line must sit on the tuned signal).
+- Doppler on a real satellite pass; rotator on a real pass.
+- QMX / RedCorner (CAT and USB I/Q panadapter).
+- HTTP log backup upload, contest calendar, battery indicator.
+- Loop automatic tuning on all bands.
+
+### Known hardware limits
+- **The Tab5 USB-C port cannot be used as host**: the radio goes on the
+  **USB-A** port (High-Speed OTG controller); USB-C is the Full-Speed
+  controller shared with flashing/console.
+- **No ESP-NOW**: WiFi goes through the ESP32-C6 co-processor (ESP-Hosted),
+  which does not implement it. Loop and Rotator are therefore controlled over
+  WiFi/HTTP by joining their access point; automatic satellite tracking with
+  the rotator (which used ESP-NOW) still has to be ported to HTTP.
+- There is a single WiFi radio: Loop/Rotator (their AP), IC-705 in AP mode and
+  the home network are not simultaneous — the Tab switches between them.
+- FT8 was removed from the suite (v2.12): it lives in the separate FT8Tab5
+  project.
+
+---
+
+## Build and install
+- **No build needed**: **OTA install through M5Burner** —
+  https://burner.m5stack.com/5CTM9F
+- Arduino IDE 2.3.x, board **M5Tab5** (ESP32 core with ESP32-P4 support).
+- Libraries: `M5Unified` ≥ 0.3.1, `M5GFX` ≥ 0.3.1, `M5Unit-KEYBOARD` +
+  `M5UnitUnified` + `M5Utility` + `M5HAL` (A164 keyboard).
+- From source: open `OLR_Suite_Tab5_RTOS.ino`, build and upload.
+- `OLR_PPA_PUSH 0` in the `.ino` falls back to the old `pushSprite()` if the
+  PPA gives problems.
+
+### Files on SD
+| Path | Content |
+|---|---|
+| `/suite_config.txt` | Configuration (shared with the Cardputer suite); `LANG=IT` / `LANG=EN` |
+| `/OLR_TAB5/LOG/log_YYYYMMDD.adi` | ADIF log of the day |
+| `/OLR_TAB5/LOG_BACKUP/` | Log backup copy |
+| `/OLR_TAB5/CONTEST/cache.txt` | Contest calendar cache |
+| `/705SAT/radio_restore.txt` | Radio snapshot restored on disconnect |
+
+---
+
+## Versions (summary)
+The detailed history is in the comment at the top of the `.ino` and in the
+git log (both in Italian).
+
+- **v2.21** (04/12/2026) — English translation completed: CW, Cluster, Satellites, Radar, Loop, Rotator, Contest, QMX.
+- **v2.20** (04/12/2026) — **Italian / English** interface (round 1): language chosen on first start, then Settings → *Lingua / Language*.
+- **v2.16** (04/12/2026) — DEMO satellite with data/polar view/track; all Loop memories visible.
+- **v2.15** (04/12/2026) — Waterfall: Split, VFO A/B, A=B, other VFO / split TX.
+- **v2.14** (04/12/2026) — IC-705 Waterfall rewritten: faster, 705/JTDX style, tap to tune, radio bar.
+- **v2.13** (04/12/2026) — CW Assist from WiFi/microphone/USB with dedicated task, stable WiFi switching, PPA screen push, filterable POTA/SOTA spots.
+- **v2.12** (03/12/2026) — 14 fixes from field testing; FT8 removed.
+- **v2.11** (02/12/2026) — Loop and Rotator over WiFi/HTTP, Loop autotune with the 705 SWR.
+- **v2.08-RTOS** (01–02/12/2026) — RTOS fork becomes the main branch.
+- **v1.x** (up to 28/11/2026) — written before the Tab5 arrived: all modules ported from the Cardputer.
+
+---
+
+## Links
+- Repository: https://github.com/PaoloIU1OLR/OLR-hamsuite-TAB5
+- OTA install (M5Burner): https://burner.m5stack.com/5CTM9F
+- YouTube channel: https://www.youtube.com/@iu1olr
+  - [RIVOLUZIONE PORTATILE: Autotune Loop con M5Stack Tab5 e Icom 705](https://youtu.be/znwqM6CqEFM)
+  - [CW INTELLIGENTE: decodifica avanzata con Icom 705, ESP32 e M5Stack Tab5](https://youtu.be/mSuMPE7Tlng)

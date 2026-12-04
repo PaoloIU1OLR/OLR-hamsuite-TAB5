@@ -39,9 +39,9 @@ public:
   bool arm(bool on) {
     if (on) {
       if (armed_) return true;
-      if (!radio_ || !radio_->isConnected()) { lastErr_ = "IC-705 non collegata"; return false; }
+      if (!radio_ || !radio_->isConnected()) { lastErr_ = T("IC-705 non collegata", "IC-705 not connected"); return false; }
       String m = radio_->modeName();
-      if (m.length() && m != "CW") { lastErr_ = "Metti la radio in modo CW"; return false; }
+      if (m.length() && m != "CW") { lastErr_ = T("Metti la radio in modo CW", "Put the radio in CW mode"); return false; }
       armed_ = true;
       bkinSaved_ = -1;
       radio_->setCwSpeedWpm(wpm_);

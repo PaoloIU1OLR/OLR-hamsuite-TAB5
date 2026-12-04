@@ -38,7 +38,7 @@
 
 class RotorPanel : public Panel {
 public:
-  const char *name() const override { return "Rotore az/el"; }
+  const char *name() const override { return T("Rotore az/el", "Az/El Rotator"); }
 
   explicit RotorPanel(OlrConfig &cfg) : cfg_(cfg) {}
 
@@ -62,17 +62,17 @@ public:
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Rotore az/el", hdr_.x + 16, hdr_.y + 16);
+    canvas.drawString(T("Rotore az/el", "Az/El Rotator"), hdr_.x + 16, hdr_.y + 16);
     UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
-    String stTxt = linked ? "Collegato" : (connecting ? "Aggancio rete..." :
-                   (connected ? "Agganciato (risposta assente)" : (error ? "Errore: " + rotorhttp::lastError() : "Non agganciato")));
+    String stTxt = linked ? T("Collegato", "Linked") : (connecting ? T("Aggancio rete...", "Joining network...") :
+                   (connected ? T("Agganciato (risposta assente)", "Joined (no reply)") : (error ? T("Errore: ", "Error: ") + rotorhttp::lastError() : T("Non agganciato", "Not joined"))));
     UI::pill(canvas, hdr_.x + 280, hdr_.y + 16, stTxt, st);
     UI::button(canvas, pairBtn_,
-               connecting ? "Aggancio..." : ((connected || error) ? "Disconnetti" : "Connetti al rotore"),
+               connecting ? T("Aggancio...", "Joining...") : ((connected || error) ? T("Disconnetti", "Disconnect") : T("Connetti al rotore", "Connect to rotator")),
                connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
 
     // --- Card Stato (AZ/EL ricevuti dal rotore) ---
-    int cy = UI::card(canvas, stCard_, "Stato attuale (angolo SERVO)");
+    int cy = UI::card(canvas, stCard_, T("Stato attuale (angolo SERVO)", "Current state (SERVO angle)"));
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(2.0f);
     canvas.drawString("AZ " + String(rotorhttp::remoteAz() / 10.0, 1), stCard_.x + 16, cy);
@@ -81,11 +81,11 @@ public:
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     int py = cy + 100;
     if (rotorhttp::remoteParked()) {
-      UI::pill(canvas, stCard_.x + 16, py, "AL CENTRO / PARK", UI::Pill::OK);
+      UI::pill(canvas, stCard_.x + 16, py, T("AL CENTRO / PARK", "CENTERED / PARK"), UI::Pill::OK);
     } else if (rotorhttp::passActive()) {
-      UI::pill(canvas, stCard_.x + 16, py, "PASSAGGIO AUTONOMO IN CORSO", UI::Pill::WARN);
+      UI::pill(canvas, stCard_.x + 16, py, T("PASSAGGIO AUTONOMO IN CORSO", "AUTONOMOUS PASS IN PROGRESS"), UI::Pill::WARN);
     } else {
-      canvas.drawString("stato ricevuto dal rotore", stCard_.x + 16, py + 8);
+      canvas.drawString(T("stato ricevuto dal rotore", "state received from the rotator"), stCard_.x + 16, py + 8);
     }
 
     // --- Card Comando (target che si sta preparando + +/-5 + VAI/PARK/STOP) ---
@@ -95,13 +95,13 @@ public:
     // tasto AZ+.."). Spostato nel titolo della card stessa: nessuna riga in
     // piu' da far stare nello spazio verticale gia' stretto della card.
     cy = UI::card(canvas, cmdCard_,
-                  ("Comando manuale (AZ " + String(targetAzDeg_, 1) + " EL " + String(targetElDeg_, 1) + ")").c_str());
+                  (T("Comando manuale (AZ ", "Manual command (AZ ") + String(targetAzDeg_, 1) + " EL " + String(targetElDeg_, 1) + ")").c_str());
     (void) cy;
     UI::button(canvas, azMinus_, "AZ -5");
     UI::button(canvas, azPlus_,  "AZ +5");
     UI::button(canvas, elMinus_, "EL -5");
     UI::button(canvas, elPlus_,  "EL +5");
-    UI::button(canvas, goBtn_,   "VAI", UI::Btn::PRIMARY);
+    UI::button(canvas, goBtn_,   T("VAI", "GO"), UI::Btn::PRIMARY);
     UI::button(canvas, parkBtn_, "PARK (135/135)", UI::Btn::SECONDARY);
     UI::button(canvas, stopBtn_, "STOP", UI::Btn::DANGER);
 
@@ -111,7 +111,7 @@ public:
     // (calCard_.y+56) dei tasti AZ-1.0/+1.0/EL-1.0/+1.0 sotto ("riga con
     // dei valori dietro ai tasti"). Spostato nel titolo della card.
     cy = UI::card(canvas, calCard_,
-                  ("Calibrazione (trim AZ " + String(rotorhttp::trimDeciDeg() / 10.0, 1) +
+                  (T("Calibrazione (trim AZ ", "Calibration (trim AZ ") + String(rotorhttp::trimDeciDeg() / 10.0, 1) +
                    " EL " + String(rotorhttp::elTrimDeciDeg() / 10.0, 1) + ")").c_str());
     (void) cy;
     UI::button(canvas, trimAzMinus_, "AZ -1.0", UI::Btn::SECONDARY);
@@ -122,9 +122,9 @@ public:
     // --- Nota sull'app web del rotore per il tracciamento satellitare vero ---
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Per il tracciamento satellitare automatico (calcolo passaggio, Doppler, centro arco):",
+    canvas.drawString(T("Per il tracciamento satellitare automatico (calcolo passaggio, Doppler, centro arco):", "For automatic satellite tracking (pass calculation, Doppler, arc center):"),
                        noteCard_.x, noteCard_.y);
-    canvas.drawString("usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.",
+    canvas.drawString(T("usa l'app del rotore stesso, http://192.168.4.1/app dal telefono.", "use the rotator's own app, http://192.168.4.1/app from your phone."),
                        noteCard_.x, noteCard_.y + 22);
   }
 

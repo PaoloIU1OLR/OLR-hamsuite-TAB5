@@ -66,7 +66,7 @@ public:
            int panelIdxRadar = -1)
       : cfg_(cfg), radio_(radio), logPanel_(logPanel), panelIdxLog_(panelIdxLog), panelIdxRadar_(panelIdxRadar) {}
 
-  const char *name() const override { return "Satelliti"; }
+  const char *name() const override { return T("Satelliti", "Satellites"); }
 
   // v1.90: caricamento satelliti/TLE + posizione stazione, ora richiamabile
   // anche da fuori (Radar Satelliti, home, ricerca automatica in tick()):
@@ -122,7 +122,7 @@ public:
     autoTleChecked_ = true; // un solo tentativo per sessione, riuscito o no
     if (!tleIsStale()) return;
     statusMsg_ = satcore::updateTleNow();
-    statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
+    statusColor_ = statusMsg_.startsWith(T("TLE aggiornati", "TLE updated")) ? Theme::COL_OK : Theme::COL_ERR;
   }
 
   // "Obsoleto" = manca del tutto (mai scaricato, SD vuota) o piu' vecchio
@@ -170,7 +170,7 @@ public:
     if (!satcore::qthOk()) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Locatore non impostato o non valido - vai in Settaggi.", statusX_, statusY_);
+      canvas.drawString(T("Locatore non impostato o non valido - vai in Settaggi.", "Locator missing or invalid - go to Settings."), statusX_, statusY_);
     } else if (statusMsg_.length()) {
       canvas.setTextColor(statusColor_);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -188,8 +188,8 @@ public:
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString(passCount_ > 0 ? "Seleziona un passaggio dall'elenco sopra."
-                                        : "Nessun passaggio nelle prossime 24h - tocca \"Cerca passaggi\".",
+      canvas.drawString(passCount_ > 0 ? T("Seleziona un passaggio dall'elenco sopra.", "Select a pass from the list above.")
+                                        : T("Nessun passaggio nelle prossime 24h - tocca \"Cerca passaggi\".", "No passes in the next 24h - tap \"Find passes\"."),
                          dataCard_.x + 20, dataCard_.y + 20);
     }
 
@@ -206,7 +206,7 @@ public:
     if (UI::hit(x, y, searchBtn_)) { if (!satcore::predRunning()) satcore::predStart(); return; }
     if (UI::hit(x, y, tleBtn_)) {
       statusMsg_ = satcore::updateTleNow();
-      statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
+      statusColor_ = statusMsg_.startsWith(T("TLE aggiornati", "TLE updated")) ? Theme::COL_OK : Theme::COL_ERR;
       return;
     }
     if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; cfg_.satFavOnly = favOnly_; configSave(cfg_); return; }   // v2.04
@@ -358,13 +358,13 @@ private:
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Satelliti", hdr_.x + 16, hdr_.y + 16);
-    UI::button(canvas, favBtn_, favOnly_ ? "Solo preferiti: SI" : "Solo preferiti: NO",
+    canvas.drawString(T("Satelliti", "Satellites"), hdr_.x + 16, hdr_.y + 16);
+    UI::button(canvas, favBtn_, favOnly_ ? T("Solo preferiti: SI", "Favorites only: YES") : T("Solo preferiti: NO", "Favorites only: NO"),
                favOnly_ ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
-    UI::button(canvas, tleBtn_, "Aggiorna TLE", UI::Btn::SECONDARY);
+    UI::button(canvas, tleBtn_, T("Aggiorna TLE", "Update TLE"), UI::Btn::SECONDARY);
     if (panelIdxRadar_ >= 0) UI::button(canvas, radarBtn_, "Radar", UI::Btn::SECONDARY);
     UI::button(canvas, searchBtn_,
-               satcore::predRunning() ? (String("Ricerca ") + satcore::predProgress() + "%") : "Cerca passaggi",
+               satcore::predRunning() ? String(String(T("Ricerca ", "Searching ")) + satcore::predProgress() + "%") : String(T("Cerca passaggi", "Find passes")),
                satcore::predRunning() ? UI::Btn::WARN : UI::Btn::PRIMARY);
   }
 
@@ -379,12 +379,12 @@ private:
       const satcore::Sat &s = satcore::sats()[satcore::trkSat()];
       const satcore::Pass &p = satcore::trkPass();
       bool inProgress = now >= p.aos && now <= p.los;
-      line = String(s.name) + "  -  " + (inProgress ? "IN CORSO" : ("AOS tra " + fmtDur((long) p.aos - (long) now))) +
+      line = String(s.name) + "  -  " + (inProgress ? String(T("IN CORSO", "IN PROGRESS")) : String(String(T("AOS tra ", "AOS in ")) + fmtDur((long) p.aos - (long) now))) +
              "   el.max " + String(p.maxEl, 0);
     } else if (passCount_ == 0) {
-      line = "Nessun passaggio nelle prossime 24h";
+      line = T("Nessun passaggio nelle prossime 24h", "No passes in the next 24h");
     } else {
-      line = "Tocca per scegliere un passaggio (" + String(passCount_) + " disponibili)";
+      line = String(T("Tocca per scegliere un passaggio (", "Tap to choose a pass (")) + String(passCount_) + T(" disponibili)", " available)");
     }
     canvas.drawString(line, selector_.x + 16, selector_.y + 16);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -397,7 +397,7 @@ private:
     uint32_t now = satcore::clockSet() ? satcore::nowEpoch() : 0;
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("Satellite        AOS (tra)      Durata     El.max", ddList_.x + 16, ddList_.y + 8);
+    canvas.drawString(T("Satellite        AOS (tra)      Durata     El.max", "Satellite        AOS (in)       Duration   El.max"), ddList_.x + 16, ddList_.y + 8);
     int rowsVisible = ddRowsMax_;
     // v2.12: clamp dello scorrimento - cambia se la lista si accorcia/allunga
     // (es. dopo un "Cerca passaggi" o quando un passaggio scade).
@@ -418,7 +418,7 @@ private:
       canvas.drawString(String(s.name), ddList_.x + 24, ry + 8);
       long toAos = (long) p.aos - (long) now;
       canvas.setTextColor(Theme::COL_TEXT);
-      canvas.drawString(inProgress ? "IN CORSO" : fmtDur(toAos), ddList_.x + 260, ry + 8);
+      canvas.drawString(inProgress ? String(T("IN CORSO", "IN PROGRESS")) : fmtDur(toAos), ddList_.x + 260, ry + 8);
       canvas.drawString(fmtDur((long) p.los - (long) p.aos), ddList_.x + 460, ry + 8);
       canvas.drawString(String(p.maxEl, 0), ddList_.x + 620, ry + 8);
     }
@@ -435,14 +435,14 @@ private:
                           canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("^ Su", ddNavUp_.x + 16, ddNavUp_.y + 10);
+    canvas.drawString(T("^ Su", "^ Up"), ddNavUp_.x + 16, ddNavUp_.y + 10);
     canvas.fillRoundRect(ddNavDn_.x, ddNavDn_.y, ddNavDn_.w, ddNavDn_.h, 6,
                           canDn ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(canDn ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.drawString("Giu v", ddNavDn_.x + 10, ddNavDn_.y + 10);
+    canvas.drawString(T("Giu v", "Down v"), ddNavDn_.x + 10, ddNavDn_.y + 10);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     String counter = passCount_ > 0
-                          ? (String(ddScroll_ + 1) + "-" + String(min(ddScroll_ + rowsVisible, passCount_)) + " di " + String(passCount_))
+                          ? (String(ddScroll_ + 1) + "-" + String(min(ddScroll_ + rowsVisible, passCount_)) + T(" di ", " of ") + String(passCount_))
                           : "";
     canvas.drawString(counter, ddList_.x + ddList_.w / 2 - 60, footY + 10);
   }
@@ -489,7 +489,7 @@ private:
 
   // ---------------- card "Dati satellite" ----------------
   void drawDataCard(M5Canvas &canvas) {
-    int y = UI::card(canvas, dataCard_, "Dati satellite");
+    int y = UI::card(canvas, dataCard_, T("Dati satellite", "Satellite data"));
     const satcore::Sat &s = satcore::sats()[satcore::trkSat()];
     int xi = satcore::trkXpCount() > 0 ? satcore::trkXpIndex(satcore::trkXp() % satcore::trkXpCount()) : -1;
 
@@ -511,16 +511,16 @@ private:
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     if (have) {
       Theme::drawFit(canvas, compass(L.az) + "  " + String((int) L.range) + " km  " + String(L.rangeRate, 2) + " km/s" +
-                             "   sotto: " + String(L.lat, 1) + "," + String(L.lon, 1) + " " + String((int) L.alt) + " km",
+                             T("   sotto: ", "   below: ") + String(L.lat, 1) + "," + String(L.lon, 1) + " " + String((int) L.alt) + " km",
                          dataCard_.x + 16, y, dataCard_.w - 32);
     }
     y += 22;
 
     uint32_t now = satcore::nowEpoch();
     const satcore::Pass &p = satcore::trkPass();
-    String phase = (now < p.aos) ? ("AOS tra " + fmtDur((long) p.aos - (long) now))
-                 : (now <= p.los) ? ("IN CORSO - termina tra " + fmtDur((long) p.los - (long) now))
-                 : "TERMINATO (ricalcolo al prossimo giro)";
+    String phase = (now < p.aos) ? String(String(T("AOS tra ", "AOS in ")) + fmtDur((long) p.aos - (long) now))
+                 : (now <= p.los) ? String(String(T("IN CORSO - termina tra ", "IN PROGRESS - ends in ")) + fmtDur((long) p.los - (long) now))
+                 : String(T("TERMINATO (ricalcolo al prossimo giro)", "ENDED (recalculated next round)"));
     canvas.setTextColor(now >= p.aos && now <= p.los ? Theme::COL_OK : Theme::COL_WARN);
     canvas.drawString(phase + "   el.max " + String(p.maxEl, 0), dataCard_.x + 16, y);
     y += 22;
@@ -534,13 +534,13 @@ private:
                        dataCard_.x + 16, y);
     y += 20;
     canvas.drawString("LOS " + String(h3) + " az " + String((int) p.losAz) + " " + compass(p.losAz) +
-                           "   durata " + String((int) ((p.los - p.aos + 30) / 60)) + " min",
+                           T("   durata ", "   duration ") + String((int) ((p.los - p.aos + 30) / 60)) + " min",
                        dataCard_.x + 16, y);
     y += 22;
 
     float age = satcore::tleAgeDays(satcore::trkSat());
     canvas.setTextColor(age > 7.0f ? Theme::COL_WARN : Theme::COL_TEXT_DIM);
-    canvas.drawString("NORAD " + String(s.norad) + "   TLE di " + String(age, 1) + " giorni",
+    canvas.drawString("NORAD " + String(s.norad) + T("   TLE di ", "   TLE age ") + String(age, 1) + T(" giorni", " days"),
                        dataCard_.x + 16, y);
     y += 22;
 
@@ -578,13 +578,13 @@ private:
         canvas.setTextColor(Theme::COL_TEXT_DIM);
         canvas.drawString("Doppler " + String(dRx / 1000.0, 1) + "/" + String(dTx / 1000.0, 1) + " kHz" +
                                (xp.type == satcore::XP_FM
-                                    ? (xp.tone10 ? ("    tono " + String(xp.tone10 / 10.0, 1) + " Hz") : String("    senza tono"))
+                                    ? (xp.tone10 ? String(String(T("    tono ", "    tone ")) + String(xp.tone10 / 10.0, 1) + " Hz") : String(T("    senza tono", "    no tone")))
                                     : String("")),
                            dataCard_.x + 16, y);
       }
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nessun transponder per questo satellite.", dataCard_.x + 16, y);
+      canvas.drawString(T("Nessun transponder per questo satellite.", "No transponder for this satellite."), dataCard_.x + 16, y);
       lastRxHz_ = lastTxHz_ = 0;
     }
   }
@@ -598,7 +598,7 @@ private:
 
   // ---------------- card "Vista polare" ----------------
   void drawPolarCard(M5Canvas &canvas) {
-    UI::card(canvas, polarCard_, "Vista polare");
+    UI::card(canvas, polarCard_, T("Vista polare", "Polar view"));
     int avail = polarCard_.h - 60;
     int R = (polarCard_.w - 40 < avail ? polarCard_.w - 40 : avail) / 2;
     if (R > 140) R = 140;
@@ -616,7 +616,7 @@ private:
     canvas.drawString("N", cx - 4, cy - R - 16);
     canvas.drawString("E", cx + R + 4, cy - 6);
     canvas.drawString("S", cx - 4, cy + R + 4);
-    canvas.drawString("O", cx - R - 16, cy - 6);
+    canvas.drawString(T("O", "W"), cx - R - 16, cy - 6);
 
     int px = 0, py = 0;
     bool havePt = false;
@@ -664,7 +664,7 @@ private:
 
   // ---------------- card "Rotore" ----------------
   void drawRotorCard(M5Canvas &canvas) {
-    int y = UI::card(canvas, rotorCard_, "Rotore");
+    int y = UI::card(canvas, rotorCard_, T("Rotore", "Rotator"));
     bool needCalib = rotornow::isPaired() && !rotornow::calibrated() && rotornow::trackedSatId() == satcore::trkSat();
 
     if (!rotornow::isPaired()) {
@@ -675,7 +675,7 @@ private:
       // pannello e' nel layout a 3 colonne affiancate (card larga ~1/3
       // schermo) - segnalato dall'utente come "scritte grigie che escono dal
       // contorno dei riquadri". drawFit() la accorcia con ".." se necessario.
-      Theme::drawFit(canvas, "Non agganciato - vai nel pannello Rotore per il pairing, se vuoi puntarlo.",
+      Theme::drawFit(canvas, T("Non agganciato - vai nel pannello Rotore per il pairing, se vuoi puntarlo.", "Not paired - use the Rotator panel to pair it if you want to aim it."),
                       rotorCard_.x + 16, y, rotorCard_.w - 32);
       return;
     }
@@ -683,11 +683,11 @@ private:
     // v1.4x: posizione e stato di collegamento del rotore, sempre visibili quando
     // agganciato (prima si vedeva solo il badge ROT/AUTO nella vista polare, non la
     // posizione vera e propria) - dato gia' disponibile dal heartbeat ESP-NOW.
-    UI::pill(canvas, rotorCard_.x + 16, y, rotornow::isLinked() ? "Collegato" : "Link assente",
+    UI::pill(canvas, rotorCard_.x + 16, y, rotornow::isLinked() ? T("Collegato", "Linked") : T("Link assente", "No link"),
               rotornow::isLinked() ? UI::Pill::OK : UI::Pill::ERR);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Posizione: AZ " + String(rotornow::remoteAz() / 10.0, 1) +
+    canvas.drawString(String(T("Posizione: AZ ", "Position: AZ ")) + String(rotornow::remoteAz() / 10.0, 1) +
                            "  EL " + String(rotornow::remoteEl() / 10.0, 1) + " (servo)",
                        rotorCard_.x + 150, y + 6);
     y += 40;
@@ -695,7 +695,7 @@ private:
     if (needCalib) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Ruota il TREPPIEDE finche' il boom non punta a " + String(calibTargetAz_, 0) + " (bussola).",
+      canvas.drawString(String(T("Ruota il TREPPIEDE finche' il boom non punta a ", "Turn the TRIPOD until the boom points to ")) + String(calibTargetAz_, 0) + T(" (bussola).", " (compass)."),
                          rotorCard_.x + 16, y);
       y += 26;
       // 02/12/2026: controllo generale sovrapposizioni - "Confermato: invia
@@ -708,18 +708,18 @@ private:
       // card fosse davvero troppo stretta, vedi UI::button); nota spostata
       // su una riga propria sotto il bottone invece che di fianco.
       rotCalibConfirm_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 48};
-      UI::button(canvas, rotCalibConfirm_, "Confermato: invia passaggio", UI::Btn::PRIMARY);
+      UI::button(canvas, rotCalibConfirm_, T("Confermato: invia passaggio", "Confirmed: send pass"), UI::Btn::PRIMARY);
       y += 56;
       rotCalibInvert_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 44};
-      UI::button(canvas, rotCalibInvert_, "Inverti azimut", UI::Btn::SECONDARY);
+      UI::button(canvas, rotCalibInvert_, T("Inverti azimut", "Reverse azimuth"), UI::Btn::SECONDARY);
       y += 50;
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(rotornow::azReverse() ? "(ora: invertito)" : "(ora: normale)", rotCalibInvert_.x, y);
+      canvas.drawString(rotornow::azReverse() ? T("(ora: invertito)", "(now: reversed)") : T("(ora: normale)", "(now: normal)"), rotCalibInvert_.x, y);
     } else {
       canvas.setTextColor(Theme::COL_OK);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString(satcore::rotorPassSent() ? "Passaggio inviato al rotore (autonomo)." : "Rotore pronto per questo passaggio.",
+      canvas.drawString(satcore::rotorPassSent() ? T("Passaggio inviato al rotore (autonomo).", "Pass sent to the rotator (autonomous).") : T("Rotore pronto per questo passaggio.", "Rotator ready for this pass."),
                          rotorCard_.x + 16, y);
       y += 30;
       // 02/12/2026: stessa correzione - "Rimanda il passaggio"/"Invia il
@@ -727,10 +727,10 @@ private:
       // (x+216) nella colonna stretta. Impilati invece che affiancati, ognuno
       // a tutta larghezza della card.
       rotSendBtn_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 48};
-      UI::button(canvas, rotSendBtn_, satcore::rotorPassSent() ? "Rimanda il passaggio" : "Invia il passaggio", UI::Btn::PRIMARY);
+      UI::button(canvas, rotSendBtn_, satcore::rotorPassSent() ? T("Rimanda il passaggio", "Resend the pass") : T("Invia il passaggio", "Send the pass"), UI::Btn::PRIMARY);
       y += 56;
       rotRecalBtn_ = {rotorCard_.x + 16, y, rotorCard_.w - 32, 44};
-      UI::button(canvas, rotRecalBtn_, "Scalibra", UI::Btn::WARN);
+      UI::button(canvas, rotRecalBtn_, T("Scalibra", "Uncalibrate"), UI::Btn::WARN);
     }
   }
 
@@ -759,7 +759,7 @@ private:
       // 03/12/2026 fix: stessa correzione della card "Rotore" (vedi sopra) -
       // testo lungo senza limite di larghezza usciva dal riquadro "Radio
       // (Doppler)" in layout a 3 colonne.
-      Theme::drawFit(canvas, "Radio non collegata - vai in Settaggi per il Doppler automatico.",
+      Theme::drawFit(canvas, T("Radio non collegata - vai in Settaggi per il Doppler automatico.", "Radio not connected - go to Settings for automatic Doppler."),
                       dopplerCard_.x + 16, y, dopplerCard_.w - 32);
       return;
     }
@@ -773,14 +773,14 @@ private:
     // tutta larghezza della card, impilati invece che affiancati.
     if (satdop::engState() == satdop::ENG_OFF) {
       dopEngageBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 48};
-      UI::button(canvas, dopEngageBtn_, "Aggancia radio (Doppler)", UI::Btn::PRIMARY);
+      UI::button(canvas, dopEngageBtn_, T("Aggancia radio (Doppler)", "Engage radio (Doppler)"), UI::Btn::PRIMARY);
     } else {
       dopDisengageBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 48};
-      UI::button(canvas, dopDisengageBtn_, "Sgancia radio", UI::Btn::WARN);
+      UI::button(canvas, dopDisengageBtn_, T("Sgancia radio", "Release radio"), UI::Btn::WARN);
       y += 56;
       if (!fm) {
         dopLockBtn_ = {dopplerCard_.x + 16, y, dopplerCard_.w - 32, 44};
-        UI::button(canvas, dopLockBtn_, satdop::linLocked() ? "Bloccato (sblocca)" : "Blocca su RX",
+        UI::button(canvas, dopLockBtn_, satdop::linLocked() ? T("Bloccato (sblocca)", "Locked (unlock)") : T("Blocca su RX", "Lock on RX"),
                    satdop::linLocked() ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
         y += 50;
       } else dopLockBtn_ = {0, 0, 0, 0};
@@ -814,13 +814,13 @@ private:
       // 03/12/2026 fix: stessa correzione della card "Rotore"/"Radio
       // (Doppler)" (vedi sopra) - frase lunga senza limite di larghezza
       // usciva dal riquadro "Log QSO" in layout a 3 colonne.
-      Theme::drawFit(canvas, "Frequenze non disponibili (nessun transponder o Doppler non calcolabile).",
+      Theme::drawFit(canvas, T("Frequenze non disponibili (nessun transponder o Doppler non calcolabile).", "Frequencies not available (no transponder or Doppler not computable)."),
                       logCard_.x + 16, y, logCard_.w - 32);
     }
     y += 30;
     logBtn_ = {logCard_.x + 16, y, logCard_.w - 32 > 220 ? 220 : logCard_.w - 32, 48};
     bool enabled = haveFreq && logPanel_ != nullptr;
-    UI::button(canvas, logBtn_, "Log QSO rapido", enabled ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
+    UI::button(canvas, logBtn_, T("Log QSO rapido", "Quick QSO log"), enabled ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
     if (logPanel_ == nullptr) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       // 03/12/2026 fix: "(Log non collegato)" era disegnata a fianco del
@@ -831,7 +831,7 @@ private:
       // nella card (o nascosta del tutto se non ce n'e' abbastanza).
       int remainingW = logCard_.x + logCard_.w - 16 - (logBtn_.x + logBtn_.w + 16);
       if (remainingW > 20) {
-        Theme::drawFit(canvas, "(Log non collegato)", logBtn_.x + logBtn_.w + 16, y + 16, remainingW);
+        Theme::drawFit(canvas, T("(Log non collegato)", "(Log not linked)"), logBtn_.x + logBtn_.w + 16, y + 16, remainingW);
       }
     }
   }
@@ -865,8 +865,9 @@ private:
 
   static String compass(float az) {
     static const char *const n[8] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
+    static const char *const nEn[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};   // v2.20
     int i = (int) ((az + 22.5f) / 45.0f) & 7;
-    return n[i];
+    return T(n[i], nEn[i]);
   }
 
   // Banda ADIF approssimata dalla frequenza (Hz) - copre le bande usate dai satelliti

@@ -22,7 +22,7 @@ public:
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
     canvas.drawString(note_, 40, 100);
-    canvas.drawString("Tocca la sidebar per tornare alla dashboard.", 40, 140);
+    canvas.drawString(T("Tocca la sidebar per tornare alla dashboard.", "Tap the sidebar to go back to the dashboard."), 40, 140);
   }
 
 private:

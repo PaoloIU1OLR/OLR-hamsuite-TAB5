@@ -24,7 +24,7 @@ public:
   // cosi' da non farci base alcun tentativo di riconnessione con WifiMgr mentre e' cosi'.
   ContestPanel(OlrConfig &cfg, RadioLink **radioSlot = nullptr) : cfg_(cfg), radio_(radioSlot) {}
 
-  const char *name() const override { return "Calendario Contest"; }
+  const char *name() const override { return T("Calendario Contest", "Contest Calendar"); }
 
   void onEnter() override {
     if (!loaded_) { cstcore::load(); cstcore::buildView(); loaded_ = true; }
@@ -35,7 +35,7 @@ public:
     canvas.fillScreen(Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Calendario Contest", 20, 20);
+    canvas.drawString(T("Calendario Contest", "Contest Calendar"), 20, 20);
 
     // Angolo in alto a sinistra: "Aggiorna" nella lista, "< Lista" nel dettaglio - stesso
     // posto, un bottone solo alla volta (vedi anche onTouch()).
@@ -43,11 +43,11 @@ public:
       canvas.fillRoundRect(btnRefreshX_, btnRefreshY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
       canvas.setTextColor(Theme::COL_BG);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString("Aggiorna", btnRefreshX_ + 20, btnRefreshY_ + 12);
+      canvas.drawString(T("Aggiorna", "Update"), btnRefreshX_ + 20, btnRefreshY_ + 12);
 
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      String src = cstcore::useStatic() ? "Elenco tipico (nessun aggiornamento scaricato)" : statusAge();
+      String src = cstcore::useStatic() ? String(T("Elenco tipico (nessun aggiornamento scaricato)", "Typical list (no update downloaded)")) : statusAge();
       canvas.drawString(src, btnRefreshX_ + btnW_ + 20, btnRefreshY_ + 16);
     }
 
@@ -104,6 +104,17 @@ private:
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) { return x >= bx && x < bx + bw && y >= by && y < by + bh; }
 
+  // v2.20: date "tipiche" della tabella fissa (es. "mag (1o wknd)") in inglese ("May (1st wknd)").
+  static String dateTxt(const char *d) {
+    String s(d);
+    if (!I18n::en()) return s;
+    static const char *const it[12] = {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"};
+    static const char *const en[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    for (int i = 0; i < 12; i++) if (s.startsWith(it[i])) { s = String(en[i]) + s.substring(3); break; }
+    s.replace("(1o ", "(1st "); s.replace("(2o ", "(2nd "); s.replace("(3o ", "(3rd "); s.replace("(ult. ", "(last ");
+    return s;
+  }
+
   String statusAge() {
     char buf[32];
     cstcore::ageText(buf, sizeof(buf));
@@ -116,7 +127,8 @@ private:
     time_t ts = (time_t) startMin * 60UL;
     struct tm t;
     gmtime_r(&ts, &t);
-    snprintf(out, n, "%s %02d %s %04d, %02d:%02dZ", CST_WD[t.tm_wday], t.tm_mday, CST_MON[t.tm_mon],
+    static const char *const wdEn[7] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};   // v2.20
+    snprintf(out, n, "%s %02d %s %04d, %02d:%02dZ", T(CST_WD[t.tm_wday], wdEn[t.tm_wday]), t.tm_mday, CST_MON[t.tm_mon],
              t.tm_year + 1900, t.tm_hour, t.tm_min);
   }
 
@@ -129,7 +141,7 @@ private:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Nome                                   Modo   Quando (UTC)", 20, listY_ - 26);
+    canvas.drawString(T("Nome                                   Modo   Quando (UTC)", "Name                                   Mode   When (UTC)"), 20, listY_ - 26);
 
     int n = cstcore::count();
     int y = listY_;
@@ -140,9 +152,9 @@ private:
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.setTextSize(Theme::TXT_BODY);
       if (cstcore::useStatic()) {
-        int tn; const cstcore::ContestEntry *T = cstcore::staticTable(tn);
-        const cstcore::ContestEntry &e = T[idx];
-        Theme::drawFit(canvas, String(e.name) + "  [" + e.mode + "]  " + e.date, 32, y + 8, rowW_ - 24);
+        int tn; const cstcore::ContestEntry *tbl = cstcore::staticTable(tn);   // v2.20: era "T"
+        const cstcore::ContestEntry &e = tbl[idx];
+        Theme::drawFit(canvas, String(e.name) + "  [" + e.mode + "]  " + dateTxt(e.date), 32, y + 8, rowW_ - 24);
       } else {
         const ContestEv &e = cstcore::cev()[cstcore::cevView()[idx]];
         char when[40]; fmtWhen(e.start, e.end, when, sizeof(when));
@@ -152,24 +164,24 @@ private:
     }
     if (n == 0) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nessun contest nei prossimi giorni.", 32, listY_ + 10);
+      canvas.drawString(T("Nessun contest nei prossimi giorni.", "No contests in the coming days."), 32, listY_ + 10);
     }
     canvas.fillRoundRect(navUpX_, navUpY_, navBtnW_, navBtnH_, 6,
                           scrollTop_ > 0 ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(scrollTop_ > 0 ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("^ Su", navUpX_ + 16, navUpY_ + 10);
+    canvas.drawString(T("^ Su", "^ Up"), navUpX_ + 16, navUpY_ + 10);
     canvas.fillRoundRect(navDnX_, navDnY_, navBtnW_, navBtnH_, 6,
                           scrollTop_ + visibleRows_ < n ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(scrollTop_ + visibleRows_ < n ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.drawString("Giu v", navDnX_ + 10, navDnY_ + 10);
+    canvas.drawString(T("Giu v", "Down v"), navDnX_ + 10, navDnY_ + 10);
   }
 
   void drawDetail(M5Canvas &canvas) {
     canvas.fillRoundRect(backX_, backY_, backW_, backH_, 8, Theme::COL_ACCENT_DIM);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("< Lista", backX_ + 10, backY_ + 12);
+    canvas.drawString(T("< Lista", "< List"), backX_ + 10, backY_ + 12);
 
     int y = 130;
     int n = cstcore::count();
@@ -187,30 +199,30 @@ private:
     };
 
     if (cstcore::useStatic()) {
-      int tn; const cstcore::ContestEntry *T = cstcore::staticTable(tn);
-      const cstcore::ContestEntry &e = T[idx];
+      int tn; const cstcore::ContestEntry *tbl = cstcore::staticTable(tn);   // v2.20: era "T"
+      const cstcore::ContestEntry &e = tbl[idx];
       canvas.setTextColor(Theme::COL_ACCENT);
       canvas.setTextSize(Theme::TXT_TITLE);
       canvas.drawString(e.name, 40, y); y += 60;
-      row("Modo", e.mode);
-      row("Bande", e.bands);
-      row("Scambio", e.exchange);
-      row("Quando", e.date);
+      row(T("Modo", "Mode"), e.mode);
+      row(T("Bande", "Bands"), e.bands);
+      row(T("Scambio", "Exchange"), e.exchange);
+      row(T("Quando", "When"), dateTxt(e.date));
       row("Link", e.url);
     } else {
       const ContestEv &e = cstcore::cev()[cstcore::cevView()[idx]];
       canvas.setTextColor(Theme::COL_ACCENT);
       canvas.setTextSize(Theme::TXT_TITLE);
       canvas.drawString(e.name, 40, y); y += 60;
-      row("Modo (dedotto)", e.mode);
+      row(T("Modo (dedotto)", "Mode (deduced)"), e.mode);
       char when[40]; fmtWhen(e.start, e.end, when, sizeof(when));
-      row("Inizio", when);
+      row(T("Inizio", "Start"), when);
       char when2[40]; fmtWhen(e.end, e.end, when2, sizeof(when2));
-      row("Fine", when2);
-      row("Orario", e.local ? "locale del contest" : "UTC");
-      row("Periodico", e.weekly ? "si (settimanale)" : "no");
-      if (e.ref[0]) row("Rif. WA7BNM", e.ref);
-      row("Fonte", "contestcalendar.com (feed RSS)");
+      row(T("Fine", "End"), when2);
+      row(T("Orario", "Time"), e.local ? T("locale del contest", "contest local time") : "UTC");
+      row(T("Periodico", "Recurring"), e.weekly ? T("si (settimanale)", "yes (weekly)") : "no");
+      if (e.ref[0]) row(T("Rif. WA7BNM", "WA7BNM ref."), e.ref);
+      row(T("Fonte", "Source"), "contestcalendar.com (feed RSS)");
     }
   }
 };

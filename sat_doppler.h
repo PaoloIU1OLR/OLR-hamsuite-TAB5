@@ -72,7 +72,7 @@ inline void linModes(const satcore::Xpdr &x, uint8_t &rxM, uint8_t &txM) {
 inline bool engageStart(Icom705Link &radio, int xi) {
     if (engState() != ENG_OFF || xi < 0 || !radio.isConnected()) return false;
     double k;
-    if (!satcore::trkDopK(k)) { msg() = "Nessun satellite in vista: Doppler non disponibile"; return false; }
+    if (!satcore::trkDopK(k)) { msg() = T("Nessun satellite in vista: Doppler non disponibile", "No satellite in view: Doppler not available"); return false; }
     engagedXi() = xi;
     const satcore::Xpdr &x = satcore::xps()[xi];
     if (x.type != satcore::XP_FM) { trkDnSat() = (x.dnLo + x.dnHi) / 2.0; linLocked() = false; }
@@ -95,7 +95,7 @@ inline bool engageStart(Icom705Link &radio, int xi) {
     radio.setSplitMode(0x01);                            // split acceso
     engState() = ENG_ON;
     dopLastMs() = 0;
-    msg() = "Radio agganciata al passaggio";
+    msg() = T("Radio agganciata al passaggio", "Radio engaged on the pass");
     return true;
 }
 
@@ -106,13 +106,13 @@ inline void disengage(Icom705Link & /*radio*/) {
     if (engState() == ENG_OFF) return;
     engState() = ENG_OFF;
     engagedXi() = -1;
-    msg() = "Sganciato dal passaggio";
+    msg() = T("Sganciato dal passaggio", "Released from the pass");
 }
 
 // Da richiamare spesso dal tick() del pannello Satelliti.
 inline void step(Icom705Link &radio) {
     if (engState() != ENG_ON) return;
-    if (!radio.isConnected()) { engState() = ENG_OFF; engagedXi() = -1; msg() = "Radio persa: aggancio interrotto"; return; }
+    if (!radio.isConnected()) { engState() = ENG_OFF; engagedXi() = -1; msg() = T("Radio persa: aggancio interrotto", "Radio lost: engagement stopped"); return; }
     if (millis() - dopLastMs() < 250) return;   // 4 volte al secondo, come l'originale
     dopLastMs() = millis();
     int xi = engagedXi();

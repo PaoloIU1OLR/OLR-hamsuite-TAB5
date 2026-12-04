@@ -31,7 +31,7 @@ public:
   SpectrumQmxPanel(QmxLink *qmx, ClusterPanel *cluster = nullptr)
     : qmx_(qmx), cluster_(cluster) {}
 
-  const char *name() const override { return "Spettro QMX"; }
+  const char *name() const override { return T("Spettro QMX", "QMX Spectrum"); }
 
   void onEnter() override {
     if (!waterfall_.getBuffer()) {
@@ -61,18 +61,18 @@ public:
     canvas.setTextSize(Theme::TXT_SMALL);
     if (!connected) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Radio QMX/RedCorner non collegata (vai in Settaggi).", 20, 72);
+      canvas.drawString(T("Radio QMX/RedCorner non collegata (vai in Settaggi).", "QMX/RedCorner not connected (go to Settings)."), 20, 72);
       return;
     }
     if (!qmx_->iqAvailable()) {
       canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("Nessuna interfaccia audio I/Q trovata su questo dispositivo USB", 20, 72);
-      canvas.drawString("(probabile RedCorner/uSDX+ senza scheda audio - solo la QMX/QMX+ ce l'ha).", 20, 92);
+      canvas.drawString(T("Nessuna interfaccia audio I/Q trovata su questo dispositivo USB", "No I/Q audio interface found on this USB device"), 20, 72);
+      canvas.drawString(T("(probabile RedCorner/uSDX+ senza scheda audio - solo la QMX/QMX+ ce l'ha).", "(probably a RedCorner/uSDX+ without sound card - only QMX/QMX+ has one)."), 20, 92);
       return;
     }
     if (!iqOn_) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("I/Q spento - tocca \"Accendi I/Q\" per avviarlo.", 20, 72);
+      canvas.drawString(T("I/Q spento - tocca \"Accendi I/Q\" per avviarlo.", "I/Q off - tap \"I/Q ON\" to start it."), 20, 72);
       return;
     }
 
@@ -95,10 +95,10 @@ public:
 
     if (g_rawLen_ == 0) {
       canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("I/Q acceso ma nessun blocco ancora elaborato (normale nei primi secondi).", 20, canvas.height() - 24);
+      canvas.drawString(T("I/Q acceso ma nessun blocco ancora elaborato (normale nei primi secondi).", "I/Q on but no block processed yet (normal in the first seconds)."), 20, canvas.height() - 24);
     } else if (!qmx_->iqConfirmed()) {
       canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("Riscontro \"Q9n;\" non ancora visto - la radio potrebbe non aver accettato il comando.", 20, canvas.height() - 24);
+      canvas.drawString(T("Riscontro \"Q9n;\" non ancora visto - la radio potrebbe non aver accettato il comando.", "No \"Q9n;\" reply seen yet - the radio may not have accepted the command."), 20, canvas.height() - 24);
     }
   }
 
@@ -141,7 +141,7 @@ private:
     canvas.fillRoundRect(toggleX_, toggleY_, toggleW_, toggleH_, 8, col);
     canvas.setTextColor(connected ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(iqOn_ ? "Spegni I/Q" : "Accendi I/Q", toggleX_ + 14, toggleY_ + 12);
+    canvas.drawString(iqOn_ ? T("Spegni I/Q", "I/Q OFF") : T("Accendi I/Q", "I/Q ON"), toggleX_ + 14, toggleY_ + 12);
   }
 
   // Legge l'ultimo blocco FFT pronto (se nuovo) e aggiorna il buffer locale
@@ -213,7 +213,7 @@ private:
     double lo, hi;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    if (!currentSpan(lo, hi)) { canvas.drawString("(in attesa della radio...)", x, y); return; }
+    if (!currentSpan(lo, hi)) { canvas.drawString(T("(in attesa della radio...)", "(waiting for the radio...)"), x, y); return; }
     canvas.drawString(String(lo / 1e6, 4) + " MHz", x, y);
     String hiS = String(hi / 1e6, 4) + " MHz";
     canvas.drawRightString(hiS, x + w, y);   // v1.90: allineato a destra dal font reale (prima stima fissa 7 px/carattere)

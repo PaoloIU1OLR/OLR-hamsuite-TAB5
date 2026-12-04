@@ -143,7 +143,7 @@ public:
     drawTab(canvas, 0, "Trainer", tabTrainerX_);
     drawTab(canvas, 1, "Assist", tabAssistX_);
     drawTab(canvas, 2, "TX (paddle)", tabTxX_);
-    drawTab(canvas, 3, "Impostazioni", tabSettingsX_);
+    drawTab(canvas, 3, T("Impostazioni", "Settings"), tabSettingsX_);
 
     // v2.1x: il tasto fisico del paddle va letto ad ogni frame mentre la
     // scheda TX e' a schermo, non solo sul tocco - vedi keyerTick(). Se si
@@ -838,11 +838,11 @@ private:
 
   const char *modeLabel() const {
     switch (mode_) {
-      case CwMode::Standard:  return "Modo: Caratteri";
-      case CwMode::Groups5:   return "Modo: Gruppi-5";
-      case CwMode::Callsigns: return "Modo: Nominativi";
+      case CwMode::Standard:  return T("Modo: Caratteri", "Mode: Characters");
+      case CwMode::Groups5:   return T("Modo: Gruppi-5", "Mode: 5-groups");
+      case CwMode::Callsigns: return T("Modo: Nominativi", "Mode: Callsigns");
       case CwMode::Koch:
-      default:                return "Modo: Koch";
+      default:                return T("Modo: Koch", "Mode: Koch");
     }
   }
 
@@ -882,9 +882,9 @@ private:
     canvas.setTextSize(Theme::TXT_SMALL);
     String info = String(modeLabel());
     if (mode_ == CwMode::Koch)
-      info += "  -  livello: " + String(kochLevel_) + " caratteri (" + String(kKochOrder).substring(0, kochLevel_) + ")";
+      info += T("  -  livello: ", "  -  level: ") + String(kochLevel_) + T(" caratteri (", " characters (") + String(kKochOrder).substring(0, kochLevel_) + ")";
     else if (useCustomChars_ && customChars_.length() > 0)
-      info += "  -  custom attivo: " + customChars_;   // v1.98
+      info += T("  -  custom attivo: ", "  -  custom active: ") + customChars_;   // v1.98
     canvas.drawString(info, 20, 112);   // v2.12: +12px, era troppo aderente al bordo inferiore delle schede (tabY_+tabH_=100)
 
     // v2.1x: seconda riga - stato sessione (durata/OK/ER/velocita'), PORTATO
@@ -893,36 +893,36 @@ private:
     if (sessionActive_) {
       long remain = (long) durationSec_ - (long) ((millis() - sessionStartMs_) / 1000);
       if (remain < 0) remain = 0;
-      info2 = String(remain) + "s rimanenti  -  OK:" + String(sessCorrect_) + "  ER:" + String(sessWrong_) +
+      info2 = String(remain) + T("s rimanenti  -  OK:", "s left  -  OK:") + String(sessCorrect_) + "  ER:" + String(sessWrong_) +
               "  -  " + String(curChar()) + "/" + String(curEff()) + " WPM";
       if (autoSpeed_) info2 += "  (auto)";
     } else {
-      info2 = "Tocca Ascolta per iniziare una sessione di " + String(durationSec_) + "s  -  serie corrette di fila: " + String(streak_);
+      info2 = T("Tocca Ascolta per iniziare una sessione di ", "Tap Listen to start a session of ") + String(durationSec_) + T("s  -  serie corrette di fila: ", "s  -  correct in a row: ") + String(streak_);
     }
     canvas.drawString(info2, 20, 148);   // v2.12: +12px, segue lo spostamento della riga sopra
 
     canvas.fillRoundRect(listenX_, listenY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("Ascolta", listenX_ + 30, listenY_ + 14);
+    canvas.drawString(T("Ascolta", "Listen"), listenX_ + 30, listenY_ + 14);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Cosa hai sentito?", answerX_, answerY_ - 28);
+    canvas.drawString(T("Cosa hai sentito?", "What did you hear?"), answerX_, answerY_ - 28);
     canvas.setTextColor(editing_ ? Theme::COL_ACCENT : Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
-    String shown = editing_ ? (buf_ + "_") : (buf_.length() ? buf_ : "(tocca per scrivere)");
+    String shown = editing_ ? (buf_ + "_") : (buf_.length() ? buf_ : T("(tocca per scrivere)", "(tap to type)"));
     canvas.drawString(shown, answerX_, answerY_ + 8);
 
     canvas.fillRoundRect(checkX_, checkY_, btnW_, btnH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
-    canvas.drawString("Verifica", checkX_ + 24, checkY_ + 14);
+    canvas.drawString(T("Verifica", "Check"), checkX_ + 24, checkY_ + 14);
 
     if (resultShown_) {
       canvas.setTextColor(lastCorrect_ ? Theme::COL_OK : Theme::COL_ERR);
       canvas.setTextSize(Theme::TXT_BODY);
-      String msg = lastCorrect_ ? ("Corretto! Era: " + sequence_)
-                                 : ("Non proprio: era " + sequence_ + ", hai scritto " + buf_);
+      String msg = lastCorrect_ ? (T("Corretto! Era: ", "Correct! It was: ") + sequence_)
+                                 : (T("Non proprio: era ", "Not quite: it was ") + sequence_ + T(", hai scritto ", ", you wrote ") + buf_);
       canvas.drawString(msg, 20, resultY_);
     } else if (!sessionActive_ && (sessCorrect_ > 0 || sessWrong_ > 0)) {
       // v2.1x: riepilogo lasciato a schermo dopo la fine della sessione a
@@ -930,8 +930,8 @@ private:
       // schermata di report della Cardputer, semplificato a una riga.
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString("Sessione terminata: " + String(sessCorrect_) + " corrette, " + String(sessWrong_) +
-                         " errori, velocita' finale " + String(curChar()) + " WPM", 20, resultY_);
+      canvas.drawString(T("Sessione terminata: ", "Session ended: ") + String(sessCorrect_) + T(" corrette, ", " correct, ") + String(sessWrong_) +
+                         T(" errori, velocita' finale ", " errors, final speed ") + String(curChar()) + " WPM", 20, resultY_);
     }
   }
 
@@ -941,7 +941,7 @@ private:
     canvas.fillRoundRect(aStartX_, aRowY_, 160, 44, 8, assistOn_ ? Theme::COL_OK : Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(assistOn_ ? "Ferma" : "Avvia", aStartX_ + 40, aRowY_ + 12);
+    canvas.drawString(assistOn_ ? T("Ferma", "Stop") : T("Avvia", "Start"), aStartX_ + 40, aRowY_ + 12);
 
     cwassist::Source curSrc = cwassist::source();
     bool wifiSrc = (curSrc == cwassist::SRC_WIFI);
@@ -949,19 +949,19 @@ private:
     canvas.fillRoundRect(aSrcX_, aRowY_, aSrcW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT);
-    const char *srcLabel = wifiSrc ? "Sorgente: 705 (WiFi)" : usbSrc ? "Sorgente: 705 (USB)" : "Sorgente: microfono";
+    const char *srcLabel = wifiSrc ? T("Sorgente: 705 (WiFi)", "Source: 705 (WiFi)") : usbSrc ? T("Sorgente: 705 (USB)", "Source: 705 (USB)") : T("Sorgente: microfono", "Source: microphone");
     canvas.drawString(srcLabel, aSrcX_ + 10, aRowY_ + 12);
 
     canvas.fillRoundRect(aToneX_, aRowY_, aToneW_, 44, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
-    const char *toneLabels[3] = {"Tono: fisso", "Tono: vicino", "Tono: auto"};
+    const char *toneLabels[3] = {T("Tono: fisso", "Tone: fixed"), T("Tono: vicino", "Tone: near"), T("Tono: auto", "Tone: auto")};
     canvas.drawString(toneLabels[userToneMode_ % 3], aToneX_ + 10, aRowY_ + 12);
 
     // riga 2: sensibilita', WPM stimato, pulisci
     int y2 = aRowY_ + 56;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Sensibilita'", aSensLabelX_, y2 + 10);   // v2.12: ora sulla riga 2, non piu' sopra (si sovrapponeva al tasto Avvia)
+    canvas.drawString(T("Sensibilita'", "Sensitivity"), aSensLabelX_, y2 + 10);   // v2.12: ora sulla riga 2, non piu' sopra (si sovrapponeva al tasto Avvia)
     canvas.fillRoundRect(aSensMinusX_, y2, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.drawString("-", aSensMinusX_ + 20, y2 + 10);
@@ -974,8 +974,8 @@ private:
     // guardare per capire se il problema e' "non arriva niente" o "arriva
     // ma troppo debole/rumoroso perche' il decoder riconosca un tono".
     String info = "WPM: " + String((int) (decoder_.wpm() + 0.5f)) +
-                  "   Tono: " + String((int) decoder_.toneHz()) + " Hz" +
-                  "   Liv: " + String((int) decoder_.levelDb()) + " dB";
+                  T("   Tono: ", "   Tone: ") + String((int) decoder_.toneHz()) + " Hz" +
+                  T("   Liv: ", "   Lvl: ") + String((int) decoder_.levelDb()) + " dB";
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.drawString(info, aInfoX_, y2 + 10);
 
@@ -987,14 +987,14 @@ private:
     }
     canvas.fillRoundRect(aClearX_, y2, 140, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("Pulisci testo", aClearX_ + 10, y2 + 10);
+    canvas.drawString(T("Pulisci testo", "Clear text"), aClearX_ + 10, y2 + 10);
 
     // stato collegamento (rilevante per le sorgenti 705, WiFi o USB)
     canvas.setTextSize(Theme::TXT_SMALL);
     if (cwassist::demoActive()) {
       canvas.setTextColor(Theme::COL_ACCENT);
-      canvas.drawString("DEMO: CW sintetico 22 WPM, 600 Hz - audio vero escluso   giro schermo max: " +
-                        String(gapMaxShown_) + " ms   persi: " + String(cwassist::diagOverflows()),
+      canvas.drawString(T("DEMO: CW sintetico 22 WPM, 600 Hz - audio vero escluso   giro schermo max: ", "DEMO: synthetic CW 22 WPM, 600 Hz - real audio off   max screen loop: ") +
+                        String(gapMaxShown_) + T(" ms   persi: ", " ms   lost: ") + String(cwassist::diagOverflows()),
                         20, aRowY_ + 112);
     } else if (wifiSrc) {
       bool connected = radio_ && radio_->isConnected();
@@ -1003,16 +1003,16 @@ private:
       // solo "collegata": sessione audio UDP pronta?, pacchetti/s ricevuti,
       // campioni/s a 8 kHz arrivati al decoder (atteso ~8000), pitch letto.
       if (!connected) {
-        canvas.drawString("IC-705 non collegata (vedi Settaggi) - niente audio", 20, aRowY_ + 112);
+        canvas.drawString(T("IC-705 non collegata (vedi Settaggi) - niente audio", "IC-705 not connected (see Settings) - no audio"), 20, aRowY_ + 112);
       } else {
         bool aud = radio_->netAudioReady();
         if (!aud || diagPktRate_ == 0 || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
-        canvas.drawString(String("Audio WiFi: ") + (aud ? "sessione OK" : "sessione NON aperta") +
-                          "   pacchetti/s: " + String(diagPktRate_) +
-                          "   campioni/s: " + String(diagSampleRate_) +
-                          "   pitch radio: " + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
-                          "   modo: " + (radio_->modeCode() < 0 ? String("?") : (radio_->modeIsCw() ? String("CW") : String("non CW"))) +
-                          "   persi: " + String(cwassist::diagOverflows()),
+        canvas.drawString(String("Audio WiFi: ") + (aud ? T("sessione OK", "session OK") : T("sessione NON aperta", "session NOT open")) +
+                          T("   pacchetti/s: ", "   packets/s: ") + String(diagPktRate_) +
+                          T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +
+                          T("   pitch radio: ", "   radio pitch: ") + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
+                          T("   modo: ", "   mode: ") + (radio_->modeCode() < 0 ? String("?") : (radio_->modeIsCw() ? String("CW") : String(T("non CW", "not CW")))) +
+                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()),
                           20, aRowY_ + 112);
       }
     } else if (usbSrc) {
@@ -1020,17 +1020,17 @@ private:
       canvas.setTextColor(connected ? Theme::COL_OK : Theme::COL_WARN);
       if (!connected) {
         canvas.drawString((cfg_.radioMode != 2)
-                              ? "USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia"
-                              : "IC-705 non collegata via USB o audio USB non trovato - niente audio", 20, aRowY_ + 112);
+                              ? T("USB: in Settaggi scegli modo radio 'Cavo USB' e collega la radio, poi Avvia", "USB: in Settings choose radio mode 'USB cable', connect the radio, then Start")
+                              : T("IC-705 non collegata via USB o audio USB non trovato - niente audio", "IC-705 not connected via USB or USB audio not found - no audio"), 20, aRowY_ + 112);
       } else {
         // 03/12/2026: stessa diagnostica del WiFi - se campioni/s resta 0 lo
         // streaming isocrono non consegna nulla (vedi log seriale [usbFindAudio]).
         if (!radio_->usbAudioEnabled() || diagSampleRate_ < 4000) canvas.setTextColor(Theme::COL_WARN);
-        canvas.drawString(String("Audio USB: ") + (radio_->usbAudioEnabled() ? "streaming attivo" : "streaming NON attivo") +
+        canvas.drawString(String("Audio USB: ") + (radio_->usbAudioEnabled() ? T("streaming attivo", "streaming active") : T("streaming NON attivo", "streaming NOT active")) +
                           "   " + String(radio_->usbAudioSampleRateHz()) + " Hz" +
-                          "   campioni/s: " + String(diagSampleRate_) +
-                          "   pitch radio: " + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
-                          "   persi: " + String(cwassist::diagOverflows()),
+                          T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +
+                          T("   pitch radio: ", "   radio pitch: ") + (radio_->cwPitchHz() > 0 ? String(radio_->cwPitchHz()) + " Hz" : String("?")) +
+                          T("   persi: ", "   lost: ") + String(cwassist::diagOverflows()),
                           20, aRowY_ + 112);
       }
     } else {
@@ -1046,7 +1046,7 @@ private:
       canvas.setTextColor(micOk ? Theme::COL_OK : Theme::COL_WARN);
       String micLine;
       if (!micOk) {
-        micLine = "Microfono Tab5 non avviato (M5.Mic.begin() fallito - mic non supportato dal driver?)";
+        micLine = T("Microfono Tab5 non avviato (M5.Mic.begin() fallito - mic non supportato dal driver?)", "Tab5 microphone not started (M5.Mic.begin() failed - mic not supported by driver?)");
       } else {
         uint32_t blocks = cwassist::micDiagBlocks();
         int ch = cwassist::micDiagChannel();
@@ -1054,12 +1054,12 @@ private:
         // auto -> sin -> des), per capire quale porta davvero il CW.
         int cm = cwassist::micChannelMode();
         micLine = "Mic " + String(cwassist::micDiagRateHz()) + " Hz x" + String(cwassist::micDiagMag()) +
-                  "  blocchi: " + String(blocks) +
-                  "  sin: " + String((int) cwassist::micDiagLevelDbL()) + " dB" +
-                  "  des: " + String((int) cwassist::micDiagLevelDbR()) + " dB" +
-                  "  canale [tocca]: " + (cm == 0 ? "auto" : (cm == 1 ? "SIN" : "DES")) +
-                  (ch < 0 ? "" : (ch == 0 ? " (sin)" : " (des)")) +
-                  "  persi: " + String(cwassist::diagOverflows());
+                  T("  blocchi: ", "  blocks: ") + String(blocks) +
+                  T("  sin: ", "  L: ") + String((int) cwassist::micDiagLevelDbL()) + " dB" +
+                  T("  des: ", "  R: ") + String((int) cwassist::micDiagLevelDbR()) + " dB" +
+                  T("  canale [tocca]: ", "  channel [tap]: ") + (cm == 0 ? "auto" : (cm == 1 ? T("SIN", "L") : T("DES", "R"))) +
+                  (ch < 0 ? "" : (ch == 0 ? T(" (sin)", " (L)") : T(" (des)", " (R)"))) +
+                  T("  persi: ", "  lost: ") + String(cwassist::diagOverflows());
         if (blocks == 0) canvas.setTextColor(Theme::COL_WARN); // avviato ma zero blocchi: nessun campione mai arrivato
       }
       canvas.drawString(micLine, 20, aRowY_ + 112);
@@ -1182,7 +1182,7 @@ private:
     canvas.fillRoundRect(aArmX_, aTxY_, aArmW_, aArmH_, 8, armed ? Theme::COL_WARN : Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(armed ? "TX ARMATA" : "Arma TX", aArmX_ + 14, aTxY_ + 12);
+    canvas.drawString(armed ? T("TX ARMATA", "TX ARMED") : T("Arma TX", "Arm TX"), aArmX_ + 14, aTxY_ + 12);
 
     canvas.setTextSize(Theme::TXT_SMALL);
     if (!armed && cwTx_.lastError()[0]) {
@@ -1190,7 +1190,7 @@ private:
       canvas.drawString(cwTx_.lastError(), aArmX_, aTxY_ - 20);
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Trasmissione CW vera (CI-V) - macro o testo libero", aArmX_, aTxY_ - 20);
+      canvas.drawString(T("Trasmissione CW vera (CI-V) - macro o testo libero", "Real CW transmission (CI-V) - macros or free text"), aArmX_, aTxY_ - 20);
     }
 
     canvas.fillRoundRect(aWpmMinusX_, aTxY_, 50, aArmH_, 6, Theme::COL_SIDEBAR_BG);
@@ -1206,16 +1206,16 @@ private:
     canvas.drawString(cwSmart_.dxCall().length() ? cwSmart_.dxCall() : "-", aDxX_ + 50, aTxY_ + 12);
     canvas.fillRoundRect(aDxEditX_, aTxY_, aDxEditW_, aArmH_, 6, dxEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(dxEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
-    canvas.drawString(dxEditing_ ? dxBuf_ + "_" : "Correggi DX", aDxEditX_ + 10, aTxY_ + 12);
+    canvas.drawString(dxEditing_ ? dxBuf_ + "_" : T("Correggi DX", "Edit DX"), aDxEditX_ + 10, aTxY_ + 12);
 
     // v2.1x (02/12/2026): "Proposta" (dal contesto del QSO) e "Alternativa"
     // (scelta a mano dai 5 chip sotto) sempre visibili insieme, ciascuna col
     // proprio testo completo e un pulsante Invia - richiesta esplicita
     // dell'utente, avendo il Tab5 molto piu' spazio del Cardputer.
-    static const char *const macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
+    static const char *const macroNames[6] = {"", "CQ", T("Rispondi DX", "Answer DX"), T("Rapporto", "Report"), T("73 finali", "Final 73"), "QRZ?"};
     int proposed = cwSmart_.proposedMacro();
-    drawMacroBox(canvas, aPropX_, aPropW_, "Proposta", proposed, aPropInviaX_, aPropInviaW_, Theme::COL_OK);
-    drawMacroBox(canvas, aAltX_, aAltW_, "Alternativa", altMacro_, aAltInviaX_, aAltInviaW_, Theme::COL_ACCENT);
+    drawMacroBox(canvas, aPropX_, aPropW_, T("Proposta", "Suggested"), proposed, aPropInviaX_, aPropInviaW_, Theme::COL_OK);
+    drawMacroBox(canvas, aAltX_, aAltW_, T("Alternativa", "Alternative"), altMacro_, aAltInviaX_, aAltInviaW_, Theme::COL_ACCENT);
 
     // 5 chip per scegliere l'Alternativa (la Proposta segue sempre da sola
     // il contesto del QSO, non si tocca qui).
@@ -1233,20 +1233,20 @@ private:
     canvas.fillRoundRect(aFreeX_, aFreeY_, aFreeW_, aFreeH_, 6, txFreeEditing_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(txFreeEditing_ ? Theme::COL_BG : Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String shown = txFreeBuf_.length() ? txFreeBuf_ : "Testo libero...";
+    String shown = txFreeBuf_.length() ? txFreeBuf_ : T("Testo libero...", "Free text...");
     canvas.drawString(txFreeEditing_ ? txFreeBuf_ + "_" : shown, aFreeX_ + 10, aFreeY_ + 16);
     canvas.fillRoundRect(aFreeSendX_, aFreeY_, aFreeSendW_, aFreeH_, 6, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
-    canvas.drawString("Invia", aFreeSendX_ + 50, aFreeY_ + 16);
+    canvas.drawString(T("Invia", "Send"), aFreeSendX_ + 50, aFreeY_ + 16);
     canvas.fillRoundRect(aFreeClearX_, aFreeY_, aFreeClearW_, aFreeH_, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("Cancella", aFreeClearX_ + 30, aFreeY_ + 16);
+    canvas.drawString(T("Cancella", "Clear"), aFreeClearX_ + 30, aFreeY_ + 16);
 
     if (cwTx_.busy() || cwTx_.queuedChars()) {
       // v2.1x: sotto la riga del testo libero (non a fianco) per restare
       // dentro lo schermo anche con la barra laterale espansa.
       canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("In trasmissione... (" + String((int) cwTx_.queuedChars()) + " caratteri in coda)",
+      canvas.drawString(T("In trasmissione... (", "Transmitting... (") + String((int) cwTx_.queuedChars()) + T(" caratteri in coda)", " characters queued)"),
                          aFreeX_, aFreeY_ + aFreeH_ + 4);
     }
   }
@@ -1256,11 +1256,11 @@ private:
   // pulsante Invia proprio. n==0 (nessuna proposta/alternativa ancora
   // scelta) mostra solo un placeholder, senza pulsante Invia attivo.
   void drawMacroBox(M5Canvas &canvas, int x, int w, const char *title, int n, int inviaX, int inviaW, uint32_t accent) {
-    static const char *const macroNames[6] = {"", "CQ", "Rispondi DX", "Rapporto", "73 finali", "QRZ?"};
+    static const char *const macroNames[6] = {"", "CQ", T("Rispondi DX", "Answer DX"), T("Rapporto", "Report"), T("73 finali", "Final 73"), "QRZ?"};
     canvas.fillRoundRect(x, aPropY_, w, aPropH_, 8, Theme::COL_SIDEBAR_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(String(title) + (n ? (": " + String(n) + " " + macroNames[n]) : " (nessuna)"), x + 10, aPropY_ + 6);
+    canvas.drawString(String(title) + (n ? (": " + String(n) + " " + macroNames[n]) : T(" (nessuna)", " (none)")), x + 10, aPropY_ + 6);
     canvas.setTextSize(Theme::TXT_BODY);
     if (n) {
       String txt; const char *err = "";
@@ -1270,10 +1270,10 @@ private:
       canvas.fillRoundRect(inviaX, aPropY_ + 6, inviaW, 32, 6, accent);
       canvas.setTextColor(Theme::COL_BG);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Invia", inviaX + 26, aPropY_ + 16);
+      canvas.drawString(T("Invia", "Send"), inviaX + 26, aPropY_ + 16);
     } else {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Tocca una delle 5 macro qui sotto", x + 10, aPropY_ + 34);
+      canvas.drawString(T("Tocca una delle 5 macro qui sotto", "Tap one of the 5 macros below"), x + 10, aPropY_ + 34);
     }
   }
 
@@ -1281,7 +1281,7 @@ private:
     switch (m) {
       case 0: return "Keyer: Iambic B";
       case 1: return "Keyer: Iambic A";
-      default: return "Keyer: tasto verticale";
+      default: return T("Keyer: tasto verticale", "Keyer: straight key");
     }
   }
 
@@ -1294,7 +1294,7 @@ private:
   void drawSettings(M5Canvas &canvas) {
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Modo esercizio", modeX_, modeRowY_ - 28);
+    canvas.drawString(T("Modo esercizio", "Exercise mode"), modeX_, modeRowY_ - 28);
     canvas.fillRoundRect(modeX_, modeRowY_, 240, 40, 8, Theme::COL_ACCENT_DIM);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1304,8 +1304,8 @@ private:
     if (mode_ == CwMode::Standard || mode_ == CwMode::Groups5) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Categorie (tocca per attivare/disattivare)", catChip0X_, catRowY_ - 28);
-      const char *catLabels[4] = {"Lettere", "Numeri", "Punteggiat.", "Abbreviaz."};
+      canvas.drawString(T("Categorie (tocca per attivare/disattivare)", "Categories (tap to toggle)"), catChip0X_, catRowY_ - 28);
+      const char *catLabels[4] = {T("Lettere", "Letters"), T("Numeri", "Numbers"), T("Punteggiat.", "Punct."), T("Abbreviaz.", "Abbrev.")};
       int catX[4] = {catChip0X_, catChip1X_, catChip2X_, catChip3X_};
       for (int c = 0; c < 4; c++) {
         canvas.fillRoundRect(catX[c], catRowY_, catChipW_, 40, 8, catEnabled_[c] ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
@@ -1318,7 +1318,7 @@ private:
     // riga velocita': carattere + spaziatura (Farnsworth)
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Vel. carattere", wpmMinusX_, wpmY_ - 28);
+    canvas.drawString(T("Vel. carattere", "Char speed"), wpmMinusX_, wpmY_ - 28);
     canvas.fillRoundRect(wpmMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1331,7 +1331,7 @@ private:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Spaziatura (eff.)", effMinusX_, wpmY_ - 28);
+    canvas.drawString(T("Spaziatura (eff.)", "Spacing (eff.)"), effMinusX_, wpmY_ - 28);
     canvas.fillRoundRect(effMinusX_, wpmY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1358,7 +1358,7 @@ private:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Durata esercizio (s)", durMinusX_, volRowY_ - 28);
+    canvas.drawString(T("Durata esercizio (s)", "Exercise length (s)"), durMinusX_, volRowY_ - 28);
     canvas.fillRoundRect(durMinusX_, volRowY_, 50, 40, 6, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1372,15 +1372,15 @@ private:
     // riga 2: auto-velocita' (sx), modo keyer (centro), inverti paddle (dx)
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Auto-velocita' (+2 WPM ogni 10 corrette, -1 ogni 2 errate)", autoSpdX_, settRow2Y_ - 28);
+    canvas.drawString(T("Auto-velocita' (+2 WPM ogni 10 corrette, -1 ogni 2 errate)", "Auto-speed (+2 WPM every 10 correct, -1 every 2 wrong)"), autoSpdX_, settRow2Y_ - 28);
     canvas.fillRoundRect(autoSpdX_, settRow2Y_, autoSpdW_, 40, 8, autoSpeed_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(autoSpeed_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(autoSpeed_ ? "Auto-vel.: ON" : "Auto-vel.: OFF", autoSpdX_ + 14, settRow2Y_ + 10);
+    canvas.drawString(autoSpeed_ ? T("Auto-vel.: ON", "Auto-spd: ON") : T("Auto-vel.: OFF", "Auto-spd: OFF"), autoSpdX_ + 14, settRow2Y_ + 10);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Paddle (scheda TX, Grove G53/G54)", keyModeX_, settRow2Y_ - 28);
+    canvas.drawString(T("Paddle (scheda TX, Grove G53/G54)", "Paddle (TX tab, Grove G53/G54)"), keyModeX_, settRow2Y_ - 28);
     canvas.fillRoundRect(keyModeX_, settRow2Y_, keyModeW_, 40, 8, Theme::COL_ACCENT_DIM);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1388,13 +1388,13 @@ private:
 
     canvas.fillRoundRect(keySwapX_, settRow2Y_, keySwapW_, 40, 8, keySwap_ ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(keySwap_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.drawString(keySwap_ ? "Paddle: invertito" : "Paddle: normale", keySwapX_ + 10, settRow2Y_ + 10);
+    canvas.drawString(keySwap_ ? T("Paddle: invertito", "Paddle: reversed") : T("Paddle: normale", "Paddle: normal"), keySwapX_ + 10, settRow2Y_ + 10);
 
     // v1.98: riga "Caratteri custom" - mai per Koch (set fisso proprio).
     if (mode_ != CwMode::Koch) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Caratteri custom (se ON, sostituisce le scelte sopra)", customToggleX_, customRowY_ - 28);
+      canvas.drawString(T("Caratteri custom (se ON, sostituisce le scelte sopra)", "Custom characters (if ON, replaces the choices above)"), customToggleX_, customRowY_ - 28);
 
       bool can = customChars_.length() > 0;
       canvas.fillRoundRect(customToggleX_, customRowY_, customToggleW_, 40, 8,
@@ -1405,7 +1405,7 @@ private:
 
       canvas.fillRoundRect(customFieldX_, customRowY_, customFieldW_, 40, 8, Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(customEditing_ ? Theme::COL_ACCENT : (can ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
-      String shownC = customEditing_ ? (customBuf_ + "_") : (can ? customChars_ : "(tocca per digitare, es. KM59)");
+      String shownC = customEditing_ ? (customBuf_ + "_") : (can ? customChars_ : T("(tocca per digitare, es. KM59)", "(tap to type, e.g. KM59)"));
       canvas.drawString(shownC, customFieldX_ + 12, customRowY_ + 10);
     }
 
@@ -1415,7 +1415,7 @@ private:
     // gia' le impostazioni generali (Settaggi -> Parco POTA / Contest).
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Dati per le macro CW (Assist) - segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}",
+    canvas.drawString(T("Dati per le macro CW (Assist) - segnaposto {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}", "Data for CW macros (Assist) - placeholders {NAME}{QTH}{RIG}{ANT}{PWR}{RST}{SOTAREF}"),
                        qsoFieldX_[0], qsoRowY_ - 28);
     for (int f = 0; f < 7; f++) {
       bool ed = (qsoEditField_ == f);
@@ -1423,7 +1423,8 @@ private:
       String val = ref ? *ref : "";
       canvas.fillRoundRect(qsoFieldX_[f], qsoRowY_, qsoFieldW_, 40, 6, ed ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(ed ? Theme::COL_BG : (val.length() ? Theme::COL_TEXT : Theme::COL_TEXT_DIM));
-      String shown = ed ? (qsoBuf_ + "_") : (val.length() ? val : qsoFieldLabel_[f]);
+      static const char *const qsoFieldLabelEn[7] = {"Name", "QTH", "RIG", "ANT", "PWR", "RST", "SOTA ref."};   // v2.20
+      String shown = ed ? (qsoBuf_ + "_") : (val.length() ? val : String(T(qsoFieldLabel_[f], qsoFieldLabelEn[f])));
       canvas.drawString(shown, qsoFieldX_[f] + 8, qsoRowY_ + 10);
     }
   }
@@ -1598,16 +1599,16 @@ private:
     // v2.1x: a y=104 (subito sotto la barra delle schede, tabY_=60/tabH_=40 ->
     // finisce a 100), bug di sovrapposizione con la barra schede gia'
     // corretto in precedenza (v2.08-RTOSexp7).
-    canvas.drawString("Paddle su Grove: G53=punto (dit), G54=linea (dah) - " +
-                       String(keyModeLabel(keyMode_)) + (keySwap_ ? ", invertito" : ""),
+    canvas.drawString(T("Paddle su Grove: G53=punto (dit), G54=linea (dah) - ", "Paddle on Grove: G53=dot (dit), G54=dash (dah) - ") +
+                       String(keyModeLabel(keyMode_)) + (keySwap_ ? T(", invertito", ", reversed") : ""),
                        20, 104);
 
     // ---- selettore modalita' (4 bottoni) - richiesta esplicita dell'utente
     // (01/12/2026): Libera / Eco (nota o serie) / Frase (da inviare col
     // paddle) / QSO simulato.
-    drawTxModeBtn(canvas, txModeFreeX_,   "Libero",    txMode_ == TxMode::Free);
-    drawTxModeBtn(canvas, txModeEchoX_,   "Esercizio", txMode_ == TxMode::Echo);
-    drawTxModeBtn(canvas, txModePhraseX_, "Frase",     txMode_ == TxMode::Phrase);
+    drawTxModeBtn(canvas, txModeFreeX_,   T("Libero", "Free"),    txMode_ == TxMode::Free);
+    drawTxModeBtn(canvas, txModeEchoX_,   T("Esercizio", "Exercise"), txMode_ == TxMode::Echo);
+    drawTxModeBtn(canvas, txModePhraseX_, T("Frase", "Phrase"),     txMode_ == TxMode::Phrase);
     drawTxModeBtn(canvas, txModeQsoX_,    "QSO sim.",  txMode_ == TxMode::Qso);
 
     if (txMode_ != TxMode::Free) {
@@ -1618,15 +1619,15 @@ private:
         canvas.fillRoundRect(txListenX_, txListenY_, txListenW_, txListenH_, 8, Theme::COL_ACCENT_DIM);
         canvas.setTextColor(Theme::COL_ACCENT);
         canvas.setTextSize(Theme::TXT_BODY);
-        canvas.drawString("Riascolta", txListenX_ + 14, txListenY_ + 10);
+        canvas.drawString(T("Riascolta", "Replay"), txListenX_ + 14, txListenY_ + 10);
       }
 
       canvas.fillRoundRect(txSkipX_, txListenY_, txSkipW_, txListenH_, 8, Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      const char *skipLabel = (txMode_ == TxMode::Phrase) ? "Nuova frase"
-                             : (txMode_ == TxMode::Qso)    ? "Salta passo"
-                                                            : "Nuovo bersaglio";
+      const char *skipLabel = (txMode_ == TxMode::Phrase) ? T("Nuova frase", "New phrase")
+                             : (txMode_ == TxMode::Qso)    ? T("Salta passo", "Skip step")
+                                                            : T("Nuovo bersaglio", "New target");
       canvas.drawString(skipLabel, txSkipX_ + 14, txListenY_ + 10);
 
       canvas.setTextSize(Theme::TXT_BODY);
@@ -1634,30 +1635,30 @@ private:
         canvas.setTextColor(txLastCorrect_ ? Theme::COL_OK : Theme::COL_ERR);
         String msg;
         if (txLastCorrect_) {
-          msg = (txMode_ == TxMode::Qso && txQsoJustCompleted_) ? "Corretto - QSO completato!" : "Corretto!";
-          if (txMode_ != TxMode::Qso) msg += "  Era: " + txExpect_;
+          msg = (txMode_ == TxMode::Qso && txQsoJustCompleted_) ? T("Corretto - QSO completato!", "Correct - QSO completed!") : T("Corretto!", "Correct!");
+          if (txMode_ != TxMode::Qso) msg += T("  Era: ", "  It was: ") + txExpect_;
         } else {
-          msg = "Non proprio: attesa \"" + txExpect_ + "\", hai inviato \"" + txLastGot_ + "\"";
+          msg = T("Non proprio: attesa \"", "Not quite: expected \"") + txExpect_ + T("\", hai inviato \"", "\", you sent \"") + txLastGot_ + "\"";
         }
         canvas.drawString(msg, 20, txStatusY_);
       } else if (txWaitingSend_) {
         canvas.setTextColor(Theme::COL_OK);
         String hint = (txMode_ == TxMode::Echo)
-                        ? "Tocca a te - invia col paddle quello che hai sentito, poi Valuta"
-                        : "Invia col paddle: " + txExpect_;
+                        ? T("Tocca a te - invia col paddle quello che hai sentito, poi Valuta", "Your turn - send with the paddle what you heard, then Evaluate")
+                        : T("Invia col paddle: ", "Send with the paddle: ") + txExpect_;
         canvas.drawString(hint, 20, txStatusY_);
       } else {
         canvas.setTextColor(Theme::COL_TEXT_DIM);
-        canvas.drawString("Ascolta...", 20, txStatusY_);
+        canvas.drawString(T("Ascolta...", "Listen..."), 20, txStatusY_);
       }
 
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
       long remain = (long) durationSec_ - (long) ((millis() - txSessionStartMs_) / 1000);
       if (remain < 0) remain = 0;
-      String info2 = String(remain) + "s rimanenti  -  OK:" + String(txSessCorrect_) + "  ER:" + String(txSessWrong_) +
+      String info2 = String(remain) + T("s rimanenti  -  OK:", "s left  -  OK:") + String(txSessCorrect_) + "  ER:" + String(txSessWrong_) +
                      "  -  " + String(curTxChar()) + "/" + String(curTxEff()) + " WPM";
-      if (txMode_ == TxMode::Qso) info2 += "  -  passo " + String(txQsoStep_ + 1) + "/3";
+      if (txMode_ == TxMode::Qso) info2 += T("  -  passo ", "  -  step ") + String(txQsoStep_ + 1) + "/3";
       if (autoSpeed_) info2 += "  (auto)";
       // v2.1x: 34px sotto la riga di stato (prima 26, richiesta esplicita
       // "diamo piu' spazio tra le righe" estesa a tutte le schermate).
@@ -1667,17 +1668,17 @@ private:
     canvas.fillRoundRect(txOnAirX_, txOnAirY_, txOnAirW_, txOnAirH_, 10, keying_ ? Theme::COL_ERR : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(keying_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(keying_ ? "IN TRASMISSIONE" : "fermo", txOnAirX_ + 16, txOnAirY_ + 20);
+    canvas.drawString(keying_ ? T("IN TRASMISSIONE", "TRANSMITTING") : T("fermo", "idle"), txOnAirX_ + 16, txOnAirY_ + 20);
 
     if (txMode_ != TxMode::Free && txWaitingSend_) {
       canvas.fillRoundRect(txEvalX_, txOnAirY_, txEvalW_, txOnAirH_, 10, Theme::COL_ACCENT);
       canvas.setTextColor(Theme::COL_BG);
-      canvas.drawString("Valuta", txEvalX_ + 40, txOnAirY_ + 20);
+      canvas.drawString(T("Valuta", "Evaluate"), txEvalX_ + 40, txOnAirY_ + 20);
     }
 
     canvas.fillRoundRect(txClearX_, txOnAirY_, txClearW_, txOnAirH_, 10, Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(Theme::COL_TEXT);
-    canvas.drawString("Cancella", txClearX_ + 30, txOnAirY_ + 20);
+    canvas.drawString(T("Cancella", "Clear"), txClearX_ + 30, txOnAirY_ + 20);
 
     canvas.setTextColor(Theme::COL_RX);
     canvas.setTextSize(Theme::TXT_BODY);

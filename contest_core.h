@@ -33,7 +33,7 @@ namespace cstcore {
 struct ContestEntry { const char *name, *mode, *bands, *exchange, *date, *url; };
 
 inline const ContestEntry *staticTable(int &n) {
-  static const ContestEntry T[] = {
+  static const ContestEntry kTab[] = {   // v2.20: era "T" (ora nome della funzione di traduzione, i18n.h)
     {"ARRL DX CW",        "CW",   "160-10m", "RST + State/Province",  "feb (3o wknd)",   "arrl.org/arrl-dx"},
     {"ARRL DX SSB",       "SSB",  "160-10m", "RS + State/Province",   "mar (1o wknd)",   "arrl.org/arrl-dx"},
     {"CQ WPX SSB",        "SSB",  "160-10m", "RS + Serial",           "mar (ult. wknd)", "cqwpx.com"},
@@ -54,8 +54,8 @@ inline const ContestEntry *staticTable(int &n) {
     {"Marconi Memorial",  "CW",   "VHF 2m",  "RST + Locator",         "dic (1o wknd)",   "arimilano.it"},
     {"ARRL 10m",          "MIX",  "10m",     "RST + State/Serial",    "dic (2o wknd)",   "arrl.org/10-meter"},
   };
-  n = sizeof(T) / sizeof(T[0]);
-  return T;
+  n = sizeof(kTab) / sizeof(kTab[0]);
+  return kTab;
 }
 
 inline constexpr int MAX_CEV = 30;
@@ -227,11 +227,11 @@ inline int fetch() {
 
 inline void ageText(char *out, size_t n) {
   time_t now = time(nullptr);
-  if (!cevDownloaded() || now < (time_t) cevDownloaded()) { snprintf(out, n, "salvato"); return; }
+  if (!cevDownloaded() || now < (time_t) cevDownloaded()) { snprintf(out, n, "%s", T("salvato", "saved")); return; }
   uint32_t s = (uint32_t) now - cevDownloaded();
-  if (s < 3600) snprintf(out, n, "agg. <1h fa");
-  else if (s < 86400) snprintf(out, n, "agg. %luh fa", (unsigned long) (s / 3600));
-  else snprintf(out, n, "agg. %lug fa", (unsigned long) (s / 86400));
+  if (s < 3600) snprintf(out, n, "%s", T("agg. <1h fa", "upd. <1h ago"));
+  else if (s < 86400) snprintf(out, n, T("agg. %luh fa", "upd. %luh ago"), (unsigned long) (s / 3600));
+  else snprintf(out, n, T("agg. %lug fa", "upd. %lud ago"), (unsigned long) (s / 86400));
 }
 
 // Chiede l'aggiornamento: come i TLE dei satelliti (sat_core.h::updateTleNow), richiede il WiFi
@@ -244,22 +244,22 @@ inline void refresh(const OlrConfig &cfg, bool radioBusy, bool manual) {
   lastTry() = millis() | 1;
   if (WiFi.status() != WL_CONNECTED) {
     WifiMgr::requestReconnect(cfg, radioBusy);
-    if (manual) showStatus("WiFi non connesso - riprovo ad agganciarlo...", Theme::COL_WARN);
+    if (manual) showStatus(T("WiFi non connesso - riprovo ad agganciarlo...", "WiFi not connected - retrying..."), Theme::COL_WARN);
     return;
   }
-  showStatus("Scarico il calendario WA7BNM...", Theme::COL_WARN);
+  showStatus(T("Scarico il calendario WA7BNM...", "Downloading the WA7BNM calendar..."), Theme::COL_WARN);
   int r = fetch();
   if (r > 0) {
     sel() = 0; top() = 0;
     buildView();
     char m[48];
-    snprintf(m, sizeof(m), "Aggiornato: %d contest", r);
+    snprintf(m, sizeof(m), T("Aggiornato: %d contest", "Updated: %d contests"), r);
     showStatus(m, Theme::COL_OK);
   } else if (r == 0) {
-    showStatus("Nessun contest nel feed", Theme::COL_WARN);
+    showStatus(T("Nessun contest nel feed", "No contests in the feed"), Theme::COL_WARN);
   } else {
     char m[48];
-    snprintf(m, sizeof(m), "Errore scarico (%d)", -r);
+    snprintf(m, sizeof(m), T("Errore scarico (%d)", "Download error (%d)"), -r);
     showStatus(m, Theme::COL_ERR);
   }
 }

@@ -18,6 +18,7 @@
 // occhio"): meglio una parola in meno colorata che una colorata per errore,
 // perche' da queste si decide cosa proporre.
 #pragma once
+#include "i18n.h"   // v2.20
 #include <stdint.h>
 #include <string.h>
 #include <ctype.h>
@@ -152,7 +153,7 @@ struct MacroVals {
 };
 // true = ok. false = err spiega cosa manca (serve DX / segnaposto sconosciuto).
 static bool expandMacro(const char* tpl, const MacroVals& v, char* out, int n, const char** err) {
-    static const struct { const char* k; int off; } T[] = {
+    static const struct { const char* k; int off; } kPh[] = {   // v2.20: era "T", ora T() e' la funzione di traduzione (i18n.h)
         {"ME", 0}, {"DX", 1}, {"RST", 2}, {"TAG", 3}, {"GREET", 4}, {"HIS", 5}, {"EXCH", 6}, {"INFO", 7},
         {"NAME", 8}, {"QTH", 9}, {"RIG", 10}, {"ANT", 11}, {"PWR", 12}, {"POTAREF", 13}, {"SOTAREF", 14}, {"SER", 15}};
     const char* val[16] = {v.me, v.dx, v.rst, v.tag, v.greet, v.his, v.exch, v.info, v.name, v.qth, v.rig, v.ant, v.pwr, v.potaRef, v.sotaRef, v.ser};
@@ -166,9 +167,9 @@ static bool expandMacro(const char* tpl, const MacroVals& v, char* out, int n, c
         for (int i = 0; i < L; i++) key[i] = (char)toupper((unsigned char)p[1 + i]);
         key[L] = 0;
         int idx = -1;
-        for (auto& t : T) if (!strcmp(t.k, key)) idx = t.off;
-        if (idx < 0) { if (err) *err = "segnaposto sconosciuto"; return false; }
-        if (idx == 1 && !val[1][0]) { if (err) *err = "serve un DX (vedi 'Correggi DX')"; return false; }
+        for (auto& t : kPh) if (!strcmp(t.k, key)) idx = t.off;
+        if (idx < 0) { if (err) *err = T("segnaposto sconosciuto", "unknown placeholder"); return false; }
+        if (idx == 1 && !val[1][0]) { if (err) *err = T("serve un DX (vedi 'Correggi DX')", "a DX call is needed (see 'Edit DX')"); return false; }
         for (const char* q = val[idx]; *q && k < (int)sizeof(tmp) - 1; q++) tmp[k++] = *q;
         p = e;
     }

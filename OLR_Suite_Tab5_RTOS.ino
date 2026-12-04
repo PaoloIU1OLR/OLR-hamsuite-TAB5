@@ -1,4 +1,11 @@
-// OLR Suite Tab5 - v2.20 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.21 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.21 (04/12/2026): italiano/English COMPLETATO (giri 2 e 3) - tradotti CW (Trainer, Assist,
+// TX paddle, Impostazioni, errori macro), Cluster/POTA-SOTA, Satelliti (bussola N/NE/E/SE/S/SW/W/NW
+// in inglese, messaggi TLE, Doppler) e Radar, Loop (compreso l'accordo automatico), Rotore,
+// Contest (date della tabella fissa in inglese), Spettro QMX, stati/errori QMX e HTTP Loop/Rotore.
+// Fix: tre variabili locali chiamate "T" (cwactx_core.h, contest_core.h, panel_contest.h)
+// avrebbero nascosto la funzione T() di i18n.h - rinominate (kPh/kTab/tbl).
 //
 // v2.20 (04/12/2026): interfaccia ITALIANO / ENGLISH - giro 1 di 3. Nuovo i18n.h con
 // T("italiano","English"); chiave SD LANG=IT/EN (config.lang), letta solo all'avvio.

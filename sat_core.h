@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include "sgp4lite.h"
+#include "i18n.h"   // v2.20
 #include "espnow_loop_rotor.h"   // riusa rotornow:: (gia' portato in v0.60) per mandare il passaggio
 
 namespace satcore {
@@ -824,11 +825,11 @@ inline void tleOnLine(const char *line) {
 // Scarica i TLE per tutti i satelliti con TLE mancante/vecchio e li salva su SD. Sincrona e
 // bloccante (qualche secondo): richiede WiFi gia' connesso. Ritorna un messaggio leggibile.
 inline String updateTleNow() {
-    if (WiFi.status() != WL_CONNECTED) return "WiFi non connesso";
+    if (WiFi.status() != WL_CONNECTED) return T("WiFi non connesso", "WiFi not connected");
     tleRecN() = nSats();
     if (tleRecN() > 0 && sats()[tleRecN() - 1].norad == DEMO_NORAD) tleRecN()--;
     tleRecs() = (TleRec *)calloc(tleRecN() > 0 ? tleRecN() : 1, sizeof(TleRec));
-    if (!tleRecs()) return "Memoria insufficiente";
+    if (!tleRecs()) return T("Memoria insufficiente", "Not enough memory");
     for (int i = 0; i < tleRecN(); i++) tleRecs()[i].norad = sats()[i].norad;
 
     tlePrev()[0] = 0;
@@ -854,7 +855,7 @@ inline String updateTleNow() {
     for (int i = 0; i < tleRecN(); i++) if (tleRecs()[i].found) found++;
     String msg;
     if (found == 0) {
-        msg = "Nessun TLE scaricato (rete?)";
+        msg = T("Nessun TLE scaricato (rete?)", "No TLE downloaded (network?)");
     } else {
         if (!SD.exists(DIR_705)) SD.mkdir(DIR_705);
         File f = SD.open(TLE_TMP, FILE_WRITE);
@@ -868,11 +869,11 @@ inline String updateTleNow() {
             SD.remove(TLE_FILE);
             ok = SD.rename(TLE_TMP, TLE_FILE);
         }
-        if (!ok) msg = "Errore di scrittura su SD";
+        if (!ok) msg = T("Errore di scrittura su SD", "SD write error");
         else {
             loadTle();
-            msg = (found == tleRecN()) ? ("TLE aggiornati: " + String(found) + " satelliti")
-                                        : ("TLE: " + String(found) + " su " + String(tleRecN()) + " (alcuni non trovati)");
+            msg = (found == tleRecN()) ? String(String(T("TLE aggiornati: ", "TLE updated: ")) + String(found) + T(" satelliti", " satellites"))
+                                        : String("TLE: " + String(found) + T(" su ", " of ") + String(tleRecN()) + T(" (alcuni non trovati)", " (some not found)"));
         }
     }
     free(tleRecs()); tleRecs() = nullptr; tleRecN() = 0;

@@ -1,4 +1,6 @@
-# OLR Suite Tab5 — v2.20
+# OLR Suite Tab5 — v2.21
+
+*English version: [README_EN.md](README_EN.md)*
 
 Suite radioamatoriale di **IU1OLR** per **M5Stack Tab5** (ESP32-P4, touch 5"
 1280×720, 32 MB PSRAM, tastiera fisica A164 opzionale). È il porting/redesign
@@ -33,9 +35,9 @@ un task FreeRTOS dedicato, decoder CW in un task proprio. Il vecchio fork
 | **Satelliti** | SGP4/TLE (Celestrak/AMSAT), passaggi in background con **cache su SD**, dati satellite, vista polare, **Doppler** sull'IC-705 (split/VFO/toni), "Log QSO rapido", satellite DEMO; **Radar** con vista cielo e Gantt dei passaggi |
 | **Waterfall** | **IC-705**: scope CI-V stile 705/JTDX con barra radio completa (vedi sotto). **QMX**: panadapter I/Q USB con FFT nostra |
 | **Contest** | Calendario WA7BNM (feed RSS + cache SD) |
-| **Settaggi** | Generale (nominativo, locatore, quota, fuso, luminosità, spegnimento display, credenziali QRZ, parco POTA), WiFi (4 reti di casa), Radio (IC-705 WiFi AP / rete / USB, QMX, RedCorner) |
+| **Settaggi** | Generale (lingua, nominativo, locatore, quota, fuso, luminosità, spegnimento display, credenziali QRZ, parco POTA), Rete (4 reti WiFi di casa, Cluster, backup log), Radio (IC-705 WiFi AP / rete / USB, QMX, RedCorner) |
 
-**Lingua**: italiano o inglese (*Lingua / Language* in Settaggi, vale dal riavvio; al primo avvio senza configurazione la si sceglie subito). Traduzione completa in corso: alcune schermate sono ancora solo in italiano.
+**Lingua**: italiano o inglese (*Lingua / Language* in Settaggi, vale dal riavvio; al primo avvio senza configurazione la si sceglie subito).
 
 Altre comodità: doppio pannello affiancato, sidebar comprimibile, rotazione
 automatica/bloccata, tastiera touch se la A164 non c'è (la A164 viene
@@ -119,6 +121,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.21** (04/12/2026) — Traduzione inglese completata: CW, Cluster, Satelliti, Radar, Loop, Rotore, Contest, QMX.
 - **v2.20** (04/12/2026) — Interfaccia **italiano / English** (giro 1: Settaggi, Home, menu, barra di stato, Log, Waterfall): lingua scelta al primo avvio, poi in Settaggi → *Lingua / Language*.
 - **v2.16** (04/12/2026) — Satellite DEMO con Dati/Vista polare/traccia; memorie Loop tutte visibili.
 - **v2.15** (04/12/2026) — Waterfall: Split, VFO A/B, A=B, altro VFO / TX in split.

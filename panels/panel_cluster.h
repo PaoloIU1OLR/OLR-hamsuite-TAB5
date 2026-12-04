@@ -609,19 +609,19 @@ private:
                           connected ? Theme::COL_OK : Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString(connected ? "Disconnetti" : "Connetti", connBtnX_ + 10, connBtnY_ + 10);
+    canvas.drawString(connected ? T("Disconnetti", "Disconnect") : T("Connetti", "Connect"), connBtnX_ + 10, connBtnY_ + 10);
 
     bool editingHost = (editingField_ == 0);
     canvas.setTextColor(editingHost ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
     String shownHost = editingHost ? (buf_ + "_")
-                                    : (cfg_.clusterHost.length() ? (cfg_.clusterHost + ":" + String(cfg_.clusterPort)) : "(host non impostato - tocca qui)");
+                                    : (cfg_.clusterHost.length() ? (cfg_.clusterHost + ":" + String(cfg_.clusterPort)) : String(T("(host non impostato - tocca qui)", "(host not set - tap here)")));
     canvas.drawString(shownHost, hostFieldX_, hostFieldY_ + 10);
 
     if (radio() && radio()->isConnected()) {
       bool can = selFreqKHz_ > 0;
       canvas.fillRoundRect(qrgBtnX(), qrgBtnY_, qrgBtnW_, qrgBtnH_, 8, can ? Theme::COL_ACCENT : Theme::COL_ACCENT_DIM);
       canvas.setTextColor(can ? Theme::COL_BG : Theme::COL_ACCENT);
-      canvas.drawString("Vai in QRG", qrgBtnX() + 10, qrgBtnY_ + 10);
+      canvas.drawString(T("Vai in QRG", "Go to QRG"), qrgBtnX() + 10, qrgBtnY_ + 10);
     }
   }
 
@@ -632,14 +632,14 @@ private:
       bool sel = ((int) i == bandFilter_);
       canvas.fillRoundRect(bx, filterY_, bandBtnW_ - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
-      canvas.drawString(bandOptions_[i], bx + 8, filterY_ + 8);
+      canvas.drawString(bandOptions_[i] == "Tutte" ? String(T("Tutte", "All")) : bandOptions_[i], bx + 8, filterY_ + 8);   // v2.20: valore interno resta "Tutte"
     }
     for (size_t i = 0; i < modeOptions_.size(); i++) {
       int bx = filterX_ + (int) i * modeBtnW_;
       bool sel = ((int) i == modeFilter_);
       canvas.fillRoundRect(bx, filterY_ + 48, modeBtnW_ - 4, 36, 6, sel ? Theme::COL_ACCENT_DIM : Theme::COL_SIDEBAR_BG);
       canvas.setTextColor(sel ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
-      canvas.drawString(modeOptions_[i], bx + 8, filterY_ + 56);
+      canvas.drawString(modeOptions_[i] == "Tutti" ? String(T("Tutti", "All")) : modeOptions_[i], bx + 8, filterY_ + 56);
     }
     // v2.1x: pulsante "solo POTA/SOTA", stessa riga dei filtri Modo, colore
     // OK (verde, come gli spot POTA in lista) quando attivo per riconoscerlo
@@ -649,7 +649,7 @@ private:
       canvas.fillRoundRect(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36, 6,
                            potaSotaOnly_ ? Theme::COL_OK : (noPotaSota_ ? Theme::COL_WARN : Theme::COL_SIDEBAR_BG));
       canvas.setTextColor(sel ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString(potaSotaOnly_ ? "Solo POTA/SOTA" : (noPotaSota_ ? "No POTA/SOTA" : "Tutti gli spot"), potaBtnX() + 8, filterY_ + 56);
+      canvas.drawString(potaSotaOnly_ ? T("Solo POTA/SOTA", "POTA/SOTA only") : (noPotaSota_ ? "No POTA/SOTA" : T("Tutti gli spot", "All spots")), potaBtnX() + 8, filterY_ + 56);
     }
   }
 
@@ -657,7 +657,7 @@ private:
     auto filtered = filteredSpots();
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Ora   Nominativo   Freq.kHz  Banda  Spotter        Commento", 20, listY_ - 26);
+    canvas.drawString(T("Ora   Nominativo   Freq.kHz  Banda  Spotter        Commento", "Time  Callsign     Freq.kHz  Band   Spotter        Comment"), 20, listY_ - 26);
 
     // v2.12 fix: righe calcolate dall'altezza reale del pannello, riservando
     // 44px in fondo per la barra Su/Giu - prima un tetto fisso (MAX_ROWS=12)
@@ -684,7 +684,7 @@ private:
     }
     if (filtered.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nessuno spot (ancora non connesso, o nessuno spot per questi filtri).", 20, y);
+      canvas.drawString(T("Nessuno spot (ancora non connesso, o nessuno spot per questi filtri).", "No spots (not connected yet, or no spots for these filters)."), 20, y);
     }
 
     // v2.12: barra Su/Giu + contatore, sotto l'ultima riga visibile.
@@ -695,14 +695,14 @@ private:
     canvas.fillRoundRect(navUpX_, navUpY_, navBtnW_, navBtnH_, 6, canUp ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(canUp ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("^ Su", navUpX_ + 12, navUpY_ + 8);
+    canvas.drawString(T("^ Su", "^ Up"), navUpX_ + 12, navUpY_ + 8);
     canvas.fillRoundRect(navDnX_, navDnY_, navBtnW_, navBtnH_, 6, canDn ? Theme::COL_ACCENT : Theme::COL_PANEL_BG);
     canvas.setTextColor(canDn ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-    canvas.drawString("Giu v", navDnX_ + 6, navDnY_ + 8);
+    canvas.drawString(T("Giu v", "Down v"), navDnX_ + 6, navDnY_ + 8);
     if (!filtered.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.drawString(String(clusterScroll_ + 1) + "-" + String(min((int) filtered.size(), clusterScroll_ + visibleRows_)) +
-                             " di " + String((int) filtered.size()),
+                             T(" di ", " of ") + String((int) filtered.size()),
                          navDnX_ + navBtnW_ + 20, navDnY_ + 8);
     }
   }

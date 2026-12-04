@@ -42,7 +42,7 @@ public:
   // dell'interfaccia comune RadioLink (RedCorner/QMX non le hanno).
   LoopPanel(OlrConfig &cfg, Icom705Link &icomRadio) : cfg_(cfg), icomRadio_(icomRadio) {}
 
-  const char *name() const override { return "Loop Magnetica"; }
+  const char *name() const override { return T("Loop Magnetica", "Magnetic Loop"); }
 
   void onEnter() override {
     loophttp::setScreenActive(true);
@@ -52,7 +52,7 @@ public:
   // libero per Cluster/POTA/IC-705 (vedi radioUsesOwnWifi in OLR_Suite_Tab5_RTOS.ino) - niente
   // resta agganciato in sottofondo a una rete che l'utente non sta piu' guardando.
   void onExit() override {
-    if (atState_ != AT_OFF) atAbort("pannello chiuso");   // v2.11: mai lasciare la radio tastata/a potenza ridotta
+    if (atState_ != AT_OFF) atAbort(T("pannello chiuso", "panel closed"));   // v2.11: mai lasciare la radio tastata/a potenza ridotta
     loophttp::setScreenActive(false);
     // 03/12/2026 fix (schermata azzurra con ridisegno dell'interfaccia,
     // segnalata dall'utente "ogni volta che ... esco" dalla Loop): qui
@@ -88,55 +88,55 @@ public:
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: titolo in accento arancio (stile "Smart Desk Display")
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Loop Magnetica", hdr_.x + 16, hdr_.y + 16);
+    canvas.drawString(T("Loop Magnetica", "Magnetic Loop"), hdr_.x + 16, hdr_.y + 16);
     UI::Pill st = linked ? UI::Pill::OK : (connected ? UI::Pill::WARN : (error ? UI::Pill::WARN : UI::Pill::NEUTRAL));
-    String stTxt = linked ? "Collegata" : (connecting ? "Aggancio rete..." :
-                   (connected ? "Agganciata (risposta assente)" : (error ? "Errore: " + loophttp::lastError() : "Non agganciata")));
+    String stTxt = linked ? T("Collegata", "Linked") : (connecting ? T("Aggancio rete...", "Joining network...") :
+                   (connected ? T("Agganciata (risposta assente)", "Joined (no reply)") : (error ? T("Errore: ", "Error: ") + loophttp::lastError() : T("Non agganciata", "Not joined"))));
     UI::pill(canvas, hdr_.x + 300, hdr_.y + 16, stTxt, st);
     UI::button(canvas, pairBtn_,
-               connecting ? "Aggancio..." : ((connected || error) ? "Disconnetti" : "Connetti alla Loop"),
+               connecting ? T("Aggancio...", "Joining...") : ((connected || error) ? T("Disconnetti", "Disconnect") : T("Connetti alla Loop", "Connect to Loop")),
                connecting ? UI::Btn::WARN : UI::Btn::PRIMARY);
 
     // --- Card Posizione ---
-    int cy = UI::card(canvas, posCard_, "Posizione");
+    int cy = UI::card(canvas, posCard_, T("Posizione", "Position"));
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(2.4f);
     canvas.drawString(String(loophttp::remotePos()), posCard_.x + 16, cy);
     canvas.setTextSize(Theme::TXT_SMALL);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("limiti " + String(loophttp::remoteMin()) + " .. " + String(loophttp::remoteMax()),
+    canvas.drawString(T("limiti ", "limits ") + String(loophttp::remoteMin()) + " .. " + String(loophttp::remoteMax()),
                        posCard_.x + 16, cy + 56);
     if (loophttp::remoteMoving()) {
-      UI::pill(canvas, posCard_.x + 16, cy + 92, "IN MOVIMENTO", UI::Pill::WARN);
+      UI::pill(canvas, posCard_.x + 16, cy + 92, T("IN MOVIMENTO", "MOVING"), UI::Pill::WARN);
     } else if (loophttp::remoteUncertain()) {
-      UI::pill(canvas, posCard_.x + 16, cy + 92, "DA RICALIBRARE", UI::Pill::WARN);
+      UI::pill(canvas, posCard_.x + 16, cy + 92, T("DA RICALIBRARE", "NEEDS CALIBRATION"), UI::Pill::WARN);
     }
 
     // --- Card Movimento manuale ---
-    cy = UI::card(canvas, mvCard_, "Movimento manuale");
+    cy = UI::card(canvas, mvCard_, T("Movimento manuale", "Manual movement"));
     const int steps[5] = {1, 10, 50, 200, 1000};
     int step = steps[stepIdx_];
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString("Passo: " + String(step), mvCard_.x + 16, cy + 8);
-    UI::button(canvas, stepBtn_, "cambia", UI::Btn::SECONDARY);
+    canvas.drawString(T("Passo: ", "Step: ") + String(step), mvCard_.x + 16, cy + 8);
+    UI::button(canvas, stepBtn_, T("cambia", "change"), UI::Btn::SECONDARY);
     UI::button(canvas, mvMinus_, "- " + String(step));
     UI::button(canvas, mvPlus_,  "+ " + String(step));
-    UI::button(canvas, zeroBtn_, "Azzera qui", UI::Btn::SECONDARY);
+    UI::button(canvas, zeroBtn_, T("Azzera qui", "Zero here"), UI::Btn::SECONDARY);
     UI::button(canvas, stopBtn_, "STOP", UI::Btn::DANGER);
 
     // --- Card Memorie ---
-    cy = UI::card(canvas, memCard_, "Memorie (freq -> posizione)");
+    cy = UI::card(canvas, memCard_, T("Memorie (freq -> posizione)", "Memories (freq -> position)"));
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Tocca il nome per andare, SALVA per registrare la posizione attuale", memCard_.x + 16, cy);
+    canvas.drawString(T("Tocca il nome per andare, SALVA per registrare la posizione attuale", "Tap a name to go there, SAVE to store the current position"), memCard_.x + 16, cy);
 
     // --- v2.11: Accordo automatico (ROS via CI-V) - riga sotto la spiegazione sopra ---
     {
       bool atRunning = (atState_ != AT_OFF);
       bool canTune = loophttp::isConnected() && icomRadio_.isConnected() &&
                       strcmp(icomRadio_.transportName(), "USB") == 0;
-      UI::button(canvas, atBtn_, atRunning ? "ANNULLA ACCORDO" : "Accorda (ROS)",
+      UI::button(canvas, atBtn_, atRunning ? T("ANNULLA ACCORDO", "CANCEL TUNING") : T("Accorda (ROS)", "Tune (SWR)"),
                  atRunning ? UI::Btn::DANGER : (canTune ? UI::Btn::PRIMARY : UI::Btn::SECONDARY));
 
       // v2.12: riquadro frequenza letta dalla radio via USB, accanto al
@@ -157,10 +157,10 @@ public:
       canvas.setTextSize(Theme::TXT_SMALL);
       String st;
       if (atRunning) st = atStatusMsg_;
-      else if (!loophttp::isConnected()) st = "Serve la Loop agganciata";
-      else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = "Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)";
-      else if (!icomRadio_.isConnected()) st = "IC-705 non collegato";
-      else st = "Pronto - modo FM e potenza bassa impostati e ripristinati in automatico";
+      else if (!loophttp::isConnected()) st = T("Serve la Loop agganciata", "The Loop must be joined");
+      else if (strcmp(icomRadio_.transportName(), "USB") != 0) st = T("Serve l'IC-705 via USB (il Wi-Fi e' impegnato dalla Loop)", "IC-705 via USB required (WiFi is used by the Loop)");
+      else if (!icomRadio_.isConnected()) st = T("IC-705 non collegato", "IC-705 not connected");
+      else st = T("Pronto - modo FM e potenza bassa impostati e ripristinati in automatico", "Ready - FM mode and low power are set and restored automatically");
       canvas.drawString(st, atBtn_.x, atBtn_.y + atBtn_.h + 10);
     }
 
@@ -169,7 +169,7 @@ public:
       String label = (nm[0] ? String(nm) : String("mem") + String(i)) +
                       " (" + String(loophttp::memories()[i].position) + ")";
       UI::button(canvas, memGo_[i], label);
-      UI::button(canvas, memSave_[i], "SALVA", UI::Btn::WARN);
+      UI::button(canvas, memSave_[i], T("SALVA", "SAVE"), UI::Btn::WARN);
     }
   }
 
@@ -208,7 +208,7 @@ public:
     // v2.11: Accordo automatico - avvia/annulla, indipendente dagli altri comandi sotto
     // (serve poterlo annullare anche se per qualche motivo isConnected() diventasse falso).
     if (UI::hit(x, y, atBtn_)) {
-      if (atState_ != AT_OFF) atAbort("annullato dall'utente");
+      if (atState_ != AT_OFF) atAbort(T("annullato dall'utente", "cancelled by user"));
       else atStart();
       return;
     }
@@ -280,7 +280,7 @@ public:
     bool nowConnected = loophttp::isConnected();
     if (nowConnected && !wasConnected) loophttp::refreshNow();
     wasConnected = nowConnected;
-    if (!nowConnected && atState_ != AT_OFF) atAbort("Loop disconnessa");   // v2.11: rete persa a meta' accordo
+    if (!nowConnected && atState_ != AT_OFF) atAbort(T("Loop disconnessa", "Loop disconnected"));   // v2.11: rete persa a meta' accordo
     atTick();                                                               // v2.11
   }
 
@@ -514,13 +514,13 @@ private:
     if (atState_ != AT_OFF) return;
     if (!loophttp::isConnected() || !icomRadio_.isConnected() ||
         strcmp(icomRadio_.transportName(), "USB") != 0) {
-      atStatusMsg_ = "Condizioni non valide: serve Loop agganciata + IC-705 via USB";
+      atStatusMsg_ = T("Condizioni non valide: serve Loop agganciata + IC-705 via USB", "Invalid conditions: Loop joined + IC-705 via USB required");
       return;   // niente da annullare, non e' mai partito (atState_ resta AT_OFF)
     }
     double freqMHz = icomRadio_.frequencyHz() / 1.0e6;
     int32_t coarsePos, span;
     if (!atCoarsePositionFromFreq(freqMHz, coarsePos, span)) {
-      atStatusMsg_ = "Nessuna memoria valida (nomi non interpretabili come frequenza)";
+      atStatusMsg_ = T("Nessuna memoria valida (nomi non interpretabili come frequenza)", "No valid memory (names not readable as frequencies)");
       return;
     }
     atCurPos_ = coarsePos;
@@ -544,7 +544,7 @@ private:
     // tornato AT_OFF: da qui "il motore gira ma non verifica piu' il ROS"
     // segnalato dall'utente dal secondo tentativo in poi.
     atTxStartMs_ = 0;
-    atStatusMsg_ = "Spostamento grezzo in corso...";
+    atStatusMsg_ = T("Spostamento grezzo in corso...", "Coarse positioning...");
     atPhaseMs_ = millis();
     loophttp::sendGoto(coarsePos);
     atState_ = AT_WAIT_COARSE;
@@ -560,7 +560,7 @@ private:
     if (wasKeyed) icomRadio_.setPtt(false);
     if (savedPowerLevel_ >= 0) { icomRadio_.setRfPowerLevel(savedPowerLevel_); savedPowerLevel_ = -1; }
     if (savedModeValid_) { icomRadio_.setModeVfo(true, savedModeCode_, savedModeData_, savedModeFil_); savedModeValid_ = false; }
-    atStatusMsg_ = String("Accordo interrotto: ") + why;
+    atStatusMsg_ = String(T("Accordo interrotto: ", "Tuning aborted: ")) + why;
     atState_ = AT_OFF;
   }
 
@@ -574,15 +574,15 @@ private:
     // Tetto di sicurezza complessivo, SOLO da quando parte la prima tastata
     // (la sola fase che trasmette davvero) - vedi commento in testa al blocco.
     if (atTxStartMs_ != 0 && now - atTxStartMs_ > TUNE_WALL_MS) {
-      atAbort("tempo massimo di accordo superato");
+      atAbort(T("tempo massimo di accordo superato", "maximum tuning time exceeded"));
       return;
     }
 
     switch (atState_) {
       case AT_WAIT_COARSE:
-        if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort("il motore non ha risposto"); return; }
+        if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort(T("il motore non ha risposto", "the motor did not respond")); return; }
         if (!loophttp::remoteMoving()) {
-          atStatusMsg_ = "Lettura modo attuale...";
+          atStatusMsg_ = T("Lettura modo attuale...", "Reading current mode...");
           icomRadio_.requestModeSelRaw();
           atPhaseMs_ = now;
           atState_ = AT_WAIT_SAVE_MODE;
@@ -595,7 +595,7 @@ private:
           savedModeData_ = icomRadio_.lastModeSelData();
           savedModeFil_ = icomRadio_.lastModeSelFil();
           savedModeValid_ = true;
-          atStatusMsg_ = "Imposto FM per una lettura ROS affidabile...";
+          atStatusMsg_ = T("Imposto FM per una lettura ROS affidabile...", "Setting FM for a reliable SWR reading...");
           icomRadio_.setModeVfo(true, 0x05, 0, 1);   // 0x05 = FM, portante costante durante il PTT
           icomRadio_.requestRfPowerLevel();
           atPhaseMs_ = now;
@@ -604,7 +604,7 @@ private:
           // il modo non si legge: non lo tocco (non saprei a cosa tornare dopo) -
           // avviso soltanto che tocca all'utente aver gia' messo FM/RTTY.
           savedModeValid_ = false;
-          atStatusMsg_ = "Modo non letto: verifica tu di essere gia' in FM o RTTY";
+          atStatusMsg_ = T("Modo non letto: verifica tu di essere gia' in FM o RTTY", "Mode not read: make sure you are already in FM or RTTY");
           icomRadio_.requestRfPowerLevel();
           atPhaseMs_ = now;
           atState_ = AT_WAIT_SAVE_POWER;
@@ -614,7 +614,7 @@ private:
       case AT_WAIT_SAVE_POWER:
         if (icomRadio_.rfPowerLevelReady()) {
           savedPowerLevel_ = icomRadio_.lastRfPowerLevel();
-          atStatusMsg_ = "Abbasso la potenza per l'accordo...";
+          atStatusMsg_ = T("Abbasso la potenza per l'accordo...", "Lowering power for tuning...");
           icomRadio_.setRfPowerLevel(TUNE_RF_LEVEL);
           atPhaseMs_ = now;
           atState_ = AT_PROBE_KEY;
@@ -623,13 +623,13 @@ private:
           // sapere il livello originale, quindi NON lo tocco - niente abbassamento
           // di potenza senza poterla ripristinare dopo).
           savedPowerLevel_ = -1;
-          atStatusMsg_ = "Potenza non letta: procedo senza cambiarla (verifica tu che sia bassa)";
+          atStatusMsg_ = T("Potenza non letta: procedo senza cambiarla (verifica tu che sia bassa)", "Power not read: continuing without changing it (make sure it is low)");
           atState_ = AT_PROBE_KEY;
         }
         break;
 
       case AT_PROBE_KEY:
-        atStatusMsg_ = "Lettura ROS #" + String(atProbeCount_ + 1) + "...";
+        atStatusMsg_ = T("Lettura ROS #", "Reading SWR #") + String(atProbeCount_ + 1) + "...";
         icomRadio_.setPtt(true);
         if (atTxStartMs_ == 0) atTxStartMs_ = now;   // v2.11: fa partire il tetto di sicurezza qui
         atPhaseMs_ = now;
@@ -664,12 +664,12 @@ private:
         break;
 
       case AT_STEP_MOVE:
-        if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort("il motore non ha risposto"); return; }
+        if (now - atPhaseMs_ > MOVE_WAIT_MS) { atAbort(T("il motore non ha risposto", "the motor did not respond")); return; }
         if (!loophttp::remoteMoving()) atState_ = AT_PROBE_KEY;
         break;
 
       case AT_GOTO_BEST:
-        atStatusMsg_ = "Torno al miglior punto trovato...";
+        atStatusMsg_ = T("Torno al miglior punto trovato...", "Returning to the best point found...");
         loophttp::sendGoto(atBestPos_);
         atPhaseMs_ = now;
         atState_ = AT_WAIT_GOTO_BEST;
@@ -686,9 +686,9 @@ private:
             savedModeValid_ = false;
           }
           char buf[96];
-          const char *verdict = (atBestSwr_ <= SWR_TARGET_GOOD) ? "ottimo" :
-                                 (atBestSwr_ <= SWR_TARGET_OK) ? "accettabile" : "non accordata";
-          snprintf(buf, sizeof(buf), "Fine accordo (%s): ROS %.2f, posizione %ld", verdict, atBestSwr_, (long) atBestPos_);
+          const char *verdict = (atBestSwr_ <= SWR_TARGET_GOOD) ? T("ottimo", "excellent") :
+                                 (atBestSwr_ <= SWR_TARGET_OK) ? T("accettabile", "acceptable") : T("non accordata", "not tuned");
+          snprintf(buf, sizeof(buf), T("Fine accordo (%s): ROS %.2f, posizione %ld", "Tuning done (%s): SWR %.2f, position %ld"), verdict, atBestSwr_, (long) atBestPos_);
           atStatusMsg_ = buf;
           atPhaseMs_ = now;
           atState_ = AT_DONE_FLASH;

@@ -51,7 +51,7 @@ public:
   RadarPanel(OlrConfig &cfg, SatPanel *satPanel = nullptr, int panelIdxSat = -1)
       : cfg_(cfg), satPanel_(satPanel), panelIdxSat_(panelIdxSat) {}
 
-  const char *name() const override { return "Radar Satelliti"; }
+  const char *name() const override { return T("Radar Satelliti", "Satellite Radar"); }
 
   void onEnter() override {
     // v1.90: stessa preparazione del pannello Satelliti (satelliti/TLE +
@@ -70,7 +70,7 @@ public:
     if (!satcore::qthOk()) {
       canvas.setTextColor(Theme::COL_WARN);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Locatore non impostato o non valido - vai in Settaggi.", hdr_.x + 16, warnY);
+      canvas.drawString(T("Locatore non impostato o non valido - vai in Settaggi.", "Locator missing or invalid - go to Settings."), hdr_.x + 16, warnY);
     } else if (statusMsg_.length()) {
       canvas.setTextColor(statusColor_);
       canvas.setTextSize(Theme::TXT_SMALL);
@@ -86,7 +86,7 @@ public:
     if (UI::hit(x, y, searchBtn_)) { if (!satcore::predRunning()) satcore::predStart(); return; }
     if (UI::hit(x, y, tleBtn_)) {
       statusMsg_ = satcore::updateTleNow();
-      statusColor_ = statusMsg_.startsWith("TLE aggiornati") ? Theme::COL_OK : Theme::COL_ERR;
+      statusColor_ = statusMsg_.startsWith(T("TLE aggiornati", "TLE updated")) ? Theme::COL_OK : Theme::COL_ERR;
       return;
     }
     if (UI::hit(x, y, favBtn_)) { favOnly_ = !favOnly_; cfg_.satFavOnly = favOnly_; configSave(cfg_); return; }   // v2.04
@@ -152,18 +152,18 @@ private:
     UI::card(canvas, hdr_);
     canvas.setTextColor(Theme::COL_TEXT);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Radar Satelliti", hdr_.x + 16, hdr_.y + 16);
-    UI::button(canvas, favBtn_, favOnly_ ? "Solo preferiti: SI" : "Solo preferiti: NO",
+    canvas.drawString(T("Radar Satelliti", "Satellite Radar"), hdr_.x + 16, hdr_.y + 16);
+    UI::button(canvas, favBtn_, favOnly_ ? T("Solo preferiti: SI", "Favorites only: YES") : T("Solo preferiti: NO", "Favorites only: NO"),
                favOnly_ ? UI::Btn::PRIMARY : UI::Btn::SECONDARY);
-    UI::button(canvas, tleBtn_, "Aggiorna TLE", UI::Btn::SECONDARY);
+    UI::button(canvas, tleBtn_, T("Aggiorna TLE", "Update TLE"), UI::Btn::SECONDARY);
     UI::button(canvas, searchBtn_,
-               satcore::predRunning() ? (String("Ricerca ") + satcore::predProgress() + "%") : "Cerca passaggi",
+               satcore::predRunning() ? String(String(T("Ricerca ", "Searching ")) + satcore::predProgress() + "%") : String(T("Cerca passaggi", "Find passes")),
                satcore::predRunning() ? UI::Btn::WARN : UI::Btn::PRIMARY);
   }
 
   // ---------------- card "Vista radar (adesso)": posizione ATTUALE di ogni satellite ----------------
   void drawRadarCard(M5Canvas &canvas) {
-    UI::card(canvas, radarCard_, "Vista radar (adesso)");
+    UI::card(canvas, radarCard_, T("Vista radar (adesso)", "Radar view (now)"));
     int avail = radarCard_.h - 60;
     int R = (radarCard_.w - 40 < avail ? radarCard_.w - 40 : avail) / 2;
     if (R > 220) R = 220;
@@ -181,11 +181,11 @@ private:
     canvas.drawString("N", cx - 4, cy - R - 16);
     canvas.drawString("E", cx + R + 4, cy - 6);
     canvas.drawString("S", cx - 4, cy + R + 4);
-    canvas.drawString("O", cx - R - 16, cy - 6);
+    canvas.drawString(T("O", "W"), cx - R - 16, cy - 6);
 
     if (!satcore::clockSet() || !satcore::qthOk()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Ora/locatore non pronti.", radarCard_.x + 16, cy + R + 24);
+      canvas.drawString(T("Ora/locatore non pronti.", "Time/locator not ready."), radarCard_.x + 16, cy + R + 24);
       return;
     }
 
@@ -208,24 +208,24 @@ private:
     if (visible == 0) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Nessun satellite sopra l'orizzonte adesso.", radarCard_.x + 16, cy + R + 24);
+      canvas.drawString(T("Nessun satellite sopra l'orizzonte adesso.", "No satellites above the horizon now."), radarCard_.x + 16, cy + R + 24);
     }
   }
 
   // ---------------- card "Prossimi passaggi": Gantt nel tempo ----------------
   void drawGanttCard(M5Canvas &canvas) {
-    int y0 = UI::card(canvas, ganttCard_, "Prossimi passaggi");
+    int y0 = UI::card(canvas, ganttCard_, T("Prossimi passaggi", "Upcoming passes"));
     ganttRowCount_ = 0;
 
     canvas.setTextSize(Theme::TXT_SMALL);
     if (!satcore::clockSet()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Orologio non sincronizzato.", ganttCard_.x + 16, y0);
+      canvas.drawString(T("Orologio non sincronizzato.", "Clock not synchronized."), ganttCard_.x + 16, y0);
       return;
     }
     if (passCount_ == 0) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nessun passaggio nelle prossime 24h - tocca \"Cerca passaggi\".",
+      canvas.drawString(T("Nessun passaggio nelle prossime 24h - tocca \"Cerca passaggi\".", "No passes in the next 24h - tap \"Find passes\"."),
                          ganttCard_.x + 16, y0);
       return;
     }
@@ -249,7 +249,7 @@ private:
     }
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString("ora", axisX, y0);
+    canvas.drawString(T("ora", "now"), axisX, y0);
     canvas.drawString(fmtHHMM(now + windowSec / 2), axisX + axisW / 2 - 16, y0);
     canvas.drawString(fmtHHMM(now + windowSec), axisX + axisW - 36, y0);
     int rulerY = y0 + 20;

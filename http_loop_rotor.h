@@ -26,6 +26,7 @@
 // fermo-immagine nel caso raro in cui l'AP non risponda: stesso ordine di grandezza dei delay()
 // gia' tollerati altrove nel progetto (es. wifiBringUp() in espnow_loop_rotor.h).
 #pragma once
+#include "i18n.h"   // v2.20
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -209,11 +210,11 @@ inline void poll() {
   using namespace htrx_detail;
   if (state() == LS_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) { state() = LS_CONNECTED; lastOkMs() = millis(); lastPollMs() = 0; }
-    else if (millis() - connectStartMs() > 9000) { state() = LS_ERROR; lastError() = "rete non trovata/timeout"; }
+    else if (millis() - connectStartMs() > 9000) { state() = LS_ERROR; lastError() = T("rete non trovata/timeout", "network not found/timeout"); }
     return;
   }
   if (state() != LS_CONNECTED) return;
-  if (WiFi.status() != WL_CONNECTED) { state() = LS_ERROR; lastError() = "rete persa"; return; }
+  if (WiFi.status() != WL_CONNECTED) { state() = LS_ERROR; lastError() = T("rete persa", "network lost"); return; }
   if (!screenActive()) return;
   unsigned long now = millis();
   if (now - lastPollMs() < 1000) return;
@@ -334,11 +335,11 @@ inline void poll() {
   using namespace htrx_detail;
   if (state() == LS_CONNECTING) {
     if (WiFi.status() == WL_CONNECTED) { state() = LS_CONNECTED; lastOkMs() = millis(); lastPollMs() = 0; lastPingMs() = millis(); }
-    else if (millis() - connectStartMs() > 9000) { state() = LS_ERROR; lastError() = "rete non trovata/timeout"; }
+    else if (millis() - connectStartMs() > 9000) { state() = LS_ERROR; lastError() = T("rete non trovata/timeout", "network not found/timeout"); }
     return;
   }
   if (state() != LS_CONNECTED) return;
-  if (WiFi.status() != WL_CONNECTED) { state() = LS_ERROR; lastError() = "rete persa"; return; }
+  if (WiFi.status() != WL_CONNECTED) { state() = LS_ERROR; lastError() = T("rete persa", "network lost"); return; }
   if (!screenActive()) return;
   unsigned long now = millis();
   if (!passActive() && now - lastPingMs() >= PING_INTERVAL_MS) {
