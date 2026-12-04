@@ -59,7 +59,7 @@ public:
   SpectrumPanel(Icom705Link *icom, ClusterPanel *cluster = nullptr)
     : icom_(icom), cluster_(cluster) { buildLut(); }
 
-  const char *name() const override { return "Spettro IC-705"; }
+  const char *name() const override { return T("Spettro IC-705", "IC-705 Spectrum"); }
 
   void onEnter() override {
     lastSeq_ = 0;
@@ -102,7 +102,7 @@ public:
     if (!connected) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString("Radio IC-705 non collegata (vai in Settaggi).", M, specR_.y + 20);
+      canvas.drawString(T("Radio IC-705 non collegata (vai in Settaggi).", "IC-705 not connected (go to Settings)."), M, specR_.y + 20);
       return;
     }
 
@@ -110,7 +110,7 @@ public:
       canvas.fillRect(specR_.x, specR_.y, specR_.w, wfR_.y + wfR_.h - specR_.y, Theme::COL_PANEL_BG);
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString("Scope spento - tocca \"Scope ON\" in alto a destra.", specR_.x + 20, specR_.y + 20);
+      canvas.drawString(T("Scope spento - tocca \"Scope ON\" in alto a destra.", "Scope off - tap \"Scope ON\" at the top right."), specR_.x + 20, specR_.y + 20);
     } else {
       ensureWaterfall(wfR_.w, wfR_.h);
       double lo = 0, hi = 0;
@@ -122,11 +122,11 @@ public:
       if (rawLen_ == 0) {
         canvas.setTextColor(Theme::COL_WARN);
         canvas.setTextSize(Theme::TXT_SMALL);
-        canvas.drawString("Scope acceso, in attesa dei dati dalla radio...", specR_.x + 10, specR_.y + 10);
+        canvas.drawString(T("Scope acceso, in attesa dei dati dalla radio...", "Scope on, waiting for data from the radio..."), specR_.x + 10, specR_.y + 10);
       } else if (icom_->scopeOutOfRange()) {
         canvas.setTextColor(Theme::COL_WARN);
         canvas.setTextSize(Theme::TXT_SMALL);
-        canvas.drawString("Scope fuori range (frequenza fuori dalla finestra Fixed)", specR_.x + 10, specR_.y + 10);
+        canvas.drawString(T("Scope fuori range (frequenza fuori dalla finestra Fixed)", "Scope out of range (frequency outside the Fixed window)"), specR_.x + 10, specR_.y + 10);
       }
     }
 
@@ -320,7 +320,7 @@ private:
         case HB_GAIN_LBL: bg = Theme::COL_PANEL_BG; lbl = "Gain " + String(gain_, 2); break;
         case HB_AUTO: bg = autoLevel_ ? Theme::COL_OK_DIM : Theme::COL_PANEL2; lbl = autoLevel_ ? "Auto ON" : "Auto OFF"; break;
         case HB_SPOT: bg = spotViewMode() == 2 ? Theme::COL_PANEL2 : Theme::COL_ACCENT_DIM; lbl = spotViewLabel(); break;
-        case HB_LIST: bg = showList_ ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2; lbl = "Lista"; break;
+        case HB_LIST: bg = showList_ ? Theme::COL_ACCENT_DIM : Theme::COL_PANEL2; lbl = T("Lista", "List"); break;
       }
       c.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
       if (i != HB_GAIN_LBL) c.drawRoundRect(r.x, r.y, r.w, r.h, 8, Theme::COL_BORDER);
@@ -656,7 +656,7 @@ private:
     c.drawRoundRect(r.x, r.y, r.w, r.h, 8, Theme::COL_BORDER);
     c.setTextSize(Theme::TXT_SMALL);
     c.setTextColor(Theme::COL_ACCENT);
-    c.drawString("Spot Cluster", r.x + 8, r.y + 8);
+    c.drawString(T("Spot Cluster", "Cluster spots"), r.x + 8, r.y + 8);
     const std::vector<ClusterSpot> &spots = cluster_->spots();
     const int rowH = 24;
     int y = r.y + 34, shown = 0;
@@ -667,7 +667,7 @@ private:
       Theme::drawFit(c, String(s.freqKHz, 1) + " " + s.call, r.x + 8, y, r.w - 16);
       y += rowH; shown++;
     }
-    if (!shown) { c.setTextColor(Theme::COL_TEXT_DIM); c.drawString("(nessuno spot)", r.x + 8, y); }
+    if (!shown) { c.setTextColor(Theme::COL_TEXT_DIM); c.drawString(T("(nessuno spot)", "(no spots)"), r.x + 8, y); }
   }
 
   // ======================= BARRA RADIO =======================================
@@ -748,15 +748,15 @@ private:
     c.drawString(fs, freqR_.x + (freqR_.w - c.textWidth(fs)) / 2, freqR_.y + (freqR_.h - c.fontHeight()) / 2);
 
     String st = stepHz() >= 1000 ? String(String(stepHz() / 1000) + " kHz") : String(String(stepHz()) + " Hz");
-    drawChip(c, stepR_, "PASSO", st, popup_ == POP_STEP);
+    drawChip(c, stepR_, T("PASSO", "STEP"), st, popup_ == POP_STEP);
 
     if (meterR_.w > 0) drawSMeter(c, meterR_);
 
     // tasti
     int m = icom_->modeCode();
     int fil = icom_->filterCode();
-    drawChip(c, chip_[CH_MODE], "MODO", modeStr(m), popup_ == POP_MODE);
-    drawChip(c, chip_[CH_FIL], "FILTRO", (fil >= 1 && fil <= 3) ? String(String("FIL") + String(fil)) : String("---"), false);
+    drawChip(c, chip_[CH_MODE], T("MODO", "MODE"), modeStr(m), popup_ == POP_MODE);
+    drawChip(c, chip_[CH_FIL], T("FILTRO", "FILTER"), (fil >= 1 && fil <= 3) ? String(String("FIL") + String(fil)) : String("---"), false);
     drawChip(c, chip_[CH_SPAN], "SPAN", spanStr(), popup_ == POP_SPAN);
     int agc = icom_->agcCode();
     drawChip(c, chip_[CH_AGC], "AGC", agc == 1 ? "FAST" : agc == 2 ? "MID" : agc == 3 ? "SLOW" : "---", popup_ == POP_AGC);
@@ -768,9 +768,9 @@ private:
     int sp = icom_->splitOn(), vs = icom_->vfoSel();
     drawChip(c, chip_[CH_SPLIT], "SPLIT", sp < 0 ? "---" : (sp ? "ON" : "OFF"), sp == 1);
     drawChip(c, chip_[CH_VFO], "VFO", vs < 0 ? "A / B" : (vs ? "B" : "A"), false);
-    drawChip(c, chip_[CH_AEQB], "COPIA", "A = B", false);
-    drawChip(c, chip_[CH_VFO2], sp == 1 ? "TX (SPLIT)" : "ALTRO VFO", fmtFreq(icom_->otherFreqHz()), sp == 1);
-    drawChip(c, chip_[CH_PWR], "POTENZA", pw < 0 ? String("---") : String(String((pw * 100 + 127) / 255) + "%"), popup_ == POP_PWR);
+    drawChip(c, chip_[CH_AEQB], T("COPIA", "COPY"), "A = B", false);
+    drawChip(c, chip_[CH_VFO2], sp == 1 ? "TX (SPLIT)" : T("ALTRO VFO", "OTHER VFO"), fmtFreq(icom_->otherFreqHz()), sp == 1);
+    drawChip(c, chip_[CH_PWR], T("POTENZA", "POWER"), pw < 0 ? String("---") : String(String((pw * 100 + 127) / 255) + "%"), popup_ == POP_PWR);
   }
 
   String spanStr() {
@@ -862,9 +862,9 @@ private:
   }
   const char *popupTitle() const {
     switch (popup_) {
-      case POP_MODE: return "Modo"; case POP_SPAN: return "Span scope (modo Center)";
-      case POP_AGC: return "AGC"; case POP_PRE: return "Preamplificatore / Attenuatore";
-      case POP_PWR: return "Potenza RF"; case POP_STEP: return "Passo di sintonia";
+      case POP_MODE: return T("Modo", "Mode"); case POP_SPAN: return T("Span scope (modo Center)", "Scope span (Center mode)");
+      case POP_AGC: return "AGC"; case POP_PRE: return T("Preamplificatore / Attenuatore", "Preamp / Attenuator");
+      case POP_PWR: return T("Potenza RF", "RF power"); case POP_STEP: return T("Passo di sintonia", "Tuning step");
       default: return "";
     }
   }

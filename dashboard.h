@@ -27,6 +27,8 @@
 struct SidebarItem {
   const char *label;
   int panelIndex;
+  const char *labelEn = nullptr;   // v2.20: etichetta inglese (nullptr = uguale all'italiana)
+  const char *text() const { return (I18n::en() && labelEn) ? labelEn : label; }
 };
 
 class Dashboard {
@@ -63,7 +65,7 @@ public:
       int tw = canvas.textWidth(">>");
       canvas.drawString(">>", (sbw - tw) / 2, top + 10);
     } else {
-      canvas.drawString("<< Chiudi menu", 14, top + 10);
+      canvas.drawString(T("<< Chiudi menu", "<< Close menu"), 14, top + 10);
     }
 
     int step = rowStep(count, sh);   // v1.06: passo dinamico, non piu' fisso a 64 -
@@ -85,7 +87,7 @@ public:
       canvas.setTextSize(Theme::TXT_SIDEBAR);   // v1.99: ingrandito (prima TXT_BODY) - c'e'
                                                   // piu' spazio con le etichette accorciate
       if (collapsed_) {
-        String abbr = shortLabel(items[i].label);
+        String abbr = shortLabel(items[i].text());
         int tw = canvas.textWidth(abbr);
         canvas.drawString(abbr, (sbw - tw) / 2, y);
       } else {
@@ -96,7 +98,7 @@ public:
         // badge solo quando serve davvero (isA/isB), troncando con ".." se
         // l'etichetta e' troppo lunga anche cosi'.
         int labelMaxW = (isA || isB) ? (sbw - 24 - 34) : (sbw - 24 - 8);
-        Theme::drawFit(canvas, items[i].label, 24, y, labelMaxW);
+        Theme::drawFit(canvas, items[i].text(), 24, y, labelMaxW);
         if (isA) canvas.drawString("A", sbw - 30, y);
         if (isB) canvas.drawString("B", sbw - 30, y);
       }
@@ -108,11 +110,11 @@ public:
     canvas.fillRect(0, footerTop, sbw, 56, Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    const char *rotLabels[3] = {"Auto (sensore)", "Bloccata: Orizz.", "Bloccata: Vert."};
+    const char *rotLabels[3] = {T("Auto (sensore)", "Auto (sensor)"), T("Bloccata: Orizz.", "Locked: Land."), T("Bloccata: Vert.", "Locked: Portr.")};
     if (collapsed_) {
       canvas.drawString("ROT", 14, footerTop + 20);
     } else {
-      canvas.drawString("Rotazione:", 16, footerTop + 6);
+      canvas.drawString(T("Rotazione:", "Rotation:"), 16, footerTop + 6);
       canvas.setTextColor(Theme::COL_TEXT);
       canvas.drawString(rotLabels[rotationMode % 3], 16, footerTop + 30);
     }
@@ -123,7 +125,7 @@ public:
     if (collapsed_) {
       canvas.drawString(splitMode_ ? "2:ON" : "2:OFF", 10, footerTop + 60 + 18);
     } else {
-      canvas.drawString(splitMode_ ? "Doppio: ON" : "Doppio: OFF", 16, footerTop + 60 + 18);
+      canvas.drawString(splitMode_ ? T("Doppio: ON", "Split: ON") : T("Doppio: OFF", "Split: OFF"), 16, footerTop + 60 + 18);
     }
 
     // --- Widget di stato (dashboard vera e propria, quando home) ---
@@ -138,8 +140,8 @@ public:
       int colW = stacked ? areaW : (areaW - 10) / 2;
       int x1 = sbw + 20, y1 = top + 20;
       int x2 = stacked ? x1 : x1 + colW + 10, y2 = stacked ? y1 + 250 : y1;
-      drawWidget(canvas, x1, y1, colW, 230, "Prossimo satellite", homeSat_, homeSatCount_);
-      drawWidget(canvas, x2, y2, colW, 230, "Ultimi spot Cluster/POTA", homeSpots_, homeSpotCount_);
+      drawWidget(canvas, x1, y1, colW, 230, T("Prossimo satellite", "Next satellite"), homeSat_, homeSatCount_);
+      drawWidget(canvas, x2, y2, colW, 230, T("Ultimi spot Cluster/POTA", "Latest Cluster/POTA spots"), homeSpots_, homeSpotCount_);
     }
   }
 
@@ -234,7 +236,7 @@ private:
     canvas.drawString(title, x + 20, y + 16);
     if (n <= 0) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("(nessun dato)", x + 20, y + 52);
+      canvas.drawString(T("(nessun dato)", "(no data)"), x + 20, y + 52);
       return;
     }
     // prima riga in evidenza, le altre normali

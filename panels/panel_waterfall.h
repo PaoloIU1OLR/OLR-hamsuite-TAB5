@@ -23,11 +23,11 @@ public:
     layout(canvas.width(), canvas.height());
     canvas.fillScreen(Theme::COL_BG);
     UI::header(canvas, {hdr_.x, hdr_.y, hdr_.w, hdr_.h}, "Waterfall",
-               "Scegli la radio per lo spettro/waterfall");
+               T("Scegli la radio per lo spettro/waterfall", "Choose the radio for spectrum/waterfall"));
 
-    drawCard(canvas, card705_, "IC-705", "Scope CI-V via WiFi/USB, con overlay spot Cluster/POTA-SOTA.",
+    drawCard(canvas, card705_, "IC-705", T("Scope CI-V via WiFi/USB, con overlay spot Cluster/POTA-SOTA.", "CI-V scope via WiFi/USB, with Cluster/POTA-SOTA spot overlay."),
               panelIdx705_ >= 0);
-    drawCard(canvas, cardQmx_, "QMX", "Panadapter I/Q via USB (RedCorner compatibile), FFT nostra.",
+    drawCard(canvas, cardQmx_, "QMX", T("Panadapter I/Q via USB (RedCorner compatibile), FFT nostra.", "I/Q panadapter via USB (RedCorner compatible), our own FFT."),
               panelIdxQmx_ >= 0);
   }
 
@@ -65,7 +65,7 @@ private:
     Theme::drawFit(canvas, desc, r.x + 16, y + 4, r.w - 32);
     canvas.setTextColor(enabled ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    canvas.drawString(enabled ? "Tocca per aprire ->" : "(non disponibile)",
+    canvas.drawString(enabled ? T("Tocca per aprire ->", "Tap to open ->") : T("(non disponibile)", "(not available)"),
                        r.x + 16, r.y + r.h - 40);
   }
 };

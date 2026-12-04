@@ -4,6 +4,7 @@
 // schermo alla volta.
 #pragma once
 #include <M5Unified.h>
+#include "i18n.h"   // v2.20: T("italiano","English") disponibile in tutti i pannelli
 
 namespace Theme {
   // Risoluzione nativa Tab5 (MIPI-DSI 5", lato lungo) - usata solo come

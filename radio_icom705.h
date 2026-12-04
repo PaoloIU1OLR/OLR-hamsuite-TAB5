@@ -26,6 +26,7 @@
 //     e' lasciato IDENTICO all'originale perche' gia' testato dall'utente.
 #pragma once
 #include <Arduino.h>
+#include "i18n.h"   // v2.20
 #include <WiFi.h>
 #include <lwip/sockets.h>
 #include <esp_random.h>
@@ -1312,40 +1313,40 @@ static double scopeF1Hz() { return g_scopeF1Hz; }
 static double scopeF2Hz() { return g_scopeF2Hz; }
 static bool scopeOutOfRange() { return g_scopeOutOfRange; }
 
-static const char* stateText(int st) {
+static const char* stateText(int st) {   // v2.20: IT/EN (i18n.h)
     switch (st) {
-    case ST_IDLE: return "Non collegato";
-    case ST_WIFI: return g_cfg.mode == MODE_USB ? "Avvio USB..." : "Collegamento WiFi...";
-    case ST_HANDSHAKE: return g_cfg.mode == MODE_USB ? "Cerco la radio USB..." : "Contatto la radio...";
+    case ST_IDLE: return T("Non collegato", "Not connected");
+    case ST_WIFI: return g_cfg.mode == MODE_USB ? T("Avvio USB...", "Starting USB...") : T("Collegamento WiFi...", "Connecting WiFi...");
+    case ST_HANDSHAKE: return g_cfg.mode == MODE_USB ? T("Cerco la radio USB...", "Looking for USB radio...") : T("Contatto la radio...", "Contacting radio...");
     case ST_LOGIN: return "Login...";
-    case ST_AUTH: return "Autorizzazione...";
-    case ST_OPEN: return "Apertura CI-V...";
-    case ST_CIV: return "Avvio CI-V...";
-    case ST_READY: return "COLLEGATO";
-    default: return "ERRORE";
+    case ST_AUTH: return T("Autorizzazione...", "Authorizing...");
+    case ST_OPEN: return T("Apertura CI-V...", "Opening CI-V...");
+    case ST_CIV: return T("Avvio CI-V...", "Starting CI-V...");
+    case ST_READY: return T("COLLEGATO", "CONNECTED");
+    default: return T("ERRORE", "ERROR");
     }
 }
 
-static const char* errText(int e) {
+static const char* errText(int e) {   // v2.20: IT/EN (i18n.h)
     switch (e) {
-    case E_NO_SSID: return "Manca il nome della rete del 705";
-    case E_WIFI: return "Rete WiFi del 705 non raggiunta";
-    case E_NO_IP: return "Indirizzo IP della radio mancante";
-    case E_SOCKET: return "Errore interno di rete";
-    case E_NO_REPLY: return "La radio non risponde (Remote ON?)";
-    case E_LOGIN_TO: return "Login senza risposta";
-    case E_BAD_AUTH: return "Utente o password errati";
-    case E_BUSY: return "Radio occupata da un altro programma";
-    case E_AUTH_TO: return "Autorizzazione senza risposta";
-    case E_OPEN_TO: return "La radio non apre il CI-V";
-    case E_CIV_HS: return "Canale CI-V non risponde";
-    case E_LOST: return "Collegamento perso";
-    case E_USB: return "USB non disponibile";
-    case E_USB_INSTALL: return "USB host non avviato";
-    case E_USB_NODEV: return "Radio USB non trovata";
-    case E_USB_NOTCDC: return "Dispositivo USB non riconosciuto";
-    case E_USB_SETUP: return "Porta CI-V USB non aperta";
-    case E_NO_USER: return "Manca l'utente della radio";
+    case E_NO_SSID: return T("Manca il nome della rete del 705", "705 network name missing");
+    case E_WIFI: return T("Rete WiFi del 705 non raggiunta", "705 WiFi network not reached");
+    case E_NO_IP: return T("Indirizzo IP della radio mancante", "Radio IP address missing");
+    case E_SOCKET: return T("Errore interno di rete", "Internal network error");
+    case E_NO_REPLY: return T("La radio non risponde (Remote ON?)", "Radio not answering (Remote ON?)");
+    case E_LOGIN_TO: return T("Login senza risposta", "No login reply");
+    case E_BAD_AUTH: return T("Utente o password errati", "Wrong user or password");
+    case E_BUSY: return T("Radio occupata da un altro programma", "Radio busy with another program");
+    case E_AUTH_TO: return T("Autorizzazione senza risposta", "No authorization reply");
+    case E_OPEN_TO: return T("La radio non apre il CI-V", "Radio does not open CI-V");
+    case E_CIV_HS: return T("Canale CI-V non risponde", "CI-V channel not answering");
+    case E_LOST: return T("Collegamento perso", "Connection lost");
+    case E_USB: return T("USB non disponibile", "USB not available");
+    case E_USB_INSTALL: return T("USB host non avviato", "USB host not started");
+    case E_USB_NODEV: return T("Radio USB non trovata", "USB radio not found");
+    case E_USB_NOTCDC: return T("Dispositivo USB non riconosciuto", "USB device not recognized");
+    case E_USB_SETUP: return T("Porta CI-V USB non aperta", "USB CI-V port not opened");
+    case E_NO_USER: return T("Manca l'utente della radio", "Radio user missing");
     default: return "";
     }
 }

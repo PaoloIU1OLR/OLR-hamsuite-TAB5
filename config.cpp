@@ -50,6 +50,7 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "RUSER") cfg.radioUser = val;
   else if (key == "RPASS") cfg.radioPass = val;
   else if (key == "RCIV") { long a = strtol(val.c_str(), nullptr, 16); if (a > 0 && a < 0xE0) cfg.radioCivAddr = (uint8_t) a; }
+  else if (key == "LANG") { String v = val; v.toUpperCase(); cfg.lang = (v == "EN") ? 1 : 0; }   // v2.20
   else if (key == "BRIGHT") cfg.brightness = (uint8_t) constrain(val.toInt(), 10, 255);
   else if (key == "SLEEP") cfg.standbySeconds = (uint16_t) max(0L, val.toInt());
   else if (key == "ROTATION_MODE") cfg.rotationMode = (uint8_t) constrain(val.toInt(), 0, 2);
@@ -165,6 +166,7 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("RUSER=%s\n", cfg.radioUser.c_str());
   f.printf("RPASS=%s\n", cfg.radioPass.c_str());
   f.printf("RCIV=%02X\n", cfg.radioCivAddr);
+  f.printf("LANG=%s\n", cfg.lang == 1 ? "EN" : "IT");   // v2.20
   f.printf("BRIGHT=%u\n", cfg.brightness);
   f.printf("SLEEP=%u\n", cfg.standbySeconds);
   f.printf("ROTATION_MODE=%u\n", cfg.rotationMode);

@@ -86,6 +86,10 @@ struct OlrConfig {
   // SD come la Cardputer, quindi "un'altra SD" fisica non è possibile qui).
   String logBackupUrl;
 
+  // v2.20: lingua dell'interfaccia (0 = italiano, 1 = inglese), chiave SD LANG=IT/EN.
+  // Letta solo all'avvio (vedi i18n.h); se manca nel file resta italiano.
+  uint8_t lang = 0;
+
   // Schermo
   uint8_t brightness = 180; // 0-255
   uint16_t standbySeconds = 120;

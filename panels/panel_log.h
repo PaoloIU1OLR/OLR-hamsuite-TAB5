@@ -101,22 +101,22 @@ public:
     canvas.fillScreen(Theme::COL_PANEL_BG);
     canvas.setTextColor(Theme::COL_ACCENT);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString(editingIndex_ >= 0 ? "Light QRP Log - Correzione QSO" : "Light QRP Log", 20, 20);
+    canvas.drawString(editingIndex_ >= 0 ? T("Light QRP Log - Correzione QSO", "Light QRP Log - Edit QSO") : "Light QRP Log", 20, 20);
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String info = String(entries_.size()) + " QSO oggi  -  " + String(potaCount()) + " POTA";
+    String info = String(entries_.size()) + T(" QSO oggi  -  ", " QSOs today  -  ") + String(potaCount()) + " POTA";
     // v2.1x: richiesta esplicita dell'utente ("non c'e' un modo per
     // correggere il logbook") - tocca una riga della lista per aprirla in
     // modifica, vedi rowAt()/startEditEntry().
-    if (!formOpen_ && !entries_.empty()) info += "  -  tocca un QSO per correggerlo";
+    if (!formOpen_ && !entries_.empty()) info += T("  -  tocca un QSO per correggerlo", "  -  tap a QSO to edit it");
     canvas.drawString(info, 20, 60);
 
     canvas.fillRoundRect(btnNewX_, btnNewY_, btnW_, btnH_, 8,
                           formOpen_ ? Theme::COL_ACCENT_DIM : Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_BG);
     canvas.setTextSize(Theme::TXT_BODY);
-    String btn1 = !formOpen_ ? "Nuovo QSO" : (editingIndex_ >= 0 ? "Annulla" : "Chiudi");
+    String btn1 = !formOpen_ ? T("Nuovo QSO", "New QSO") : (editingIndex_ >= 0 ? T("Annulla", "Cancel") : T("Chiudi", "Close"));
     canvas.drawString(btn1, btnNewX_ + 16, btnNewY_ + 12);
 
     if (editingIndex_ >= 0) {
@@ -124,17 +124,17 @@ public:
       canvas.fillRoundRect(btnSaveEditX_, btnContestY_, btnSaveEditW_, btnH_, 8, Theme::COL_OK);
       canvas.setTextColor(Theme::COL_BG);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString("Salva modifiche", btnSaveEditX_ + 14, btnContestY_ + 12);
+      canvas.drawString(T("Salva modifiche", "Save changes"), btnSaveEditX_ + 14, btnContestY_ + 12);
 
       canvas.fillRoundRect(btnDeleteX_, btnContestY_, btnDeleteW_, btnH_, 8, Theme::COL_ERR);
       canvas.setTextColor(Theme::COL_BG);
-      canvas.drawString("Elimina QSO", btnDeleteX_ + 14, btnContestY_ + 12);
+      canvas.drawString(T("Elimina QSO", "Delete QSO"), btnDeleteX_ + 14, btnContestY_ + 12);
     } else {
       canvas.fillRoundRect(btnContestX_, btnContestY_, btnContestW_, btnH_, 8,
                            cfg_.logContest ? Theme::COL_OK : Theme::COL_PANEL_BG);
       canvas.setTextColor(cfg_.logContest ? Theme::COL_BG : Theme::COL_TEXT_DIM);
       canvas.setTextSize(Theme::TXT_BODY);
-      canvas.drawString(String("Contest: ") + (cfg_.logContest ? "SI" : "NO"), btnContestX_ + 14, btnContestY_ + 12);
+      canvas.drawString(String("Contest: ") + (cfg_.logContest ? T("SI", "YES") : "NO"), btnContestX_ + 14, btnContestY_ + 12);
 
       // v2.1x: "sto facendo un'attivazione POTA/SOTA?" - stessa riga di
       // Contest, richiesta esplicita dell'utente (01/12/2026). Quando SI, il
@@ -144,14 +144,14 @@ public:
       canvas.fillRoundRect(btnActX_, btnContestY_, btnActW_, btnH_, 8,
                            cfg_.logActivation ? Theme::COL_OK : Theme::COL_PANEL_BG);
       canvas.setTextColor(cfg_.logActivation ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString(String("Attivazione POTA/SOTA: ") + (cfg_.logActivation ? "SI" : "NO"),
+      canvas.drawString(String(T("Attivazione POTA/SOTA: ", "POTA/SOTA activation: ")) + (cfg_.logActivation ? T("SI", "YES") : "NO"),
                          btnActX_ + 14, btnContestY_ + 12);
 
       if (cfg_.logActivation) {
         bool editingRef = (editingField_ == F_ACTREF);
         canvas.setTextColor(editingRef ? Theme::COL_ACCENT : Theme::COL_TEXT_DIM);
         String shownRef = editingRef ? (buf_ + "_")
-                                      : (cfg_.myPota.length() ? cfg_.myPota : "(tocca per il riferimento)");
+                                      : (cfg_.myPota.length() ? cfg_.myPota : String(T("(tocca per il riferimento)", "(tap to set reference)")));
         Theme::drawFit(canvas, shownRef, btnActRefX_, btnContestY_ + 12, canvas.width() - btnActRefX_ - 20);
       }
     }
@@ -411,12 +411,16 @@ private:
     // SI (precompilato da cfg_.myPota, scritto come MY_SIG/MY_SIG_INFO), o
     // il riferimento del corrispondente quando e' NO (scritto come SIG/
     // SIG_INFO) - vedi qso_log.h::buildAdifLine()/prefillFromLast().
-    if (row == 6) return cfg_.logActivation ? "Mia attivazione POTA/SOTA" : "POTA/SOTA del corrispondente";
+    if (row == 6) return cfg_.logActivation ? T("Mia attivazione POTA/SOTA", "My POTA/SOTA activation") : T("POTA/SOTA del corrispondente", "Station worked POTA/SOTA");
     static const char *labels[kFieldCountContest] = {
       "Nominativo", "Frequenza (kHz)", "Modo", "RST TX", "RST RX", "Locatore", "Parco POTA", "Note",
       "Scambio ricevuto", "Progressivo (S/N)"
     };
-    return labels[row];
+    static const char *labelsEn[kFieldCountContest] = {   // v2.20
+      "Callsign", "Frequency (kHz)", "Mode", "RST TX", "RST RX", "Locator", "POTA park", "Notes",
+      "Exchange received", "Serial (S/N)"
+    };
+    return T(labels[row], labelsEn[row]);
   }
 
   // v2.1x: RST TX e RST RX ora condividono una sola card della griglia
@@ -492,7 +496,7 @@ private:
     canvas.drawRoundRect(formX_, modePickY_ - 8, w, modePickH_, 8, Theme::COL_ACCENT);
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("Modo:", formX_ + 12, modePickY_ - 4);
+    canvas.drawString(T("Modo:", "Mode:"), formX_ + 12, modePickY_ - 4);
     int bx = formX_ + 12;
     int by = modePickY_ + 14;
     canvas.setTextSize(Theme::TXT_BODY);
@@ -803,7 +807,7 @@ private:
 
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    canvas.drawString("NOMINATIVO", formX_ + 16, formY_ + 8);
+    canvas.drawString(T("NOMINATIVO", "CALLSIGN"), formX_ + 16, formY_ + 8);
 
     int dk = dupeKind();
     if (dk == 1) {
@@ -811,14 +815,14 @@ private:
       canvas.drawString("DUPE!", formX_ + bw - 140, formY_ + 8);
     } else if (dk == 2) {
       canvas.setTextColor(Theme::COL_WARN);
-      canvas.drawString("gia' lavorato oggi (altra banda/modo)", formX_ + 180, formY_ + 8);
+      canvas.drawString(T("gia' lavorato oggi (altra banda/modo)", "worked today (other band/mode)"), formX_ + 180, formY_ + 8);
     }
 
     String call = editing ? buf_ : draft_.call;
     canvas.setTextSize(Theme::TXT_HUGE);
     if (call.length() == 0 && !editing) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nominativo", formX_ + 16, formY_ + 32);
+      canvas.drawString(T("Nominativo", "Callsign"), formX_ + 16, formY_ + 32);
     } else {
       canvas.setTextColor(dk == 1 ? Theme::COL_ERR : (editing ? Theme::COL_ACCENT : Theme::COL_TEXT));
       canvas.drawString(call + (editing ? "_" : ""), formX_ + 16, formY_ + 32);
@@ -841,7 +845,7 @@ private:
       canvas.drawRoundRect(bx, qrzBtnY_, qrzBtnW_, qrzBtnH_, 6, Theme::COL_ACCENT);
       canvas.setTextColor(Theme::COL_ACCENT);
       canvas.setTextSize(Theme::TXT_SMALL);
-      canvas.drawString("Cerca su QRZ", bx + 16, qrzBtnY_ + 10);
+      canvas.drawString(T("Cerca su QRZ", "QRZ lookup"), bx + 16, qrzBtnY_ + 10);
 
       if (qrzStatus_.length() > 0 && qrzStatusCall_ == draft_.call) {
         canvas.setTextColor(Theme::COL_TEXT_DIM);
@@ -911,8 +915,8 @@ private:
     int y = listTop_;
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
-    String header = "Ora    Nominativo  Freq(kHz) Modo  RST       POTA";
-    if (cfg_.logContest) header += "   S/N   Scambio";
+    String header = T("Ora    Nominativo  Freq(kHz) Modo  RST       POTA", "Time   Callsign    Freq(kHz) Mode  RST       POTA");   // stesse larghezze di colonna
+    if (cfg_.logContest) header += T("   S/N   Scambio", "   S/N   Exch.");
     canvas.drawString(header, formX_, y);
     y += listRowH_;
     int maxRows = (canvas.height() - y - 20) / listRowH_;
@@ -932,7 +936,7 @@ private:
     }
     if (entries_.empty()) {
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString("Nessun QSO loggato in questa sessione.", formX_, y);
+      canvas.drawString(T("Nessun QSO loggato in questa sessione.", "No QSOs logged in this session."), formX_, y);
     }
   }
 

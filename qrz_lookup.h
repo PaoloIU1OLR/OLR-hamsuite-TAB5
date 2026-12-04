@@ -26,6 +26,7 @@
 //   scaduta...) arriva come <Session><Error>testo</Error></Session> invece
 //   del record atteso - qui si cerca semplicemente <Error> ovunque compaia.
 #pragma once
+#include "i18n.h"   // v2.20
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -70,20 +71,20 @@ inline String httpGet(const String &url) {
 
 inline Result lookup(const String &user, const String &pass, const String &callsign) {
   Result r;
-  if (user.length() == 0 || pass.length() == 0) { r.error = "QRZ non configurato (Settaggi)"; return r; }
-  if (callsign.length() == 0) { r.error = "nominativo vuoto"; return r; }
+  if (user.length() == 0 || pass.length() == 0) { r.error = T("QRZ non configurato (Settaggi)", "QRZ not configured (Settings)"); return r; }
+  if (callsign.length() == 0) { r.error = T("nominativo vuoto", "empty callsign"); return r; }
 
   String loginUrl = "https://xmldata.qrz.com/xml/current/?username=" + user + "&password=" + pass;
   String loginXml = httpGet(loginUrl);
-  if (loginXml.length() == 0) { r.error = "nessuna risposta da QRZ.com"; return r; }
+  if (loginXml.length() == 0) { r.error = T("nessuna risposta da QRZ.com", "no reply from QRZ.com"); return r; }
   String err = xmlTag(loginXml, "Error");
   if (err.length()) { r.error = err; return r; }
   String key = xmlTag(loginXml, "Key");
-  if (key.length() == 0) { r.error = "login QRZ non riuscito"; return r; }
+  if (key.length() == 0) { r.error = T("login QRZ non riuscito", "QRZ login failed"); return r; }
 
   String lookupUrl = "https://xmldata.qrz.com/xml/current/?s=" + key + "&callsign=" + callsign;
   String xml = httpGet(lookupUrl);
-  if (xml.length() == 0) { r.error = "nessuna risposta da QRZ.com"; return r; }
+  if (xml.length() == 0) { r.error = T("nessuna risposta da QRZ.com", "no reply from QRZ.com"); return r; }
   err = xmlTag(xml, "Error");
   if (err.length()) { r.error = err; return r; }
 
@@ -95,7 +96,7 @@ inline Result lookup(const String &user, const String &pass, const String &calls
   String state = xmlTag(xml, "state");
   r.qth = city.length() ? (state.length() ? city + ", " + state : city) : state;
   r.ok = (r.name.length() > 0 || r.grid.length() > 0 || r.qth.length() > 0);
-  if (!r.ok) r.error = "nessun dato per questo nominativo";
+  if (!r.ok) r.error = T("nessun dato per questo nominativo", "no data for this callsign");
   return r;
 }
 

@@ -1,4 +1,14 @@
-// OLR Suite Tab5 - v2.16 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.20 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.20 (04/12/2026): interfaccia ITALIANO / ENGLISH - giro 1 di 3. Nuovo i18n.h con
+// T("italiano","English"); chiave SD LANG=IT/EN (config.lang), letta solo all'avvio.
+// Primo avvio senza file di configurazione: schermata Italiano/English prima di tutto
+// (askLanguageFirstBoot()), poi il file si salva subito. File presente senza LANG:
+// italiano senza chiedere. Settaggi/Generale: riga "Lingua / Language" + "Riavvia ora".
+// Cluster host/porta e Backup log spostati nella scheda "Rete" (ex WiFi) per far posto.
+// Tradotti in questo giro: splash, Settaggi, sidebar, barra di stato, Home, Light QRP Log,
+// QRZ, tastiera touch, Waterfall IC-705 e scelta radio, stati/errori del collegamento 705.
+// Da tradurre nei giri 2-3: CW, Cluster, Satelliti/Radar, Loop, Rotore, Contest, QMX.
 //
 // v2.16 (04/12/2026): (1) satellite DEMO senza "Dati satellite"/"Vista polare"/traccia -
 // demoTca() veniva rimesso a 0 subito dopo aver creato il passaggio, quindi demoLook() non
@@ -1543,8 +1553,8 @@ const SidebarItem sidebarItems[] = {
   {"Cluster/POTA", 1},
   {"CW",           2},
   {"Loop",         3},
-  {"Rotore",       4},
-  {"Satelliti",    PANEL_SAT},
+  {"Rotore",       4, "Rotator"},      // v2.20: terzo campo = etichetta inglese
+  {"Satelliti",    PANEL_SAT, "Satellites"},
   // v1.98: "Settaggi" tolto da qui su richiesta dell'utente - si
   // raggiungeva da due posti (menu laterale E scorciatoia nella barra di
   // stato, vedi StatusBar::Action::OPEN_SETTINGS/PANEL_SETTINGS sopra),
@@ -1961,18 +1971,19 @@ static void updateHomeInfo() {
   // "indicando quanto e' vecchio quel dato") - il tasto "Cerca passaggi" nei
   // pannelli Satelliti/Radar resta il modo per forzare un ricalcolo.
   if (!satcore::clockSet()) {
-    sat[ns++] = "Orologio non sincronizzato";
+    sat[ns++] = T("Orologio non sincronizzato", "Clock not synchronized");
   } else if (satcore::predRunning()) {
     bool haveCache = satcore::predCacheEpoch() > 0;
-    sat[ns++] = String(haveCache ? "Aggiornamento in corso... " : "Ricerca passaggi... ") +
+    sat[ns++] = String(haveCache ? T("Aggiornamento in corso... ", "Updating... ") : T("Ricerca passaggi... ", "Searching passes... ")) +
                 satcore::predProgress() + "%";
   } else {
     static int idx[satcore::MAX_PASSES];
     int n = satcore::passBuildView(idx, false);
     if (satcore::predCacheEpoch() > 0) {
       long ageS = (long) satcore::nowEpoch() - (long) satcore::predCacheEpoch();
-      String ageStr = ageS < 60 ? "poco fa" : (ageS < 3600 ? String(ageS / 60) + " min fa" : String(ageS / 3600) + "h fa");
-      sat[ns++] = "Passaggi calcolati " + ageStr;
+      String ageStr = ageS < 60 ? String(T("poco fa", "just now"))
+                                : (ageS < 3600 ? String(String(ageS / 60) + T(" min fa", " min ago")) : String(String(ageS / 3600) + T("h fa", "h ago")));
+      sat[ns++] = String(T("Passaggi calcolati ", "Passes computed ")) + ageStr;
     }
     int before = ns;
     uint32_t now = satcore::nowEpoch();
@@ -1981,12 +1992,12 @@ static void updateHomeInfo() {
       const satcore::Sat &s = satcore::sats()[p.sat];
       long toAos = (long) p.aos - (long) now;
       String when;
-      if (toAos <= 0) when = "IN CORSO";
-      else if (toAos >= 3600) when = String("tra ") + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
-      else when = String("tra ") + (toAos / 60) + "m" + (toAos % 60) + "s";
+      if (toAos <= 0) when = T("IN CORSO", "NOW");
+      else if (toAos >= 3600) when = String(T("tra ", "in ")) + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
+      else when = String(T("tra ", "in ")) + (toAos / 60) + "m" + (toAos % 60) + "s";
       sat[ns++] = String(s.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f));
     }
-    if (ns == before) sat[ns++] = satcore::qthOk() ? "Nessun passaggio (apri Satelliti)" : "Locatore non impostato (Settaggi)";
+    if (ns == before) sat[ns++] = satcore::qthOk() ? T("Nessun passaggio (apri Satelliti)", "No passes (open Satellites)") : T("Locatore non impostato (Settaggi)", "Locator not set (Settings)");
   }
   const auto &sp = clusterPanel.spots();
   for (size_t i = 0; i < sp.size() && nsp < Dashboard::HOME_LINES; i++) {
@@ -1995,7 +2006,8 @@ static void updateHomeInfo() {
     String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
     spots[nsp++] = c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag;
   }
-  if (nsp == 0) spots[nsp++] = (spotViewMode() == 0 || sp.empty()) ? "Nessuno spot (Cluster non collegato?)" : "Nessuno spot (filtro attivo: pannello Waterfall)";
+  if (nsp == 0) spots[nsp++] = (spotViewMode() == 0 || sp.empty()) ? T("Nessuno spot (Cluster non collegato?)", "No spots (Cluster not connected?)")
+                                                                    : T("Nessuno spot (filtro attivo: pannello Waterfall)", "No spots (filter active: Waterfall panel)");
   dashboard.setHomeInfo(sat, ns, spots, nsp);
 }
 
@@ -2098,7 +2110,55 @@ void drawBootSplash() {
   M5.Display.drawCenterString("Tab5", M5.Display.width() / 2, M5.Display.height() / 2 + 6);
   M5.Display.setTextColor(Theme::COL_TEXT_DIM, Theme::COL_BG);
   Theme::applyFont(M5.Display);
-  M5.Display.drawCenterString("Avvio in corso...", M5.Display.width() / 2, M5.Display.height() / 2 + 60);
+  M5.Display.drawCenterString("Avvio / Starting...", M5.Display.width() / 2, M5.Display.height() / 2 + 60);   // v2.20: neutro, la lingua non e' ancora letta
+}
+
+// v2.20: scelta della lingua al PRIMO avvio (nessun file di configurazione sulla SD) -
+// richiesta dell'utente: "alla prima installazione la prima cosa da scegliere e' la
+// lingua". Schermata a due bottoni grandi, bloccante (siamo in setup(), il task del touch
+// non e' ancora partito: si legge M5.Touch direttamente). Se la SD manca il file non si
+// puo' salvare, quindi la domanda si ripete al prossimo avvio (voluto: si capisce subito
+// che manca qualcosa). Con un file gia' presente ma senza chiave LANG si resta in
+// italiano senza chiedere nulla (vedi config.lang).
+static uint8_t askLanguageFirstBoot() {
+  int sw = M5.Display.width(), sh = M5.Display.height();
+  M5.Display.fillScreen(Theme::COL_BG);
+  M5.Display.setTextColor(Theme::COL_ACCENT2, Theme::COL_BG);
+  M5.Display.setFont(&fonts::FreeMonoBold18pt7b);
+  M5.Display.drawCenterString("OLR Suite Tab5", sw / 2, sh / 6);
+  M5.Display.setFont(&fonts::FreeMonoBold12pt7b);
+  M5.Display.setTextColor(Theme::COL_TEXT, Theme::COL_BG);
+  M5.Display.drawCenterString("Scegli la lingua / Choose your language", sw / 2, sh / 6 + 60);
+
+  int bw = sw * 36 / 100, bh = sh * 30 / 100;
+  int by = sh / 2 - bh / 2 + 40;
+  int bx1 = sw / 2 - bw - sw / 30, bx2 = sw / 2 + sw / 30;
+  const char *lbl[2] = {"Italiano", "English"};
+  int bx[2] = {bx1, bx2};
+  for (int i = 0; i < 2; i++) {
+    M5.Display.fillRoundRect(bx[i], by, bw, bh, 18, Theme::COL_ACCENT_DIM);
+    M5.Display.drawRoundRect(bx[i], by, bw, bh, 18, Theme::COL_ACCENT);
+    M5.Display.setTextColor(Theme::COL_TEXT, Theme::COL_ACCENT_DIM);
+    M5.Display.setFont(&fonts::FreeMonoBold18pt7b);
+    M5.Display.drawCenterString(lbl[i], bx[i] + bw / 2, by + bh / 2 - 16);
+  }
+  Theme::applyFont(M5.Display);
+  M5.Display.setTextColor(Theme::COL_TEXT_DIM, Theme::COL_BG);
+  M5.Display.drawCenterString("Si puo' cambiare in Settaggi / Can be changed in Settings", sw / 2, sh - 50);
+
+  for (;;) {
+    M5.update();
+    auto t = M5.Touch.getDetail();
+    if (t.wasPressed()) {
+      for (int i = 0; i < 2; i++)
+        if (t.x >= bx[i] && t.x < bx[i] + bw && t.y >= by && t.y < by + bh) {
+          M5.Display.fillRoundRect(bx[i], by, bw, bh, 18, Theme::COL_OK);   // conferma visiva del tocco
+          delay(150);
+          return (uint8_t) i;   // 0 = IT, 1 = EN
+        }
+    }
+    delay(10);
+  }
 }
 
 void setup() {
@@ -2127,10 +2187,17 @@ void setup() {
   if (!SD.begin()) {
     // Niente SD: andiamo avanti comunque con config di default
   }
-  configLoad(config);
+  bool cfgFound = configLoad(config);
   M5.Display.setBrightness(config.brightness);
   g_lastActivityMs = millis();   // v2.1x: il conteggio per lo spegnimento display parte da qui, non da zero
   applyRotation(0); // orizzontale di default; l'Automatica la aggiusta dal loop()
+  // v2.20: lingua - al primo avvio (nessun file di config) la si chiede e si salva
+  // subito il file; altrimenti vale quella salvata (default italiano).
+  if (!cfgFound) {
+    config.lang = askLanguageFirstBoot();
+    configSave(config);
+  }
+  I18n::en() = (config.lang == 1);
   radioLink.setCivAddr(config.radioCivAddr);
   setActiveRadioType(config.radioType);   // v0.90: IC-705 o QMX/RedCorner, da SD
 

@@ -11,6 +11,7 @@
 #include <M5GFX.h>
 #include <vector>
 #include "keyboard.h"
+#include "i18n.h"   // v2.20
 
 class VirtualKeyboard {
 public:
@@ -137,8 +138,12 @@ private:
   }
 
   String keyLabel(const VKey &k) const {
-    if (k.label) return String(k.label);
-    if (k.lower == ' ') return "Spazio";
+    if (k.label) {   // v2.20: tasti speciali tradotti al momento del disegno (la tastiera si costruisce prima di leggere la lingua)
+      if (strcmp(k.label, "Maiusc") == 0) return T("Maiusc", "Shift");
+      if (strcmp(k.label, "Invio") == 0) return T("Invio", "Enter");
+      return String(k.label);
+    }
+    if (k.lower == ' ') return T("Spazio", "Space");
     char c = shift_ ? k.upper : k.lower;
     return String(c);
   }

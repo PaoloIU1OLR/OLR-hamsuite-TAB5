@@ -41,7 +41,7 @@ public:
   SettingsPanel(OlrConfig &cfg, Icom705Link *radioIcom, QmxLink *radioQmx)
     : cfg_(cfg), radio_(radioIcom), radioQmx_(radioQmx) {}
 
-  const char *name() const override { return "Settaggi"; }
+  const char *name() const override { return T("Settaggi", "Settings"); }
 
   void onEnter() override { editingField_ = -1; wifiScanning_ = false; }
   void onExit() override {
@@ -54,10 +54,10 @@ public:
     lastW_ = canvas.width();
     canvas.setTextColor(Theme::COL_ACCENT2);
     canvas.setTextSize(Theme::TXT_TITLE);
-    canvas.drawString("Settaggi", 24, 20);
+    canvas.drawString(T("Settaggi", "Settings"), 24, 20);
 
     // --- schede ---
-    static const char *tabNames[3] = {"Generale", "WiFi", "Radio"};
+    const char *tabNames[3] = {T("Generale", "General"), T("Rete", "Network"), "Radio"};   // v2.20: "WiFi" -> "Rete" (ora contiene anche Cluster e Backup log)
     for (int i = 0; i < 3; i++) {
       int tx = tabX(i);
       bool sel = (page_ == i);
@@ -78,7 +78,7 @@ public:
       canvas.setTextColor(Theme::COL_TEXT_DIM);
       Theme::drawFit(canvas, row.label, 32, y, valX - 44);
       String shown = editing ? (buf_ + "_") : row.value;   // in modifica anche le password si vedono in chiaro (si digitano sul touch)
-      if (shown.length() == 0) shown = "(vuoto)";
+      if (shown.length() == 0) shown = T("(vuoto)", "(empty)");
       canvas.setTextColor(editing ? Theme::COL_ACCENT : row.color);
       Theme::drawFit(canvas, shown, valX, y, canvas.width() - valX - 24);
     }
@@ -87,7 +87,8 @@ public:
     canvas.setTextSize(Theme::TXT_SMALL);
     int helpY = ROWS_Y + rowCount_ * ROW_H + 6;
     if (helpY < canvas.height() - 24)
-      Theme::drawFit(canvas, "Tocca una riga per modificarla. Invio = conferma, Esc = annulla.", 32, helpY, canvas.width() - 56);
+      Theme::drawFit(canvas, T("Tocca una riga per modificarla. Invio = conferma, Esc = annulla.",
+                               "Tap a row to edit it. Enter = confirm, Esc = cancel."), 32, helpY, canvas.width() - 56);
   }
 
   void onTouch(int x, int y) override {
@@ -186,7 +187,7 @@ private:
     F_RSSID = 31, F_RWPASS = 32, F_RIP = 33, F_RUSER = 34, F_RPASS = 35,
     F_QRZUSER = 26, F_QRZPASS = 27,   // v2.1x
   };
-  enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_DSLEEP, A_RTYPE, A_RMODE, A_RCONNECT,
+  enum ActionId { A_ROTATION = 100, A_UTCOFF, A_BRIGHT, A_DSLEEP, A_RTYPE, A_RMODE, A_RCONNECT, A_LANG, A_RESTART,
                   A_WIFI_SCAN = 200, A_WIFI_SCAN_CANCEL = 201, A_WIFI_PICK_BASE = 210 /* .. +MAX_SCAN-1 */ };
 
   void addEdit(int id, const String &label, const String &value, bool secret = false) {
@@ -204,63 +205,76 @@ private:
   void buildRows() {
     rowCount_ = 0;
     if (page_ == 0) {
-      addEdit(F_CALL, "Nominativo", cfg_.callsign);
-      addEdit(F_LOC, "Locatore", cfg_.locator);
-      addEdit(F_MYPOTA, "Parco POTA (mia attivazione)", cfg_.myPota);   // v2.1x
-      static const char *rot[3] = {"Automatica (sensore)", "Orizzontale (bloccata)", "Verticale (bloccata)"};
-      addAction(A_ROTATION, "Rotazione schermo", rot[cfg_.rotationMode % 3]);
+      // v2.20: lingua - etichetta fissa bilingue (chi ha sbagliato lingua la ritrova
+      // comunque), vale dal riavvio: se diversa da quella in uso compare "Riavvia ora".
+      bool langPending = (cfg_.lang == 1) != I18n::en();
+      addAction(A_LANG, "Lingua / Language",
+                String(cfg_.lang == 1 ? "English" : "Italiano") +
+                    (langPending ? T("  (al riavvio)", "  (after restart)") : ""),
+                langPending ? Theme::COL_WARN : Theme::COL_TEXT);
+      if (langPending)
+        addAction(A_RESTART, T("Riavvia ora", "Restart now"), T("[ RIAVVIA ]", "[ RESTART ]"), Theme::COL_WARN);
+      addEdit(F_CALL, T("Nominativo", "Callsign"), cfg_.callsign);
+      addEdit(F_LOC, T("Locatore", "Locator"), cfg_.locator);
+      addEdit(F_MYPOTA, T("Parco POTA (mia attivazione)", "POTA park (my activation)"), cfg_.myPota);   // v2.1x
+      const char *rot[3] = {T("Automatica (sensore)", "Automatic (sensor)"), T("Orizzontale (bloccata)", "Landscape (locked)"),
+                            T("Verticale (bloccata)", "Portrait (locked)")};
+      addAction(A_ROTATION, T("Rotazione schermo", "Screen rotation"), rot[cfg_.rotationMode % 3]);
       int off = cfg_.utcOffsetMin;
       char b[24];
       snprintf(b, sizeof(b), "UTC%s%d:%02d", off >= 0 ? "+" : "-", abs(off) / 60, abs(off) % 60);
-      addAction(A_UTCOFF, "Fuso orario locale", b);
-      addAction(A_BRIGHT, "Luminosita'", String((int) cfg_.brightness * 100 / 255) + "%");
+      addAction(A_UTCOFF, T("Fuso orario locale", "Local time zone"), b);
+      addAction(A_BRIGHT, T("Luminosita'", "Brightness"), String((int) cfg_.brightness * 100 / 255) + "%");
       // v2.1x: risparmio batteria - richiesta esplicita dell'utente ("possiamo
       // spegnere il display dopo un tot di inattivita' e riaccenderlo toccando
       // lo schermo o un tasto della tastiera?"). Riusa cfg_.standbySeconds, un
       // campo gia' presente (chiave SD SLEEP, portato dalla Cardputer) ma mai
       // collegato a nulla su questo progetto Tab5 - vedi dsleepLabel()/.ino
       // per l'uso vero (spegnimento/riaccensione display).
-      addAction(A_DSLEEP, "Spegni display dopo", dsleepLabel(cfg_.standbySeconds));
-      addEdit(F_ALT, "Quota stazione (m)", String(cfg_.stationAltM));
-      addEdit(F_CLHOST, "Cluster host", cfg_.clusterHost);
-      addEdit(F_CLPORT, "Cluster porta", String(cfg_.clusterPort));
-      addEdit(F_BACKUP, "Backup log (URL, vuoto=OFF)", cfg_.logBackupUrl);
+      addAction(A_DSLEEP, T("Spegni display dopo", "Display off after"), dsleepLabel(cfg_.standbySeconds));
+      addEdit(F_ALT, T("Quota stazione (m)", "Station altitude (m)"), String(cfg_.stationAltM));
+      // v2.20: Cluster host/porta e Backup log spostati nella scheda "Rete", per
+      // far posto alla riga Lingua senza uscire dallo schermo.
       // v2.1x: credenziali QRZ.com (XML Lookup API) - richiesto esplicitamente
       // dall'utente per scaricare nome/altri dati dal Log col bottone "Cerca
       // su QRZ" (vedi qrz_lookup.h, panel_log.h). Richiede un abbonamento
       // "XML Data" su QRZ.com, altrimenti la ricerca torna un errore di
       // autorizzazione (visibile nel Log, non qui).
-      addEdit(F_QRZUSER, "QRZ.com utente", cfg_.qrzUser);
+      addEdit(F_QRZUSER, T("QRZ.com utente", "QRZ.com user"), cfg_.qrzUser);
       addEdit(F_QRZPASS, "QRZ.com password", cfg_.qrzPass, true);
     } else if (page_ == 1) {
       if (wifiScanning_) {
-        addAction(A_WIFI_SCAN_CANCEL, "< Annulla ricerca", "torna all'elenco slot");
+        addAction(A_WIFI_SCAN_CANCEL, T("< Annulla ricerca", "< Cancel search"), T("torna all'elenco slot", "back to the slot list"));
         if (scanCount_ == 0) {
-          addAction(-1, "(nessuna rete trovata)", "");
+          addAction(-1, T("(nessuna rete trovata)", "(no networks found)"), "");
         } else {
           for (int i = 0; i < scanCount_; i++)
             addAction(A_WIFI_PICK_BASE + i, scanSsid_[i], String(scanRssi_[i]) + " dBm -> WiFi " + String(wifiScanSlot_ + 1));
         }
       } else {
-        addAction(A_WIFI_SCAN, "Cerca reti disponibili", "-> compila WiFi " + String(wifiScanSlot_ + 1));
+        addAction(A_WIFI_SCAN, T("Cerca reti disponibili", "Scan for networks"), String(T("-> compila WiFi ", "-> fill WiFi ")) + String(wifiScanSlot_ + 1));
         for (int i = 0; i < OlrConfig::MAX_WIFI_SLOTS; i++) {
-          addEdit(F_WIFI_SSID + i, "WiFi " + String(i + 1) + " - nome (SSID)", cfg_.wifi[i].ssid);
+          addEdit(F_WIFI_SSID + i, "WiFi " + String(i + 1) + T(" - nome (SSID)", " - name (SSID)"), cfg_.wifi[i].ssid);
           addEdit(F_WIFI_PASS + i, "WiFi " + String(i + 1) + " - password", cfg_.wifi[i].pass, true);
         }
+        addEdit(F_CLHOST, "Cluster host", cfg_.clusterHost);
+        addEdit(F_CLPORT, T("Cluster porta", "Cluster port"), String(cfg_.clusterPort));
+        addEdit(F_BACKUP, T("Backup log (URL, vuoto=OFF)", "Log backup (URL, empty=OFF)"), cfg_.logBackupUrl);
       }
     } else {
       static const char *types[3] = {"IC-705", "QRP Labs QMX", "RedCorner (uSDX+)"};
-      addAction(A_RTYPE, "Tipo radio", types[cfg_.radioType % 3]);
+      addAction(A_RTYPE, T("Tipo radio", "Radio type"), types[cfg_.radioType % 3]);
       if (cfg_.radioType == 0) {   // solo l'IC-705 ha WiFi/Remote - QMX/RedCorner sono solo USB
-        static const char *modes[3] = {"WiFi: rete del 705 (AP)", "WiFi: rete di casa/hotspot", "Cavo USB"};
-        addAction(A_RMODE, "Collegamento 705", modes[cfg_.radioMode % 3]);
+        const char *modes[3] = {T("WiFi: rete del 705 (AP)", "WiFi: 705 network (AP)"), T("WiFi: rete di casa/hotspot", "WiFi: home network/hotspot"),
+                                T("Cavo USB", "USB cable")};
+        addAction(A_RMODE, T("Collegamento 705", "705 connection"), modes[cfg_.radioMode % 3]);
         if (cfg_.radioMode != 2) {   // 2 = USB: rete/IP non servono
-          addEdit(F_RSSID, "Rete del 705 (SSID)", cfg_.radioSsid);
-          addEdit(F_RWPASS, "Password rete", cfg_.radioWpass, true);
-          if (cfg_.radioMode == 1) addEdit(F_RIP, "IP radio", cfg_.radioIp);   // rete di casa/hotspot: serve l'IP
+          addEdit(F_RSSID, T("Rete del 705 (SSID)", "705 network (SSID)"), cfg_.radioSsid);
+          addEdit(F_RWPASS, T("Password rete", "Network password"), cfg_.radioWpass, true);
+          if (cfg_.radioMode == 1) addEdit(F_RIP, T("IP radio", "Radio IP"), cfg_.radioIp);   // rete di casa/hotspot: serve l'IP
         }
-        addEdit(F_RUSER, "Utente radio (Remote)", cfg_.radioUser);
-        addEdit(F_RPASS, "Password radio", cfg_.radioPass, true);
+        addEdit(F_RUSER, T("Utente radio (Remote)", "Radio user (Remote)"), cfg_.radioUser);
+        addEdit(F_RPASS, T("Password radio", "Radio password"), cfg_.radioPass, true);
       }
       uint32_t col;
       String txt = connectText(col);
@@ -334,6 +348,15 @@ private:
     switch (id) {
       case A_WIFI_SCAN: startWifiScan(); break;
       case A_WIFI_SCAN_CANCEL: wifiScanning_ = false; break;
+      case A_LANG:   // v2.20: vale dal riavvio (vedi i18n.h)
+        cfg_.lang = cfg_.lang == 1 ? 0 : 1;
+        configSave(cfg_);
+        break;
+      case A_RESTART:
+        configSave(cfg_);
+        delay(200);
+        ESP.restart();
+        break;
       case A_ROTATION:
         cfg_.rotationMode = (cfg_.rotationMode + 1) % 3;
         configSave(cfg_);
@@ -461,7 +484,7 @@ private:
   // secondi - mostrati come minuti quando sono un multiplo esatto, altrimenti
   // in secondi, cosi' "30" non diventa "0 min").
   static String dsleepLabel(uint16_t sec) {
-    if (sec == 0) return "Mai";
+    if (sec == 0) return T("Mai", "Never");
     if (sec % 60 == 0) return String(sec / 60) + " min";
     return String(sec) + " s";
   }
@@ -473,11 +496,11 @@ private:
     bool busy = (kenwood ? (radioQmx_ && radioQmx_->busy()) : (radio_ && radio_->busy())) && !connected;
     bool disconnecting = !kenwood && radio_ && radio_->disconnecting();
     col = disconnecting ? Theme::COL_WARN : (connected ? Theme::COL_OK : (busy ? Theme::COL_WARN : Theme::COL_ACCENT));
-    if (disconnecting) return "Ripristino in corso...";
-    if (connected) return "COLLEGATA - [ SCOLLEGA ]";
-    if (busy) return String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + " - [ ANNULLA ]";
-    if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) { col = Theme::COL_ERR; return String(radioQmx_->errorText()) + " - [ RIPROVA ]"; }
-    if (!kenwood && radio_ && radio_->lastError() != 0) { col = Theme::COL_ERR; return String(radio_->errorText()) + " - [ RIPROVA ]"; }
-    return "[ COLLEGA ]";
+    if (disconnecting) return T("Ripristino in corso...", "Restoring radio...");
+    if (connected) return T("COLLEGATA - [ SCOLLEGA ]", "CONNECTED - [ DISCONNECT ]");
+    if (busy) return String(kenwood ? radioQmx_->stateText() : radio_->stateText()) + T(" - [ ANNULLA ]", " - [ CANCEL ]");
+    if (kenwood && radioQmx_ && radioQmx_->lastError() != 0) { col = Theme::COL_ERR; return String(radioQmx_->errorText()) + T(" - [ RIPROVA ]", " - [ RETRY ]"); }
+    if (!kenwood && radio_ && radio_->lastError() != 0) { col = Theme::COL_ERR; return String(radio_->errorText()) + T(" - [ RIPROVA ]", " - [ RETRY ]"); }
+    return T("[ COLLEGA ]", "[ CONNECT ]");
   }
 };

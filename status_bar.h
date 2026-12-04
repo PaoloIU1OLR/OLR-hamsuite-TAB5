@@ -88,7 +88,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   char buf[24];
   if (now < NTP_SANE_EPOCH) {
     canvas.setTextColor(Theme::COL_TEXT_DIM);
-    canvas.drawString(isNarrow(sw) ? "UTC --:--:--" : "UTC --:--:--  |  Locale --:--:--", 20, H / 2 - 10);   // v1.90: "|" al posto del punto centrale (non ASCII, il font non lo ha)
+    canvas.drawString(isNarrow(sw) ? "UTC --:--:--" : T("UTC --:--:--  |  Locale --:--:--", "UTC --:--:--  |  Local --:--:--"), 20, H / 2 - 10);   // v1.90: "|" al posto del punto centrale (non ASCII, il font non lo ha)
   } else {
     formatHms(now, buf, sizeof(buf));
     canvas.setTextColor(Theme::COL_ACCENT2); // v1.79: ora UTC in accento arancio (stile "Smart Desk Display")
@@ -98,7 +98,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
     formatHms(localT, buf, sizeof(buf));
     if (!isNarrow(sw)) {   // v1.90: in verticale non c'e' spazio anche per l'ora locale
       canvas.setTextColor(Theme::COL_TEXT_DIM);
-      canvas.drawString(String("|  Locale ") + buf, 20 + 210, H / 2 - 10);
+      canvas.drawString(String(T("|  Locale ", "|  Local ")) + buf, 20 + 210, H / 2 - 10);
     }
   }
 
@@ -108,7 +108,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   if (sw >= 900) {
     canvas.setTextColor(Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_SMALL);
-    String call = cfg.callsign.length() ? cfg.callsign : "(nominativo non impostato)";
+    String call = cfg.callsign.length() ? cfg.callsign : String(T("(nominativo non impostato)", "(callsign not set)"));
     canvas.drawRightString(call, L.xBatt - 20, H / 2 - 6);
   }
 
@@ -181,7 +181,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   }
   canvas.setTextSize(Theme::TXT_SMALL);
   canvas.setTextColor(wifiCol);
-  String wifiTxt = wifiOk ? WifiMgr::currentSsid() : (wifiBusy ? "ricerca..." : "non connesso");
+  String wifiTxt = wifiOk ? WifiMgr::currentSsid() : String(wifiBusy ? T("ricerca...", "searching...") : T("non connesso", "offline"));
   if (wifiTxt.length() > 10) wifiTxt = wifiTxt.substring(0, 9) + "..";   // v1.90: 10 caratteri al nuovo font (box da 190 px)
   if (!isNarrow(sw)) canvas.drawString(wifiTxt, bx + 46, H / 2 - 8);
 
@@ -206,7 +206,7 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio)
   canvas.fillRoundRect(L.xSettings + 10, H / 2 - 18, L.boxW_settings - 20, 36, 8, Theme::COL_PANEL_BG);
   canvas.setTextColor(Theme::COL_ACCENT);
   canvas.setTextSize(Theme::TXT_SMALL);
-  canvas.drawCenterString(isNarrow(sw) ? "Impost." : "Impostazioni", L.xSettings + L.boxW_settings / 2, H / 2 - 8);   // v1.90: abbreviato in verticale
+  canvas.drawCenterString(isNarrow(sw) ? T("Impost.", "Setup") : T("Impostazioni", "Settings"), L.xSettings + L.boxW_settings / 2, H / 2 - 8);   // v1.90: abbreviato in verticale
 }
 
 // x/y in coordinate SCHERMO (la barra occupa l'intera larghezza, non solo

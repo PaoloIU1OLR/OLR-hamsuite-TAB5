@@ -57,7 +57,11 @@ inline bool spotViewVisible(const ClusterSpot &s) {
   return true;
 }
 inline const char *spotViewLabel() {
-  switch (spotViewMode()) { case 0: return "Spot: tutti"; case 1: return "Spot: no POTA/SOTA"; default: return "Spot: nessuno"; }
+  switch (spotViewMode()) {   // v2.20: IT/EN
+    case 0: return T("Spot: tutti", "Spots: all");
+    case 1: return T("Spot: no POTA/SOTA", "Spots: no POTA/SOTA");
+    default: return T("Spot: nessuno", "Spots: none");
+  }
 }
 
 class ClusterPanel : public Panel {
