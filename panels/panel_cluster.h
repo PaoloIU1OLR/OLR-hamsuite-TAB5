@@ -149,7 +149,11 @@ public:
     // Indipendente dal filtro Modo/Banda: si combinano tutti insieme in
     // filteredSpots().
     if (hit(x, y, potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 40)) {
-      potaSotaOnly_ = !potaSotaOnly_;
+      // 04/12/2026: 3 stati a rotazione - Tutti -> Solo POTA/SOTA -> No POTA/SOTA ("separarli",
+      // richiesta utente: gli spot POTA/SOTA sommergevano il resto). "No POTA/SOTA" non e' salvato.
+      if (!potaSotaOnly_ && !noPotaSota_) potaSotaOnly_ = true;
+      else if (potaSotaOnly_) { potaSotaOnly_ = false; noPotaSota_ = true; }
+      else noPotaSota_ = false;
       cfg_.clusterPotaSotaOnly = potaSotaOnly_; configSave(cfg_);
       return;
     }
@@ -222,6 +226,7 @@ private:
   int bandFilter_ = 0; // indice in bandOptions_, 0 = "Tutte"
   int modeFilter_ = 0; // indice in modeOptions_, 0 = "Tutti"
   bool potaSotaOnly_ = false; // v2.1x: mostra solo spot POTA/SOTA
+  bool noPotaSota_ = false;   // 04/12/2026: nasconde gli spot POTA/SOTA (non persistito)
   bool cfgLoaded_ = false; // v2.04: i filtri si caricano da OlrConfig una volta sola
   String selCall_;          // v1.90: spot selezionato, per identita' (vedi onTouch)
   double selFreqKHz_ = 0;
@@ -587,6 +592,7 @@ private:
       if (band != "Tutte" && s.band != band) continue;
       if (mode != "Tutti" && s.mode != mode) continue;   // v1.90: modo dedotto (vedi deduceMode())
       if (potaSotaOnly_ && !s.isPota && !s.isSota) continue;   // v2.1x
+      if (noPotaSota_ && (s.isPota || s.isSota)) continue;     // 04/12/2026
       out.push_back(s);
     }
     return out;
@@ -635,10 +641,11 @@ private:
     // OK (verde, come gli spot POTA in lista) quando attivo per riconoscerlo
     // a colpo d'occhio dagli altri filtri (ACCENT_DIM).
     {
-      bool sel = potaSotaOnly_;
-      canvas.fillRoundRect(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36, 6, sel ? Theme::COL_OK : Theme::COL_SIDEBAR_BG);
+      bool sel = potaSotaOnly_ || noPotaSota_;
+      canvas.fillRoundRect(potaBtnX(), filterY_ + 48, potaBtnW_ - 4, 36, 6,
+                           potaSotaOnly_ ? Theme::COL_OK : (noPotaSota_ ? Theme::COL_WARN : Theme::COL_SIDEBAR_BG));
       canvas.setTextColor(sel ? Theme::COL_BG : Theme::COL_TEXT_DIM);
-      canvas.drawString("Solo POTA/SOTA", potaBtnX() + 8, filterY_ + 56);
+      canvas.drawString(potaSotaOnly_ ? "Solo POTA/SOTA" : (noPotaSota_ ? "No POTA/SOTA" : "Tutti gli spot"), potaBtnX() + 8, filterY_ + 56);
     }
   }
 

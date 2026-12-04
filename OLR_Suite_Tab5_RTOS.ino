@@ -2063,7 +2063,7 @@ static unsigned long g_lastDrawMsB = 0;
 #endif
 #endif
 void drawBootSplash() {
-  M5.Display.setRotation((computeRotation(2) + 3) % 4);
+  M5.Display.setRotation((computeRotation(0) + 3) % 4);   // 04/12 (2a prova): con 2 usciva capovolto di 180
   M5.Display.fillScreen(Theme::COL_BG);
 #ifdef OLR_HAS_SPLASH_IMAGE
   {
