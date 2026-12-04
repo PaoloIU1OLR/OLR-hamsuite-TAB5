@@ -1,4 +1,13 @@
-// OLR Suite Tab5 - v2.24 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.25 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.25 (04/12/2026): Home "tipo app del cellulare" (richiesta dell'utente): 8 riquadri uguali,
+// uno per funzione (Logbook, Cluster/POTA, CW, Waterfall, Satelliti, Loop, Rotore, Settaggi),
+// ognuno con icona colorata, nome e stato dal vivo; 4x2 in orizzontale, 2x4 in verticale. Sulla
+// Home niente barra laterale. Dentro le funzioni la barra e' a sole icone colorate (80 px invece
+// di 220): in cima l'icona Home, poi le funzioni, subito sotto (dopo una linea) Rotazione schermo
+// e Doppio pannello come icone (azzurro = attivo). Nuovo icons.h: icone disegnate con primitive
+// M5GFX, nessuna bitmap. Batteria e alba/tramonto sono ora nel riquadro Settaggi. La maniglia
+// apri/chiudi del menu non c'e' piu' (SIDEBAR_COLLAPSED nel config viene ignorato).
 //
 // v2.24 (04/12/2026): nuova schermata principale a 5 riquadri TOCCABILI (richiesta dell'utente):
 // Attivazione di oggi (QSO, barra verso i 10 QSO POTA, ultima ora, ultimi nominativi -> Log),
@@ -1478,7 +1487,7 @@
 #include "config.h"
 #include "wifi_mgr.h"
 #include "text_input.h"
-#include "dashboard.h"
+#include "dashboard.h"   // v2.25: include anche icons.h
 #include "status_bar.h"
 #include "panel_base.h"
 #include "radio_link.h"
@@ -1576,17 +1585,15 @@ constexpr int PANEL_WATERFALL = 10; // v2.00: indice del nuovo WaterfallPanel
 // dentro Satelliti, vedi panel_sat.h) - nella sidebar piu' corta c'e' spazio
 // per etichette piu' grandi (Theme::TXT_SIDEBAR in dashboard.h).
 const SidebarItem sidebarItems[] = {
-  {"Logbook",      PANEL_LOG},
-  {"Cluster/POTA", 1},
-  {"CW",           2},
-  {"Loop",         3},
-  {"Rotore",       4, "Rotator"},      // v2.20: terzo campo = etichetta inglese
-  {"Satelliti",    PANEL_SAT, "Satellites"},
-  // v1.98: "Settaggi" tolto da qui su richiesta dell'utente - si
-  // raggiungeva da due posti (menu laterale E scorciatoia nella barra di
-  // stato, vedi StatusBar::Action::OPEN_SETTINGS/PANEL_SETTINGS sopra),
-  // ridondante; resta raggiungibile solo dalla barra di stato.
-  {"Waterfall",    PANEL_WATERFALL},
+  // v2.25: stesso ordine e stessi colori della Home a riquadri; quarto campo = colore (icons.h)
+  {"Logbook",      PANEL_LOG,       Icons::LOG,       Icons::C_LOG},
+  {"Cluster/POTA", 1,               Icons::CLUSTER,   Icons::C_CLUSTER},
+  {"CW",           2,               Icons::CW,        Icons::C_CW},
+  {"Waterfall",    PANEL_WATERFALL, Icons::WATERFALL, Icons::C_WF},
+  {"Satelliti",    PANEL_SAT,       Icons::SAT,       Icons::C_SAT, "Satellites"},
+  {"Loop",         3,               Icons::LOOP,      Icons::C_LOOP},
+  {"Rotore",       4,               Icons::ROTOR,     Icons::C_ROTOR, "Rotator"},
+  // Settaggi: dalla Home (riquadro) o dalla scorciatoia nella barra di stato (v1.98).
 };
 const int sidebarCount = sizeof(sidebarItems) / sizeof(sidebarItems[0]);
 
@@ -1855,6 +1862,7 @@ void handleTouch() {
 
   // La tastiera virtuale (se visibile) ha priorita' su tutto il resto.
   if (TextInput::onTouch(t.x, t.y, sw, sh)) return;
+  dashboard.setHome(activePanel[0] < 0 && activePanel[1] < 0);   // v2.25: sulla Home niente barra laterale
 
   // Barra di stato in alto (v0.83): priorita' su sidebar/pannelli, sta
   // sopra a tutto. Usa coordinate schermo RAW (non spostate), perche' la
@@ -1862,13 +1870,14 @@ void handleTouch() {
   StatusBar::Action barAction = StatusBar::onTouch(t.x, t.y, config);
   if (barAction == StatusBar::Action::OPEN_SETTINGS) { selectPanel(PANEL_SETTINGS); return; }
 
-  // v2.00: maniglia apri/chiudi della sidebar ("<< Chiudi menu" / ">>"), su
-  // richiesta dell'utente di poter nascondere/ridurre il menu laterale -
-  // va controllata PRIMA di footer/sidebar, altrimenti il tocco sulla
-  // maniglia verrebbe interpretato come la voce 0 del menu.
-  if (dashboard.hitTestToggle(t.x, t.y)) {
-    dashboard.toggleCollapsed();
-    config.sidebarCollapsed = dashboard.collapsed(); configSave(config);   // v2.04
+  // v2.25: icona Home in cima alla barra laterale -> chiude il/i pannelli e torna alla Home.
+  if (dashboard.hitTestHomeBtn(t.x, t.y, sidebarCount)) {
+    if (activePanel[0] >= 0) panels[activePanel[0]]->onExit();
+    if (activePanel[1] >= 0) panels[activePanel[1]]->onExit();
+    activePanel[0] = activePanel[1] = -1;
+    focusedSlot = 0;
+    dashboard.setHome(true);
+    updateHomeInfo();
     return;
   }
 
@@ -2014,169 +2023,190 @@ static String homeFreqTxt(double hz) {
 }
 
 static void updateHomeInfo() {
-  HomeTile t[5];
+  // v2.25: Home "tipo app" - 8 riquadri uguali, uno per funzione, nello stesso ordine e con gli
+  // stessi colori della barra laterale. Stessi dati (gia' in memoria) della v2.24, ridistribuiti.
+  HomeTile t[8];
   time_t nowT = time(nullptr);
   bool clockOk = nowT > StatusBar::NTP_SANE_EPOCH;
   struct tm u; gmtime_r(&nowT, &u);
+  for (int i = 0; i < sidebarCount && i < 7; i++) {
+    t[i].title = sidebarItems[i].text();
+    t[i].icon = sidebarItems[i].icon;
+    t[i].color = sidebarItems[i].color;
+    t[i].target = sidebarItems[i].panelIndex;
+  }
 
-  // ---- 1) Attivazione di oggi -> Log
+  // ---- 1) Logbook (attivazione di oggi)
   {
     HomeTile &k = t[0];
-    k.target = PANEL_LOG;
     int total = 0, lastHour = 0, nCalls = 0;
     String first, last, calls[3];
     logPanel.homeSummary(total, first, last, lastHour, calls, nCalls, 3);
     bool act = config.logActivation && config.myPota.length();
     if (act) {
-      k.title = String(T("Attivazione ", "Activation ")) + config.myPota;
       k.big = String(total) + " / 10 QSO";
       k.bar = total / 10.0f;
       k.barCol = total >= 10 ? Theme::COL_OK : Theme::COL_WARN;
       k.bigCol = total >= 10 ? Theme::COL_OK : Theme::COL_TEXT;
-      if (total >= 10) k.add(T("Attivazione valida!", "Activation valid!"), Theme::COL_OK);
+      k.add(config.myPota + (total >= 10 ? String(T("  valida!", "  valid!")) : String("")), total >= 10 ? Theme::COL_OK : Theme::COL_ACCENT2);
     } else {
-      k.title = T("QSO di oggi", "Today's QSOs");
-      k.big = String(total) + " QSO";
+      k.big = String(total) + T(" QSO oggi", " QSOs today");
     }
     if (total > 0) {
-      k.add(String(T("Ultima ora: ", "Last hour: ")) + lastHour + " QSO", Theme::COL_TEXT);
-      if (first.length() == 4)
-        k.add(String(T("In aria dalle ", "On air since ")) + first.substring(0, 2) + ":" + first.substring(2) + " UTC");
+      k.add(String(T("Ultima ora: ", "Last hour: ")) + lastHour, Theme::COL_TEXT);
       String c;
       for (int i = 0; i < nCalls; i++) { if (i) c += "  "; c += calls[i]; }
-      k.add(String(T("Ultimi: ", "Last: ")) + c, Theme::COL_ACCENT);
+      k.add(c, Theme::COL_ACCENT);
     } else {
-      k.add(T("Nessun QSO ancora - tocca per il Log", "No QSOs yet - tap for the Log"));
+      k.add(T("Nessun QSO ancora", "No QSOs yet"));
     }
   }
 
-  // ---- 2) Radio -> Waterfall della radio attiva (o Settaggi se non collegata)
+  // ---- 4) Waterfall / radio (calcolato prima: la banda serve agli spot)
   RadioLink *rl = activeRadioLink();
-  double radioHz = (rl && rl->isConnected()) ? rl->frequencyHz() : 0;
+  bool radioOn = rl && rl->isConnected();
+  double radioHz = radioOn ? rl->frequencyHz() : 0;
   {
-    HomeTile &k = t[1];
-    k.title = "Radio";
-    if (rl && rl->isConnected()) {
+    HomeTile &k = t[3];
+    if (radioOn) {
       k.target = (config.radioType == 0) ? PANEL_SPECTRUM705 : PANEL_SPECTRUM_QMX;
-      k.title = String(config.radioType == 0 ? "IC-705" : (config.radioType == 1 ? "QMX" : "RedCorner")) + "  (" + rl->transportName() + ")";
       k.big = radioHz > 0 ? homeFreqTxt(radioHz) : String("---.---.---");
       k.bigCol = Theme::COL_ACCENT;
       String band = homeBandOf(radioHz / 1000.0);
       String m = rl->modeName();
-      k.add(String(T("Modo: ", "Mode: ")) + (m.length() ? m : String("?")) + (band.length() ? String(String("   ") + band) : String("")), Theme::COL_TEXT);
+      k.add((m.length() ? m : String("?")) + (band.length() ? String(String("  ") + band) : String("")), Theme::COL_TEXT);
       if (config.radioType == 0) {
         int sm = radioLink.sMeterRaw();
-        if (sm >= 0) {
-          String sTxt = sm <= 120 ? String("S") + (sm * 9 / 120) : String("S9+") + ((sm - 120) * 60 / 121);
-          k.add(String("S-meter: ") + sTxt, Theme::COL_OK);
-        }
+        if (sm >= 0) k.add(String("S-meter ") + (sm <= 120 ? String("S") + (sm * 9 / 120) : String("S9+") + ((sm - 120) * 60 / 121)), Theme::COL_OK);
       }
-      k.add(T("Tocca per il Waterfall", "Tap for the Waterfall"));
+      k.add(String(config.radioType == 0 ? "IC-705" : (config.radioType == 1 ? "QMX" : "RedCorner")) + "  " + rl->transportName());
     } else {
-      k.target = PANEL_SETTINGS;
-      k.big = "---";
-      k.bigCol = Theme::COL_TEXT_DIM;
       k.add(T("Radio non collegata", "Radio not connected"), Theme::COL_WARN);
-      k.add(T("Tocca per Settaggi > Radio", "Tap for Settings > Radio"));
     }
   }
 
-  // ---- 3) Ora e sole (non toccabile)
-  double lat = 0, lon = 0;
-  bool locOk = satcore::locToLatLon(config.locator.c_str(), lat, lon);
-  double riseH = -1, setH = -1;
-  bool sunOk = clockOk && locOk && sunTimes(u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, lat, lon, riseH, setH);
+  // ---- 2) Cluster / POTA (spot sulla banda della radio, se collegata)
+  {
+    HomeTile &k = t[1];
+    String band = homeBandOf(radioHz / 1000.0);
+    const auto &sp = clusterPanel.spots();
+    int cnt = 0;
+    String ln[4]; uint32_t lc[4]; int nl = 0;
+    for (size_t i = 0; i < sp.size(); i++) {
+      const ClusterSpot &c = sp[i];
+      if (!spotViewVisible(c)) continue;
+      if (band.length() && c.band != band) continue;
+      cnt++;
+      if (nl < 4) {
+        ln[nl] = c.call + "  " + String(c.freqKHz, 1) + (c.isPota ? " POTA" : (c.isSota ? " SOTA" : ""));
+        lc[nl++] = c.isPota ? Theme::COL_OK : (c.isSota ? Theme::COL_WARN : Theme::COL_TEXT);
+      }
+    }
+    if (sp.empty()) k.add(T("Cluster non collegato", "Cluster not connected"));
+    else {
+      k.big = String(cnt) + " spot" + (band.length() ? String(String(T(" su ", " on ")) + band) : String(""));
+      k.bigCol = Theme::COL_TEXT;
+      for (int i = 0; i < nl; i++) k.add(ln[i], lc[i]);
+    }
+  }
+
+  // ---- 3) CW
   {
     HomeTile &k = t[2];
-    k.title = T("Ora e sole", "Time and sun");
-    char b[24];
-    if (clockOk) { snprintf(b, sizeof(b), "%02d:%02d:%02d UTC", u.tm_hour, u.tm_min, u.tm_sec); k.big = b; }
-    else { k.big = "--:--:--"; k.bigCol = Theme::COL_TEXT_DIM; }
-    if (clockOk) {
-      time_t lt = nowT + (time_t) config.utcOffsetMin * 60;
-      struct tm l; gmtime_r(&lt, &l);
-      snprintf(b, sizeof(b), "%02d:%02d  %02d/%02d/%04d", l.tm_hour, l.tm_min, l.tm_mday, l.tm_mon + 1, l.tm_year + 1900);
-      k.add(String(T("Locale ", "Local ")) + b, Theme::COL_TEXT);
+    k.add(T("Trainer, CW Assist", "Trainer, CW Assist"), Theme::COL_TEXT);
+    k.add(T("Decoder e TX dal Tab", "Decoder and TX from the Tab"));
+  }
+
+  // ---- 5) Satelliti
+  {
+    HomeTile &k = t[4];
+    if (!satcore::clockSet()) {
+      k.add(T("Orologio non sincronizzato", "Clock not synchronized"), Theme::COL_WARN);
+    } else if (satcore::predRunning()) {
+      k.add(String(T("Calcolo passaggi... ", "Computing passes... ")) + satcore::predProgress() + "%");
+    } else {
+      static int idx[satcore::MAX_PASSES];
+      int n = satcore::passBuildView(idx, false);
+      uint32_t now = satcore::nowEpoch();
+      for (int i = 0; i < n && k.n < 4; i++) {
+        const satcore::Pass &p = satcore::passes()[idx[i]];
+        const satcore::Sat &sa = satcore::sats()[p.sat];
+        long toAos = (long) p.aos - (long) now;
+        String when;
+        if (toAos <= 0) when = T("IN CORSO", "NOW");
+        else if (toAos >= 3600) when = String(T("tra ", "in ")) + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
+        else when = String(T("tra ", "in ")) + (toAos / 60) + "m";
+        if (k.n == 0 && k.big.length() == 0) {
+          k.big = String(sa.name) + "  " + when;
+          k.bigCol = toAos <= 0 ? Theme::COL_OK : Theme::COL_WARN;
+          k.add(String(T("Elevazione max ", "Max elevation ")) + String((int) (p.maxEl + 0.5f)), Theme::COL_TEXT);
+        } else {
+          k.add(String(sa.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f)));
+        }
+      }
+      if (k.big.length() == 0 && k.n == 0)
+        k.add(satcore::qthOk() ? T("Nessun passaggio", "No passes") : T("Locatore non impostato", "Locator not set"));
     }
-    if (sunOk) {
-      double off = config.utcOffsetMin / 60.0;
-      k.add(String(T("Alba ", "Sunrise ")) + fmtHourMin(fmod(riseH + off + 24.0, 24.0)) + T("   Tramonto ", "   Sunset ") +
-                fmtHourMin(fmod(setH + off + 24.0, 24.0)) + T(" (loc.)", " (loc.)"),
-            Theme::COL_WARN);
-    } else if (!locOk) {
-      k.add(T("Alba/tramonto: imposta il locatore", "Sunrise/sunset: set the locator"));
+  }
+
+  // ---- 6) Loop
+  {
+    HomeTile &k = t[5];
+    if (loophttp::isLinked()) {
+      k.big = String(T("Pos ", "Pos ")) + loophttp::remotePos();
+      k.bigCol = Theme::COL_OK;
+      k.add(loophttp::remoteMoving() ? T("In movimento", "Moving") : T("Collegata", "Connected"), Theme::COL_TEXT);
+    } else if (loophttp::isConnecting()) {
+      k.add(T("Collegamento...", "Connecting..."), Theme::COL_WARN);
+    } else {
+      k.add(T("Non collegata", "Not connected"));
     }
+  }
+
+  // ---- 7) Rotore
+  {
+    HomeTile &k = t[6];
+    if (rotorhttp::isLinked()) {
+      k.big = String("Az ") + (rotorhttp::remoteAz() / 10) + "  El " + (rotorhttp::remoteEl() / 10);
+      k.bigCol = Theme::COL_OK;
+      k.add(rotorhttp::passActive() ? T("Passaggio in corso", "Pass in progress")
+                                    : (rotorhttp::remoteParked() ? T("Parcheggiato", "Parked") : T("Collegato", "Connected")),
+            Theme::COL_TEXT);
+    } else if (rotorhttp::isConnecting()) {
+      k.add(T("Collegamento...", "Connecting..."), Theme::COL_WARN);
+    } else {
+      k.add(T("Non collegato", "Not connected"));
+    }
+  }
+
+  // ---- 8) Settaggi (+ batteria, alba/tramonto: erano nel riquadro "Ora e sole" della v2.24)
+  {
+    HomeTile &k = t[7];
+    k.title = T("Settaggi", "Settings");
+    k.icon = Icons::SETTINGS;
+    k.color = Icons::C_SETTINGS;
+    k.target = PANEL_SETTINGS;
+    k.add(T("Radio, rete, lingua", "Radio, network, language"), Theme::COL_TEXT);
     int lvl = M5.Power.getBatteryLevel();
     bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
     int left = batt::minutesLeft(lvl, chg);
     if (lvl >= 0) {
       String bt = String(T("Batteria ", "Battery ")) + lvl + "%";
-      if (chg) bt += T("  (in carica)", "  (charging)");
-      else if (left >= 0) bt += String(T("  ~", "  ~")) + (left / 60) + "h" + (left % 60 < 10 ? "0" : "") + (left % 60) + T(" rimaste", " left");
+      if (chg) bt += T(" (in carica)", " (charging)");
+      else if (left >= 0) bt += String("  ~") + (left / 60) + "h" + (left % 60 < 10 ? "0" : "") + (left % 60);
       k.add(bt, lvl <= 20 && !chg ? Theme::COL_ERR : Theme::COL_TEXT_DIM);
     }
+    double lat = 0, lon = 0, riseH = -1, setH = -1;
+    bool locOk = satcore::locToLatLon(config.locator.c_str(), lat, lon);
+    if (clockOk && locOk && sunTimes(u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, lat, lon, riseH, setH)) {
+      double off = config.utcOffsetMin / 60.0;
+      k.add(String(T("Alba ", "Sunrise ")) + fmtHourMin(fmod(riseH + off + 24.0, 24.0)) + T("  Tram. ", "  Sunset ") +
+                fmtHourMin(fmod(setH + off + 24.0, 24.0)),
+            Theme::COL_WARN);
+    }
   }
 
-  // ---- 4) Spot -> Cluster (sulla banda della radio, se collegata)
-  {
-    HomeTile &k = t[3];
-    k.target = 1;   // Cluster/POTA-SOTA
-    String band = homeBandOf(radioHz / 1000.0);
-    k.title = band.length() ? String(String(T("Spot ", "Spots ")) + band + T(" (banda radio)", " (radio band)")) : String(T("Ultimi spot", "Latest spots"));
-    const auto &sp = clusterPanel.spots();
-    for (size_t i = 0; i < sp.size() && k.n < HomeTile::MAXL; i++) {
-      const ClusterSpot &c = sp[i];
-      if (!spotViewVisible(c)) continue;   // filtro spot POTA/SOTA (vedi panel_cluster.h)
-      if (band.length() && c.band != band) continue;
-      String tag = c.isPota ? " POTA" : (c.isSota ? " SOTA" : "");
-      k.add(c.call + "  " + String(c.freqKHz, 1) + "  " + c.timeUtc + tag,
-            c.isPota ? Theme::COL_OK : (c.isSota ? Theme::COL_WARN : Theme::COL_TEXT));
-    }
-    if (k.n == 0) k.add(sp.empty() ? T("Nessuno spot (Cluster non collegato?)", "No spots (Cluster not connected?)")
-                                   : T("Nessuno spot con questi filtri", "No spots with these filters"));
-  }
-
-  // ---- 5) Prossimo satellite -> Satelliti
-  {
-    HomeTile &k = t[4];
-    k.target = PANEL_SAT;
-    k.title = T("Prossimo satellite", "Next satellite");
-    static const int kSatLines = HomeTile::MAXL;
-    String sat[kSatLines];
-    int ns = 0;
-  if (!satcore::clockSet()) {
-    sat[ns++] = T("Orologio non sincronizzato", "Clock not synchronized");
-  } else if (satcore::predRunning()) {
-    bool haveCache = satcore::predCacheEpoch() > 0;
-    sat[ns++] = String(haveCache ? T("Aggiornamento in corso... ", "Updating... ") : T("Ricerca passaggi... ", "Searching passes... ")) +
-                satcore::predProgress() + "%";
-  } else {
-    static int idx[satcore::MAX_PASSES];
-    int n = satcore::passBuildView(idx, false);
-    if (satcore::predCacheEpoch() > 0) {
-      long ageS = (long) satcore::nowEpoch() - (long) satcore::predCacheEpoch();
-      String ageStr = ageS < 60 ? String(T("poco fa", "just now"))
-                                : (ageS < 3600 ? String(String(ageS / 60) + T(" min fa", " min ago")) : String(String(ageS / 3600) + T("h fa", "h ago")));
-      sat[ns++] = String(T("Passaggi calcolati ", "Passes computed ")) + ageStr;
-    }
-    int before = ns;
-    uint32_t now = satcore::nowEpoch();
-    for (int i = 0; i < n && ns < kSatLines; i++) {
-      const satcore::Pass &p = satcore::passes()[idx[i]];
-      const satcore::Sat &s = satcore::sats()[p.sat];
-      long toAos = (long) p.aos - (long) now;
-      String when;
-      if (toAos <= 0) when = T("IN CORSO", "NOW");
-      else if (toAos >= 3600) when = String(T("tra ", "in ")) + (toAos / 3600) + "h" + ((toAos % 3600) / 60) + "m";
-      else when = String(T("tra ", "in ")) + (toAos / 60) + "m" + (toAos % 60) + "s";
-      sat[ns++] = String(s.name) + "  " + when + "  el " + String((int) (p.maxEl + 0.5f));
-    }
-    if (ns == before) sat[ns++] = satcore::qthOk() ? T("Nessun passaggio (apri Satelliti)", "No passes (open Satellites)") : T("Locatore non impostato (Settaggi)", "Locator not set (Settings)");
-  }
-    for (int i = 0; i < ns; i++) k.add(sat[i], i == 0 ? Theme::COL_TEXT : Theme::COL_TEXT_DIM);
-  }
-
-  dashboard.setHomeTiles(t, 5);
+  dashboard.setHomeTiles(t, 8);
 }
 
 // v1.90: canvas dei pannelli tenuti in vita tra un frame e l'altro. Prima
@@ -2614,11 +2644,14 @@ void loop() {
     int sh = Theme::screenH();
 
     int selA = -1, selB = -1;
+    // v2.25: gli spettri 705/QMX si accendono sull'icona Waterfall, il Radar su Satelliti
+    auto navOf = [](int p) { return (p == PANEL_SPECTRUM705 || p == PANEL_SPECTRUM_QMX) ? PANEL_WATERFALL : (p == PANEL_RADAR ? PANEL_SAT : p); };
     for (int i = 0; i < sidebarCount; i++) {
-      if (sidebarItems[i].panelIndex == activePanel[0]) selA = i;
-      if (sidebarItems[i].panelIndex == activePanel[1]) selB = i;
+      if (activePanel[0] >= 0 && sidebarItems[i].panelIndex == navOf(activePanel[0])) selA = i;
+      if (activePanel[1] >= 0 && sidebarItems[i].panelIndex == navOf(activePanel[1])) selB = i;
     }
     pollInputAgain();   // v2.08: appena prima della fase di disegno vera e propria
+    dashboard.setHome(activePanel[0] < 0 && activePanel[1] < 0);   // v2.25
     phMark(3, phT);   // backup log, config, rotazione, orologio
     dashboard.draw(canvas, sidebarItems, sidebarCount, selA, selB, config.rotationMode);
     phMark(4, phT);   // barra laterale

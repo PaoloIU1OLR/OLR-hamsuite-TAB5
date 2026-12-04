@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.24
+# OLR Suite Tab5 — v2.25
 
 *Versione italiana: [README.md](README.md)*
 
@@ -32,7 +32,7 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 
 | Menu item | What it does |
 |---|---|
-| **Home** | 5 tappable tiles: **Today's activation** (QSOs, progress to the 10 POTA QSOs, last calls → Log), **Radio** (frequency, mode, S-meter → Waterfall), **Time and sun** (UTC/local, sunrise/sunset from the locator, battery with estimated runtime), **Spots** on the radio's band (→ Cluster), **Next satellite** (→ Satellites) |
+| **Home** | One coloured tile per function, phone-app style: **Logbook** (today's QSOs, progress to the 10 POTA QSOs, last calls), **Cluster/POTA** (spots on the radio's band), **CW**, **Waterfall** (frequency, mode, S-meter), **Satellites** (next passes), **Loop**, **Rotator**, **Settings** (battery runtime, sunrise/sunset). Tap = open the function |
 | **Light QRP Log** | Fast logging for activations: big callsign field with dupe check, pile-up flow (Enter: Callsign → RST TX → RST RX → save), mode buttons (read from the 705 when connected), frequency → band, my POTA/SOTA activation or the worked station's reference, automatic **QRZ.com** lookup, Contest mode (exchange + serial), edit/delete QSOs, ADIF on SD + backup |
 | **Cluster / POTA-SOTA** | Telnet DX cluster (auto reconnect, `sh/dx 30`) + **POTA/SOTA spots from the public APIs** in the same list (10 min refresh); band/mode/POTA-SOTA filters; **Go to QRG** sets frequency and mode from the band plan; scrollable list |
 | **CW** | **Trainer** (Characters, 5-groups, Callsigns, Koch; Farnsworth, volume, custom characters), **Assist** (CW decoder from 705 WiFi / Tab5 microphone / USB, callsign highlighting, reply macros sent by the radio via CI-V 0x17, free text), **TX paddle** (iambic A/B keyer on Grove, local practice only: Free, Exercise, Phrase, simulated QSO), Settings |
@@ -42,7 +42,7 @@ The old "stable" fork (up to v1.94) is kept in the `stable-legacy` branch.
 | **Waterfall** | **IC-705**: CI-V scope in 705/JTDX style with a full radio bar (see below). **QMX**: USB I/Q panadapter with our own FFT |
 | **Settings** | General (language, callsign, locator, altitude, time zone, brightness, display sleep, QRZ credentials, POTA park), Network (4 home WiFi networks, Cluster, log backup), Radio (IC-705 WiFi AP / network / USB, QMX, RedCorner) |
 
-Also: split view with two panels, collapsible sidebar, automatic/locked
+Also: split view with two panels, slim coloured icon sidebar (with Home, rotation and split view), automatic/locked
 rotation, on-screen keyboard when the A164 is missing (the A164 is detected
 even if plugged in after power-on), display sleep after inactivity with wake
 on key or touch, boot splash, SD configuration shared with the Cardputer suite
@@ -123,6 +123,7 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.25** (04/12/2026) — **App-style icon home**: one coloured tile per function with live status; inside each function a slim icon sidebar (Home, functions, rotation, split view).
 - **v2.24** (04/12/2026) — New home screen with 5 tappable tiles (portrait too).
 - **v2.23** (04/12/2026) — Contest panel (WA7BNM calendar) removed. The Log's Contest mode stays.
 - **v2.22** (04/12/2026) — **Rotator tracking over WiFi**: from the Satellites panel the full pass is sent to the rotator (/api/passload), with automatic WiFi switching radio ↔ rotator.
