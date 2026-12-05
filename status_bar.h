@@ -38,15 +38,15 @@ enum class Action { NONE, OPEN_SETTINGS, CYCLE_BRIGHTNESS };   // v2.31: + tasto
 // differenza tra le selezioni, la minima puo' essere piu' bassa"): 3/10/25/55/100%. La
 // percezione dell'occhio e' circa logaritmica, quindi passi crescenti sembrano uniformi.
 // Usati anche dalla riga "Luminosita'" in Settaggi (stesso array, BRIGHT_STEPS).
-static const uint8_t BRIGHT_STEPS[5] = {8, 26, 64, 140, 255};
+static const uint8_t BRIGHT_STEPS[5] = {3, 26, 64, 140, 255};   // v2.38: primo livello ~1% (prima 3%)
 inline uint8_t nextBrightness(uint8_t cur) {
-  for (int i = 0; i < 5; i++) if (BRIGHT_STEPS[i] > cur + 2) return BRIGHT_STEPS[i];
+  for (int i = 0; i < 5; i++) if (BRIGHT_STEPS[i] > cur + 1) return BRIGHT_STEPS[i];
   return BRIGHT_STEPS[0];
 }
 // v2.37: indice del livello attuale (0-4) - per i raggi del sole nella barra.
 inline int brightnessLevel(uint8_t cur) {
   int lv = 0;
-  for (int i = 0; i < 5; i++) if (cur + 2 >= BRIGHT_STEPS[i]) lv = i;
+  for (int i = 0; i < 5; i++) if (cur + 1 >= BRIGHT_STEPS[i]) lv = i;
   return lv;
 }
 

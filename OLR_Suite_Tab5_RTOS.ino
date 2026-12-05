@@ -1,4 +1,7 @@
-// OLR Suite Tab5 - v2.37 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.38 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.38 (05/12/2026): primo livello di luminosita' (1 raggio di sole) molto piu' basso, ~1%
+// (BRIGHT_STEPS[0] = 3 su 255, prima 8) su richiesta dell'utente; minimo da SD sceso a 3.
 //
 // v2.37 (05/12/2026): tre richieste dell'utente.
 //  1) Luminosita': livelli 3/10/25/55/100% (prima 20/40/60/80/100%, poca differenza e minimo
@@ -2574,7 +2577,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.37"
+#define OLR_FW_VERSION "v2.38"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;
