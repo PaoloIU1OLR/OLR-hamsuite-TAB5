@@ -34,10 +34,20 @@ enum class Action { NONE, OPEN_SETTINGS, CYCLE_BRIGHTNESS };   // v2.31: + tasto
 // pressione passa al livello successivo e resta memorizzata al riavvio). Stessi 5 passi della
 // riga "Luminosita'" in Settaggi (20/40/60/80/100%, mai a zero: schermo nero); dopo il 100%
 // si riparte dal 20%. Il .ino applica il valore (setBrightness) e lo salva su SD (BRIGHT).
+// v2.37: livelli piu' distinti e minimo molto piu' basso (richiesta dell'utente: "poca
+// differenza tra le selezioni, la minima puo' essere piu' bassa"): 3/10/25/55/100%. La
+// percezione dell'occhio e' circa logaritmica, quindi passi crescenti sembrano uniformi.
+// Usati anche dalla riga "Luminosita'" in Settaggi (stesso array, BRIGHT_STEPS).
+static const uint8_t BRIGHT_STEPS[5] = {8, 26, 64, 140, 255};
 inline uint8_t nextBrightness(uint8_t cur) {
-  static const uint8_t steps[5] = {51, 102, 153, 204, 255};
-  for (int i = 0; i < 5; i++) if (steps[i] > cur + 5) return steps[i];
-  return steps[0];
+  for (int i = 0; i < 5; i++) if (BRIGHT_STEPS[i] > cur + 2) return BRIGHT_STEPS[i];
+  return BRIGHT_STEPS[0];
+}
+// v2.37: indice del livello attuale (0-4) - per i raggi del sole nella barra.
+inline int brightnessLevel(uint8_t cur) {
+  int lv = 0;
+  for (int i = 0; i < 5; i++) if (cur + 2 >= BRIGHT_STEPS[i]) lv = i;
+  return lv;
 }
 
 // Soglia di sanità per l'epoch NTP, stessa convenzione usata altrove nella
@@ -157,9 +167,8 @@ inline void draw(M5Canvas &canvas, const OlrConfig &cfg, const RadioLink &radio,
   // --- v2.31: tasto luminosita' - un sole i cui raggi accesi indicano il livello attuale
   //     (8 raggi = 100%), tocco = livello successivo (vedi nextBrightness()). ---
   {
-    int pct = (int) cfg.brightness * 100 / 255;
-    int lit = (pct * 8 + 50) / 100;
-    if (lit < 1) lit = 1;
+    static const int kLit[5] = {1, 2, 4, 6, 8};   // v2.37: raggi accesi per livello (1..5)
+    int lit = kLit[brightnessLevel(cfg.brightness)];
     int cx = L.xBright + L.boxW_bright / 2, cy = H / 2;
     canvas.fillRoundRect(L.xBright + 2, cy - 20, L.boxW_bright - 4, 40, 8, Theme::COL_PANEL_BG);
     canvas.fillCircle(cx, cy, 6, Theme::COL_ACCENT2);

@@ -105,6 +105,7 @@ public:
   // e si salva ad ogni tocco che cambia qualcosa".
   void onEnter() override {
     if (!cfgLoaded_) { loadFromCfg(); cfgLoaded_ = true; }
+    autoPickSource();   // v2.37
     if (!cwSmartLoaded_) {
       cwSmart_.begin(&cfg_);
       cwTx_.begin(radio_);
@@ -649,7 +650,7 @@ private:
   // 03/12/2026: allineamento al Cardputer (cwassist.h radioService()/
   // applyDecoderSettings()): pitch CW e modo letti dalla radio, ricerca del
   // tono scelta dall'utente ("vicino" diventa "auto" se la radio non e' in CW).
-  int userToneMode_ = cwdec::Decoder::TONE_NEAR;
+  int userToneMode_ = cwdec::Decoder::TONE_AUTO;   // v2.37: default Auto (richiesta dell'utente)
   unsigned long lastModePollMs_ = 0, lastPitchPollMs_ = 0, lastDiagMs_ = 0;
   uint32_t diagPktPrev_ = 0, diagPushPrev_ = 0;
   int diagPktRate_ = 0, diagSampleRate_ = 0;
@@ -2122,7 +2123,22 @@ private:
     if (!decTask_) xTaskCreatePinnedToCore(decTaskEntry, "cwdec", 8192, this, 2, &decTask_, 0);
   }
 
+  // v2.37: sorgente scelta in automatico dallo stato della radio (richiesta dell'utente):
+  // nessuna connessione -> microfono, CAT via cavo -> USB, CAT via WiFi -> WiFi. Si applica
+  // solo quando lo stato della connessione CAMBIA (e a ascolto fermo): una scelta fatta a
+  // mano col tasto "Sorgente" resta valida finche' la radio non si collega/scollega.
+  int lastLinkState_ = -1;   // -1 mai visto, 0 nessuna, 1 USB, 2 WiFi
+  void autoPickSource() {
+    int st = 0;
+    if (radio_ && radio_->isConnected()) st = (strcmp(radio_->transportName(), "USB") == 0) ? 1 : 2;
+    if (st == lastLinkState_) return;
+    lastLinkState_ = st;
+    if (assistOn_ || cwassist::demoActive()) return;   // ascolto in corso: non si tocca
+    cwassist::setSource(st == 1 ? cwassist::SRC_USB : st == 2 ? cwassist::SRC_WIFI : cwassist::SRC_MIC);
+  }
+
   void pumpAssist() {
+    autoPickSource();   // v2.37
     cwTx_.pump();   // v2.1x: la TX avanza anche se l'ascolto e' spento (assistOn_ false)
     if (!assistOn_) { decRun_ = false; lastPumpMs_ = 0; }
     if (assistOn_) {

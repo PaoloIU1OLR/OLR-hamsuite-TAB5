@@ -1,4 +1,13 @@
-// OLR Suite Tab5 - v2.36 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.37 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.37 (05/12/2026): tre richieste dell'utente.
+//  1) Luminosita': livelli 3/10/25/55/100% (prima 20/40/60/80/100%, poca differenza e minimo
+//     troppo alto), condivisi tra tasto "sole" e Settaggi (StatusBar::BRIGHT_STEPS); il sole
+//     accende 1/2/4/6/8 raggi. Minimo accettato da SD (BRIGHT) sceso da 10 a 8.
+//  2) CW Assist: "Tono" parte su Auto (prima "vicino").
+//  3) CW Assist: sorgente automatica - microfono se il 705 non e' collegato, USB se il CAT e'
+//     via cavo, WiFi se via WiFi (PanelCw::autoPickSource()). Scatta solo quando cambia lo
+//     stato della connessione e ad ascolto fermo, cosi' una scelta manuale resta valida.
 //
 // v2.36 (05/12/2026): audio USB IC-705 - la diagnostica v2.35 mostrava pacchetti tutti vuoti
 // (pkt 0/48464). Causa: usb_host_interface_claim() di ESP-IDF non invia SET_INTERFACE, quindi
@@ -2565,7 +2574,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.36"
+#define OLR_FW_VERSION "v2.37"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;

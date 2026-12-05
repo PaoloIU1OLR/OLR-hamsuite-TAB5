@@ -51,7 +51,7 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "RPASS") cfg.radioPass = val;
   else if (key == "RCIV") { long a = strtol(val.c_str(), nullptr, 16); if (a > 0 && a < 0xE0) cfg.radioCivAddr = (uint8_t) a; }
   else if (key == "LANG") { String v = val; v.toUpperCase(); cfg.lang = (v == "EN") ? 1 : 0; }   // v2.20
-  else if (key == "BRIGHT") cfg.brightness = (uint8_t) constrain(val.toInt(), 10, 255);
+  else if (key == "BRIGHT") cfg.brightness = (uint8_t) constrain(val.toInt(), 8, 255);
   else if (key == "SLEEP") cfg.standbySeconds = (uint16_t) max(0L, val.toInt());
   else if (key == "ROTATION_MODE") cfg.rotationMode = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "UTCOFFMIN") cfg.utcOffsetMin = (int16_t) constrain(val.toInt(), -12 * 60, 14 * 60);

@@ -30,6 +30,7 @@
 #include "../radio_icom705_link.h"
 #include "../radio_qmx_link.h"
 #include "../wifi_mgr.h"
+#include "../status_bar.h"       // v2.37: livelli di luminosita' condivisi (StatusBar::nextBrightness)
 #include "../http_loop_rotor.h"   // 03/12/2026: vedi toggleRadioConnect() - va liberato il WiFi dalla Loop/Rotore prima di riagganciare il 705
 #include <WiFi.h>   // v1.92: scansione reti nella pagina WiFi (WiFi.scanNetworks())
 
@@ -369,11 +370,9 @@ private:
         configSave(cfg_);
         break;
       case A_BRIGHT: {
-        // passi 20/40/60/80/100% -> poi di nuovo 20% (mai a zero: schermo nero)
-        static const uint8_t steps[5] = {51, 102, 153, 204, 255};
-        int next = 0;   // se gia' al massimo (o oltre l'ultimo passo) si riparte dal 20%
-        for (int i = 0; i < 5; i++) { if (steps[i] > cfg_.brightness + 5) { next = i; break; } }
-        cfg_.brightness = steps[next];
+        // v2.37: passi 3/10/25/55/100% -> poi di nuovo 3% (mai a zero: schermo nero),
+        // stessi livelli del tasto "sole" della barra (StatusBar::nextBrightness)
+        cfg_.brightness = StatusBar::nextBrightness(cfg_.brightness);
         M5.Display.setBrightness(cfg_.brightness);
         configSave(cfg_);
         break;
