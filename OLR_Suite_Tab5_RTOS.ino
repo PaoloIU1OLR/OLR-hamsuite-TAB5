@@ -1,4 +1,15 @@
-// OLR Suite Tab5 - v2.38 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.39 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.39 (05/12/2026): due richieste dell'utente.
+//  1) Cuffie: inserendole si sentiva l'audio anche dall'altoparlante (M5Unified accende
+//     sempre l'amplificatore NS4150B). Nuovo audio_route.h: legge HP_DET (espansore 0x43,
+//     P7) ogni ~200 ms e con le cuffie inserite tiene spento SPK_EN (P1); togliendole si
+//     riaccende se l'altoparlante e' in uso.
+//  2) Decoder CW, parole attaccate: a fine parola cw_split.h prova a dividerla in pezzi
+//     riconosciuti (CQ, DE, TU, 73, 5NN, POTA..., nominativi, RST) con regole prudenti
+//     (nomi, parole normali, locatori e nominativi interi restano interi). Esempi:
+//     DEF5ROXF5ROX -> DE F5ROX F5ROX, CQCQDEIU1OLR -> CQ CQ DE IU1OLR, TU73 -> TU 73.
+//     CwSmart::wordDone() inserisce gli spazi nel testo e riconosce ogni pezzo da solo.
 //
 // v2.38 (05/12/2026): primo livello di luminosita' (1 raggio di sole) molto piu' basso, ~1%
 // (BRIGHT_STEPS[0] = 3 su 255, prima 8) su richiesta dell'utente; minimo da SD sceso a 3.
@@ -1596,6 +1607,7 @@
 #include "text_input.h"
 #include "dashboard.h"   // v2.25: include anche icons.h
 #include "status_bar.h"
+#include "audio_route.h"   // v2.39: cuffie inserite = altoparlante spento
 #include "panel_base.h"
 #include "key_nav.h"   // v2.28: navigazione frecce/Invio/Tab/Esc dalla tastiera fisica
 #include "radio_link.h"
@@ -2577,7 +2589,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.38"
+#define OLR_FW_VERSION "v2.39"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;
@@ -2836,6 +2848,7 @@ void loop() {
   unsigned long loopStartMs = millis();   // v1.96: vedi delay() adattivo in fondo a loop()
   uint32_t phT = loopStartMs;
   memset(g_ph, 0, sizeof(g_ph));
+  AudioRoute::poll();   // v2.39: con le cuffie inserite spegne l'amplificatore dell'altoparlante (ogni ~200 ms)
 
   // v2.00-RTOS (esperimento): M5.update() NON si chiama piu' qui - lo fa
   // in continuazione il task inputPollTask() (vedi sopra handleTouch()),

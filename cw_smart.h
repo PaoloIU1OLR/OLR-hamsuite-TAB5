@@ -20,6 +20,7 @@
 #include <SD.h>
 #include <ctype.h>
 #include "cwactx_core.h"
+#include "cw_split.h"   // v2.39: parole attaccate (CQCQDEIU1OLR -> CQ CQ DE IU1OLR)
 #include "config.h"
 
 class CwSmart {
@@ -372,13 +373,51 @@ private:
   static void colorSpan(String &attr, uint32_t from, uint32_t to, char code) {
     for (uint32_t p = from; p < to && p < attr.length(); p++) if (attr[p] == '0') attr[p] = code;
   }
-  // PORTATO da wordDone() di cwassist.h.
+  // v2.39: a fine parola si prova prima a dividere le parole attaccate (cw_split.h):
+  // se conviene, si inseriscono gli spazi nel testo (e negli attributi) e ogni pezzo viene
+  // riconosciuto per conto suo, come se fosse arrivato separato.
   void wordDone(String &text, String &attr) {
     if (wordBuf_.length() == 0) return;
     String w = wordBuf_;
     wordBuf_ = "";
+    uint32_t start = wordStart_;
+    uint32_t n = w.length();
+    // si divide solo se il testo contiene ancora esattamente la parola in fondo
+    if (n >= 3 && start + n == text.length() && attr.length() == text.length() && text.substring(start) == w) {
+      String me = cfg_ ? cfg_->callsign : String("");
+      int sl = me.indexOf('/');
+      if (sl >= 0) me = me.substring(0, sl);
+      me.toUpperCase();
+      int cuts[cwsplit::MAXW];
+      int k = cwsplit::split(w.c_str(), me.c_str(), cuts, cwsplit::MAXW - 1);
+      if (k > 0) {
+        String nt = text.substring(0, start), na = attr.substring(0, start);
+        for (int i = 0; i <= k; i++) {
+          int a = (i == 0) ? 0 : cuts[i - 1];
+          int b = (i == k) ? (int) n : cuts[i];
+          if (i > 0) { nt += ' '; na += '0'; }
+          nt += w.substring(a, b);
+          na += attr.substring(start + a, start + b);
+        }
+        text = nt; attr = na;
+        uint32_t pos = start;
+        for (int i = 0; i <= k; i++) {
+          int a = (i == 0) ? 0 : cuts[i - 1];
+          int b = (i == k) ? (int) n : cuts[i];
+          processWord(w.substring(a, b), pos, pos + (b - a), attr);
+          pos += (b - a) + 1;
+        }
+        return;
+      }
+    }
+    processWord(w, start, text.length(), attr);
+  }
+
+  // PORTATO da wordDone() di cwassist.h (v2.39: la parola arriva gia' isolata, con
+  // posizione di inizio/fine nel testo).
+  void processWord(String w, uint32_t start, uint32_t tlen, String &attr) {
     int n = w.length();
-    uint32_t start = wordStart_, cstart = wordStart_;
+    uint32_t cstart = start;
     bool afterDe = (prevWord_ == "DE");
     // "DEIK1ABC": DE attaccato al nominativo
     if (n > 5 && w[0] == 'D' && w[1] == 'E' && callLike(w.substring(2))) {
@@ -404,7 +443,6 @@ private:
     String nw = nwBuf;
     cwactx::Kind kind = cwactx::kindOf(nw.c_str());
     bool mine = isMyCall(w);
-    uint32_t tlen = text.length();
     if (pts) {
       colorSpan(attr, cstart, tlen, '4');
       callVote(w, pts);

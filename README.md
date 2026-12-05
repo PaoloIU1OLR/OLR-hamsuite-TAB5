@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.38
+# OLR Suite Tab5 — v2.39
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -125,6 +125,7 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.39** (05/12/2026) — Con le cuffie inserite l'altoparlante si spegne. Decoder CW: le parole attaccate vengono divise in pezzi riconosciuti (CQCQDEIU1OLR → CQ CQ DE IU1OLR, TU73 → TU 73); nomi, locatori e nominativi interi restano interi.
 - **v2.38** (05/12/2026) — Primo livello di luminosità molto più basso (~1%), utile di notte.
 - **v2.37** (05/12/2026) — Luminosità a 5 livelli più distinti (3/10/25/55/100%, minimo molto più basso). CW Assist: tono di default su Auto; sorgente scelta in automatico (microfono senza radio, USB se il 705 è collegato via cavo, WiFi se via WiFi).
 - **v2.36** (05/12/2026) — CW Assist via cavo USB funzionante: l'audio dell'IC-705 arriva dal cavo (attivazione esplicita dello stream audio, SET_INTERFACE). Compilazione con PlatformIO (cartella `platformio/`) per poter alzare il limite dei descrittori USB a 2048 byte. **Nota:** sul 705 mettere OFF *SET > Function > Charging (Power ON)* e *USB Power Input (Phone, Tablet, PC)*, altrimenti la radio si ricarica dal Tab5 e il rumore in ricezione sale molto.
