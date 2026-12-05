@@ -1,4 +1,14 @@
-// OLR Suite Tab5 - v2.34 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.36 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.36 (05/12/2026): audio USB IC-705 - la diagnostica v2.35 mostrava pacchetti tutti vuoti
+// (pkt 0/48464). Causa: usb_host_interface_claim() di ESP-IDF non invia SET_INTERFACE, quindi
+// il codec restava sull'alt-setting 0 (banda zero). Ora la richiesta si manda esplicitamente
+// dopo il claim (radio_icom705.h usbAudioSetInterface()), prima della frequenza (SET_CUR).
+//
+// v2.35 (05/12/2026): compilata con PlatformIO (core ricompilato, limite USB 2048) l'audio
+// USB del 705 viene agganciato ("streaming attivo 48000") ma al decoder arrivano 0 campioni
+// con transfer tutti ok. CW Assist mostra ora il dettaglio dei pacchetti isocroni: quanti con
+// dati, byte totali, lunghezza/stato dell'ultimo, chiamate al sink, canali e mps letti.
 //
 // v2.34 (05/12/2026): log seriale dell'utente.
 // (1) Riavvio staccando il cavo dalla USB-A: abort dentro lo stack USB (hub.c,
@@ -2555,7 +2565,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.34"
+#define OLR_FW_VERSION "v2.36"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;

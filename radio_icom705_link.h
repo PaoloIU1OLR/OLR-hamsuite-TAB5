@@ -117,6 +117,8 @@ public:
   void requestUsbAudio(bool on) { icom705::requestUsbAudio(on); }
   uint32_t usbAudioSampleRateHz() const { return icom705::usbAudioSampleRateHz(); }
   const icom705::UsbAudDiag& usbAudioDiag() const { return icom705::usbAudioDiag(); }   // v2.32
+  uint8_t  usbAudioChannels() const { return icom705::usbAudioChannels(); }   // v2.35
+  uint16_t usbAudioMps() const { return icom705::usbAudioMps(); }
   int usbDevInfoCount() const { return icom705::usbDevInfoCount(); }                        // v2.33
   const icom705::UsbDevInfo& usbDevInfo(int i) const { return icom705::usbDevInfo(i); }
 

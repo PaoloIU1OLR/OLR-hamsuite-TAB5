@@ -1162,6 +1162,12 @@ private:
         if (dg.submitErr > 0) err += T("  ERR submit:", "  ERR submit:") + String(dg.submitErr, HEX);
         if (dg.onOtherDev) err += T("  (hub)", "  (hub)");
         err += "  ok/err:" + String(dg.xferOk) + "/" + String(dg.xferBad);
+        // v2.35: dettaglio dei pacchetti (byte veri arrivati) e formato letto dal descrittore
+        err += "  pkt:" + String(dg.pktData) + "/" + String(dg.pktTotal) +
+               " byte:" + String(dg.bytesTotal) + " ult:" + String(dg.lastLen) + "/st" + String(dg.lastSt) +
+               " bad:" + String(dg.pktBadSt) + " sink:" + String(dg.sinkCalls) +
+               "  fmt:" + String(radio_->usbAudioChannels()) + "ch mps" + String(radio_->usbAudioMps()) +
+               " setIf:" + String(dg.setIfOk);   // v2.36: 1 = alt-setting attivato dal codec
         drawStat(canvas, String("Audio USB: ") + (radio_->usbAudioEnabled() ? T("streaming attivo", "streaming active") : T("streaming NON attivo", "streaming NOT active")) +
                           "   " + String(radio_->usbAudioSampleRateHz()) + " Hz" +
                           T("   campioni/s: ", "   samples/s: ") + String(diagSampleRate_) +

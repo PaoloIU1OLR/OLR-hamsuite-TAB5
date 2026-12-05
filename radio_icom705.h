@@ -902,6 +902,17 @@ struct UsbAudDiag {
     int     submitErr;   // esito usb_host_transfer_submit (0 = ok, -1 = mai provato)
     uint32_t xferOk;     // transfer isocroni completati
     uint32_t xferBad;    // transfer isocroni con errore
+    // v2.35: dettaglio per pacchetto (prima prova col core ricompilato: transfer ok ma
+    // 0 campioni al decoder - servono i byte veri arrivati nei pacchetti)
+    uint32_t pktTotal;   // pacchetti isocroni visti
+    uint32_t pktData;    // pacchetti con almeno 1 byte
+    uint32_t pktBadSt;   // pacchetti con stato diverso da COMPLETED
+    uint32_t bytesTotal; // byte audio ricevuti
+    uint16_t lastLen;    // lunghezza dell'ultimo pacchetto
+    uint8_t  lastSt;     // stato dell'ultimo pacchetto
+    uint32_t sinkCalls;  // chiamate al sink (verso CW Assist)
+    int      setIfErr;   // v2.36: esito invio SET_INTERFACE (0 = inviato)
+    uint8_t  setIfOk;    // v2.36: 1 = accettato, 2 = rifiutato (STALL), 3 = nessuna risposta, 0 = mai provato
 };
 static UsbAudDiag g_audDiag = {0, 0, 0, 0, 0, -1, -1, 0, 0};
 
@@ -947,12 +958,18 @@ static usb_device_handle_t audHandle() { return s_audDev ? s_audDev : s_usbDev; 
 static void usbAudioXferDone(usb_transfer_t *t) {
     if (s_audPending > 0) s_audPending--;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED) g_audDiag.xferOk++; else g_audDiag.xferBad++;
-    if (g_usbAudEnabled && t->status == USB_TRANSFER_STATUS_COMPLETED && g_audioSink) {
+    if (g_usbAudEnabled && t->status == USB_TRANSFER_STATUS_COMPLETED) {   // v2.35: pacchetti contati anche senza sink
         int sub = s_audSubframe ? s_audSubframe : 2;
         int bytesPerFrame = sub * (s_audChannels ? s_audChannels : 1);
         for (int k = 0; k < t->num_isoc_packets; k++) {
             int n = t->isoc_packet_desc[k].actual_num_bytes;
+            g_audDiag.pktTotal++;
+            g_audDiag.lastLen = (uint16_t) (n > 0 ? n : 0);
+            g_audDiag.lastSt = (uint8_t) t->isoc_packet_desc[k].status;
+            if (t->isoc_packet_desc[k].status != USB_TRANSFER_STATUS_COMPLETED) g_audDiag.pktBadSt++;
             if (n <= 0) continue;
+            g_audDiag.pktData++;
+            g_audDiag.bytesTotal += (uint32_t) n;
             const uint8_t *d = t->data_buffer + k * s_audMps;
             int frames = n / bytesPerFrame;
             if (frames <= 0) continue;
@@ -963,7 +980,7 @@ static void usbAudioXferDone(usb_transfer_t *t) {
                 const uint8_t* s = d + i * bytesPerFrame;
                 mono[i] = (int16_t) (s[sub - 2] | (s[sub - 1] << 8));   // primo canale, 16 bit piu' significativi, little-endian
             }
-            g_audioSink(mono, m);
+            if (g_audioSink) { g_audDiag.sinkCalls++; g_audioSink(mono, m); }
         }
     }
     if (g_usbAudEnabled && !g_stop && !s_usbGone &&
@@ -1058,6 +1075,33 @@ static void usbAudioSetRate() {
     while (!s_audCtrlDone && millis() - t0 < 500) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(10));
 }
 
+// v2.36: SET_INTERFACE esplicito. usb_host_interface_claim() dello stack USB Host
+// di ESP-IDF riserva solo interfaccia ed endpoint, NON manda la richiesta
+// SET_INTERFACE al dispositivo (i driver UAC/UVC di Espressif la mandano da
+// soli). Senza, il codec audio del 705 restava sull'alt-setting 0 (banda zero):
+// transfer tutti "ok" ma pacchetti vuoti (prova v2.35: pkt 0/33960, byte 0).
+static void usbAudioSetInterface(uint8_t intf, uint8_t alt) {
+    if (!s_usbCtrl || s_ctrlPending) return;
+    usb_setup_packet_t* sp = (usb_setup_packet_t*)s_usbCtrl->data_buffer;
+    sp->bmRequestType = 0x01;                          // standard, verso l'interfaccia
+    sp->bRequest = 0x0B;                               // SET_INTERFACE
+    sp->wValue = alt;
+    sp->wIndex = intf;
+    sp->wLength = 0;
+    s_usbCtrl->num_bytes = sizeof(usb_setup_packet_t);
+    s_usbCtrl->device_handle = audHandle();
+    s_usbCtrl->bEndpointAddress = 0;
+    s_usbCtrl->callback = audCtrlDone;
+    s_audCtrlDone = false;
+    esp_err_t e = usb_host_transfer_submit_control(s_usbClient, s_usbCtrl);
+    g_audDiag.setIfErr = (int) e;
+    if (e != ESP_OK) return;
+    s_ctrlPending = true;
+    uint32_t t0 = millis();
+    while (!s_audCtrlDone && millis() - t0 < 500) usb_host_client_handle_events(s_usbClient, pdMS_TO_TICKS(10));
+    g_audDiag.setIfOk = s_audCtrlDone ? (s_usbCtrl->status == USB_TRANSFER_STATUS_COMPLETED ? 1 : 2) : 3;
+}
+
 // Avvia/ferma davvero lo streaming isocrono - chiamate SOLO da dentro
 // usbTask() (stessa disciplina "un solo task possiede il client USB").
 static bool usbAudioStart() {
@@ -1068,6 +1112,7 @@ static bool usbAudioStart() {
         g_audDiag.claimErr = (int) e;
         if (e != ESP_OK) { g_usbAudRequested = false; return false; }   // non riprovare a raffica
         s_audClaimed = true;
+        usbAudioSetInterface(s_audIntf, s_audAlt);   // v2.36: senza questo il codec non trasmette
         usbAudioSetRate();
     }
     for (int i = 0; i < AUD_XFERS; i++) {
@@ -1425,6 +1470,7 @@ static bool usbAudioAvailable()   { return g_usbAudAvail; }
 static bool usbAudioEnabled()     { return g_usbAudEnabled; }
 static uint32_t usbAudioSampleRateHz() { return s_audSampleRateHz; }
 static uint8_t  usbAudioChannels()     { return s_audChannels; }
+static uint16_t usbAudioMps()          { return s_audMps; }   // v2.35
 static const UsbAudDiag& usbAudioDiag() { return g_audDiag; }
 static int usbDevInfoCount() { return g_devInfoN; }
 static const UsbDevInfo& usbDevInfo(int i) { return g_devInfo[i < 0 ? 0 : (i > 3 ? 3 : i)]; }

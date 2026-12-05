@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.33
+# OLR Suite Tab5 — v2.36
 
 *English version: [README_EN.md](README_EN.md)*
 
@@ -13,7 +13,7 @@ magnetica e rotore, con IC-705 collegato via WiFi o USB.
 
 > **Installazione rapida:** la suite è disponibile in **OTA tramite M5Burner**:
 > https://burner.m5stack.com/5CTM9F
-> Binario pronto anche nella cartella [`releases/`](releases/) (immagine completa da flashare all'indirizzo 0x0).
+> Binario pronto anche nella cartella [`releases/`](releases/) (solo applicazione: si installa dalla SD con il Launcher).
 
 > **Video:** canale YouTube [@iu1olr](https://www.youtube.com/@iu1olr) — sul Tab5:
 > [Autotune Loop con M5Stack Tab5 e Icom 705](https://youtu.be/znwqM6CqEFM) ·
@@ -125,6 +125,9 @@ condivisa con la suite del Cardputer (`/suite_config.txt`).
 Lo storico dettagliato di ogni modifica è nel commento in testa al `.ino` e
 nella cronologia git.
 
+- **v2.36** (05/12/2026) — CW Assist via cavo USB funzionante: l'audio dell'IC-705 arriva dal cavo (attivazione esplicita dello stream audio, SET_INTERFACE). Compilazione con PlatformIO (cartella `platformio/`) per poter alzare il limite dei descrittori USB a 2048 byte. **Nota:** sul 705 mettere OFF *SET > Function > Charging (Power ON)* e *USB Power Input (Phone, Tablet, PC)*, altrimenti la radio si ricarica dal Tab5 e il rumore in ricezione sale molto.
+- **v2.35** (05/12/2026) — Diagnostica dettagliata dello streaming audio USB (pacchetti, byte, formato).
+- **v2.34** (05/12/2026) — Agganciato il codec audio dietro l'hub del 705; niente più riavvio allo stacco del cavo USB-A.
 - **v2.33** (04/12/2026) — CW Assist via cavo USB: diagnostica a schermo dei dispositivi USB visti sul cavo (VID:PID, classe, interfacce). Con l'IC-705 l'audio USB risulta un dispositivo separato dietro l'hub interno della radio, non ancora agganciabile (limite di sistema in fase di verifica): per la decodifica CW usare il WiFi del 705.
 - **v2.32** (04/12/2026) — Accordo automatico Loop riscritto: attesa vera del motore, scansione del rumore senza trasmettere (S-meter) per trovare la risonanza, poi rifinitura ROS breve in FM a ~1W; partenza dalla memoria più vicina. Chiusura USB più sicura allo stacco del cavo. Messaggi CW Assist distinti per CAT/audio USB.
 - **v2.31** (04/12/2026) — Tasto luminosità nella barra in alto (ciclico, memorizzato); contatore attivazione POTA/SOTA (QSO validi /10) nella barra, nel Log e nella Home; ora letta dall'orologio interno (RTC) all'avvio, senza rete.

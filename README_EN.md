@@ -1,4 +1,4 @@
-# OLR Suite Tab5 — v2.33
+# OLR Suite Tab5 — v2.36
 
 *Versione italiana: [README.md](README.md)*
 
@@ -15,7 +15,7 @@ rotator, with the IC-705 connected over WiFi or USB.
 
 > **Quick install:** the suite is available **OTA through M5Burner**:
 > https://burner.m5stack.com/5CTM9F
-> A ready binary is also in the [`releases/`](releases/) folder (full image, flash at address 0x0).
+> A ready binary is also in the [`releases/`](releases/) folder (application only: install it from the SD card with the Launcher).
 
 > **Videos:** YouTube channel [@iu1olr](https://www.youtube.com/@iu1olr) — on the Tab5:
 > [Loop autotune with M5Stack Tab5 and Icom 705](https://youtu.be/znwqM6CqEFM) ·
@@ -124,6 +124,9 @@ on key or touch, boot splash, SD configuration shared with the Cardputer suite
 The detailed history is in the comment at the top of the `.ino` and in the
 git log (both in Italian).
 
+- **v2.36** (05/12/2026) — CW Assist over USB cable working: IC-705 audio now arrives over the cable (explicit audio stream activation, SET_INTERFACE). Built with PlatformIO (`platformio/` folder) to raise the USB descriptor limit to 2048 bytes. **Note:** on the 705 set *SET > Function > Charging (Power ON)* and *USB Power Input (Phone, Tablet, PC)* to OFF, otherwise the radio charges from the Tab5 and receive noise rises a lot.
+- **v2.35** (05/12/2026) — Detailed USB audio streaming diagnostics (packets, bytes, format).
+- **v2.34** (05/12/2026) — USB audio codec behind the 705 hub is now attached; no more reboot when unplugging the USB-A cable.
 - **v2.33** (04/12/2026) — CW Assist over USB cable: on-screen diagnostics of the USB devices seen on the cable (VID:PID, class, interfaces). On the IC-705 the USB audio is a separate device behind the radio's internal hub, not yet reachable (system limit under investigation): use the 705 WiFi for CW decoding.
 - **v2.32** (04/12/2026) — Loop auto-tune rewritten: real wait for the motor, noise scan without transmitting (S-meter) to find resonance, then a short SWR refine in FM at ~1W; starts from the nearest memory. Safer USB shutdown when unplugging the cable. Separate CW Assist messages for USB CAT/audio.
 - **v2.31** (04/12/2026) — Brightness button in the top bar (cycles, remembered); POTA/SOTA activation counter (valid QSOs /10) in the bar, Log and Home; time read from the internal clock (RTC) at boot, no network needed.

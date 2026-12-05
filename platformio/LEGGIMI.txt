@@ -1,0 +1,12 @@
+OLR Suite Tab5 - progetto PlatformIO (pioarduino)
+
+1. VS Code -> PlatformIO (icona formica) -> Pick a folder / Open -> questa cartella.
+2. Attendi che PlatformIO scarichi la piattaforma pioarduino 55.03.39 (prima volta: alcuni minuti).
+3. Barra in basso: segno di spunta = Build. La PRIMA build ricompila il core ESP32: lunga.
+4. Se compare un errore: copia le ultime ~40 righe del terminale e mandale a Claude.
+5. Build riuscita -> freccia = Upload (Tab5 su USB-C). Poi icona spina = Monitor seriale.
+
+I sorgenti NON sono qui: si usa direttamente C:\Users\user\Documents\Arduino\OLR_Suite_Tab5_RTOS
+(src_dir in platformio.ini). Il progetto Arduino IDE resta utilizzabile come prima.
+Il bin completo per M5Burner/releases dopo la build: .pio\build\tab5\firmware.factory.bin (se presente)
+oppure va creato con merge_bin come in Arduino IDE.
