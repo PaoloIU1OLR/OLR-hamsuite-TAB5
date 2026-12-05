@@ -1,4 +1,13 @@
-// OLR Suite Tab5 - v2.33 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.34 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.34 (05/12/2026): log seriale dell'utente.
+// (1) Riavvio staccando il cavo dalla USB-A: abort dentro lo stack USB (hub.c,
+//     dev_tree_node_dev_gone -> ESP_ERR_NOT_FOUND) causato dalla nostra chiamata a
+//     usb_host_device_free_all() quando l'ultimo client si sganciava: tolta.
+// (2) Audio USB IC-705 confermato: "ENUM: Configuration descriptor larger than control
+//     transfer max length" sulla porta 4 dell'hub interno del 705 (il codec audio).
+//     Limite CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=256 delle librerie precompilate
+//     Arduino-ESP32: non risolvibile dallo sketch.
 //
 // v2.33 (04/12/2026): prova v2.32 sul campo -> audio USB non trovato, "disp:2 audio:0".
 // CW Assist ora mostra l'identikit di ogni dispositivo sul cavo (VID:PID, classe,
@@ -2546,7 +2555,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.33"
+#define OLR_FW_VERSION "v2.34"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;

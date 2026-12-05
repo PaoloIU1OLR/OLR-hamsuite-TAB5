@@ -739,7 +739,16 @@ static void usbLibTaskFn(void*) {
     for (;;) {
         uint32_t flags = 0;
         usb_host_lib_handle_events(portMAX_DELAY, &flags);
-        if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) usb_host_device_free_all();
+        // v2.34: NON si chiama piu' usb_host_device_free_all() quando l'ultimo
+        // client si sgancia. Il log seriale dell'utente mostrava il crash allo
+        // stacco del cavo dalla USB-A dentro lo stack USB ("ESP_ERROR_CHECK failed
+        // ... hub.c ... root_port_handle_events, dev_tree_node_dev_gone(NULL, 0)",
+        // ESP_ERR_NOT_FOUND -> abort -> riavvio): free_all aveva gia' tolto
+        // dall'albero l'hub interno del 705 ancora fisicamente collegato, e allo
+        // stacco successivo lo stack non lo trovava piu' e si fermava.
+        // La libreria resta installata per tutta la vita del programma (non la
+        // disinstalliamo mai), quindi free_all qui non serve a nulla.
+        (void) flags;
     }
 }
 
