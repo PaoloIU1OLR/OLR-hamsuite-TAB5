@@ -1,4 +1,15 @@
-// OLR Suite Tab5 - v2.39 (fork RTOS, ramo principale del progetto Tab5)
+// OLR Suite Tab5 - v2.40 (fork RTOS, ramo principale del progetto Tab5)
+//
+// v2.40 (09/12/2026): CW TX (paddle) - segnalazione dell'utente dopo la prova col tasto vero:
+//  "si riesce solo a fare la T e la E, tenendo premuto esce una serie lenta di E o T".
+//  Causa: il keyer era letto una volta per FRAME (keyerTick() dentro drawTx()), quindi tempi
+//  di punto/linea/pausa legati al ritmo di ridisegno e non alla velocita' impostata; ogni
+//  pausa tra elementi superava la soglia di fine lettera -> ogni elemento diventava una
+//  lettera a se' (E o T). Ora il keyer gira su un task FreeRTOS dedicato (campionamento ogni
+//  1 ms con antirimbalzo, tono acceso/spento dal task), la UI riceve solo gli elementi da una
+//  coda e chiude lettere/parole quando il keyer e' fermo. Nuovi campi nella scheda TX:
+//  velocita' del keyer (WPM, separata da quella d'ascolto del Trainer) e tono (Hz, usato anche
+//  dall'ascolto del Trainer e dai bersagli TX), salvati su SD (CWKEYWPM, CWTONE).
 //
 // v2.39 (05/12/2026): due richieste dell'utente.
 //  1) Cuffie: inserendole si sentiva l'audio anche dall'altoparlante (M5Unified accende
@@ -2589,7 +2600,7 @@ static unsigned long g_lastDrawMsB = 0;
 // fase reale dell'avvio. Solo primitive grafiche (nessuna bitmap). Il primo disegno va diretto
 // su M5.Display (lo sprite canvas non esiste ancora), i successivi nel canvas + pushSprite, per
 // non sfarfallare. Nessuna pausa aggiunta: resta a video solo il tempo dell'avvio vero.
-#define OLR_FW_VERSION "v2.39"
+#define OLR_FW_VERSION "v2.40"
 static void drawSplashInto(lgfx::LGFXBase &g, int lit, int stepNum, int stepTot, const char *label) {
   int sw = g.width(), sh = g.height();
   bool portrait = sh > sw;

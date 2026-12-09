@@ -82,6 +82,8 @@ static void applyKV(OlrConfig &cfg, const String &key, const String &val) {
   else if (key == "CWAUTOSPD") cfg.cwAutoSpeed = val.toInt() != 0;
   else if (key == "CWKEYMODE") cfg.cwKeyMode = (uint8_t) constrain(val.toInt(), 0, 2);
   else if (key == "CWKEYSWAP") cfg.cwKeySwap = val.toInt() != 0;
+  else if (key == "CWTONE") cfg.cwToneHz = (int) constrain(val.toInt(), 300, 1200);   // v2.40
+  else if (key == "CWKEYWPM") cfg.cwKeyWpm = (int) constrain(val.toInt(), 5, 40);    // v2.40
   else if (key == "CWA_NAME") cfg.cwaName = val;
   else if (key == "CWA_QTH") cfg.cwaQth = val;
   else if (key == "CWA_RIG") cfg.cwaRig = val;
@@ -200,6 +202,8 @@ bool configSave(const OlrConfig &cfg) {
   f.printf("CWAUTOSPD=%d\n", cfg.cwAutoSpeed ? 1 : 0);
   f.printf("CWKEYMODE=%u\n", cfg.cwKeyMode);
   f.printf("CWKEYSWAP=%d\n", cfg.cwKeySwap ? 1 : 0);
+  f.printf("CWTONE=%d\n", cfg.cwToneHz);     // v2.40
+  f.printf("CWKEYWPM=%d\n", cfg.cwKeyWpm);   // v2.40
   f.printf("CWA_NAME=%s\n", cfg.cwaName.c_str());
   f.printf("CWA_QTH=%s\n", cfg.cwaQth.c_str());
   f.printf("CWA_RIG=%s\n", cfg.cwaRig.c_str());

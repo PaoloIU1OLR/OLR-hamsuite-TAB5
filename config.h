@@ -176,6 +176,10 @@ struct OlrConfig {
   bool cwAutoSpeed = false;
   uint8_t cwKeyMode = 0;
   bool cwKeySwap = false;
+  // v2.40: tono (Hz) del sidetone/ascolto del Trainer e velocita' (WPM) del
+  // keyer paddle, impostabili dalla scheda TX (richiesta dell'utente).
+  int cwToneHz = 600;
+  int cwKeyWpm = 18;
   // v2.1x: dati per le macro di risposta del CW Assist (scheda "Assist" ->
   // "Dati per le macro"), richiesti esplicitamente dall'utente insieme al
   // resto del sistema di macro - stesse chiavi SD della Cardputer (CWA_*)

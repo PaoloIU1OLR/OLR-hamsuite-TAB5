@@ -133,6 +133,7 @@ public:
     { DecLock lk(decMux_); cwassist::demoSet(false, nullptr, 600.0f); }   // 03/12/2026
     if (cwassist::isRunning()) { cwassist::stop(); assistOn_ = false; }
     if (cwTx_.armed()) cwTx_.arm(false);   // v2.1x: si esce dal pannello, TX sempre disarmata per sicurezza
+    keyerDisable();   // v2.40: niente tono rimasto acceso uscendo dal pannello
   }
 
   void draw(M5Canvas &canvas) override {
@@ -158,6 +159,7 @@ public:
     // scheda sia aperta (prima solo dentro drawAssist(): sulla scheda TX o
     // Impostazioni l'anello da 0,5 s traboccava e l'audio andava perso).
     pumpAssist();
+    if (tab_ != 2) keyerDisable();   // v2.40: keyer attivo solo con la scheda TX a schermo
 
     if (tab_ == 0) drawTrainer(canvas);
     else if (tab_ == 1) drawAssist(canvas);
@@ -291,9 +293,13 @@ public:
 
   // v2.1x: scheda TX (paddle) - interruttore Libero/Esercizio, Riascolta/
   // Nuovo bersaglio/Valuta (solo in Esercizio) e Cancella; il keyer vero e
-  // proprio si legge dall'hardware ad ogni frame (keyerTick(), chiamato da
-  // drawTx()), non dal tocco.
+  // proprio gira sul task "cwkey" (v2.40, vedi keyerTaskLoop()), non dal tocco.
   void onTouchTx(int x, int y) {
+    // v2.40: velocita' keyer (5..40 WPM) e tono (300..1200 Hz, passi da 50)
+    if (hit(x, y, txSpdX_, txStepY_, txStepBtnW_, txStepH_)) { keyWpm_ = constrain(keyWpm_ - 1, 5, 40); saveToCfg(); return; }
+    if (hit(x, y, txSpdX_ + txStepBtnW_ + txStepValW_, txStepY_, txStepBtnW_, txStepH_)) { keyWpm_ = constrain(keyWpm_ + 1, 5, 40); saveToCfg(); return; }
+    if (hit(x, y, txToneX_, txStepY_, txStepBtnW_, txStepH_)) { toneHz_ = constrain(toneHz_ - 50, 300, 1200); saveToCfg(); previewTone(); return; }
+    if (hit(x, y, txToneX_ + txStepBtnW_ + txStepValW_, txStepY_, txStepBtnW_, txStepH_)) { toneHz_ = constrain(toneHz_ + 50, 300, 1200); saveToCfg(); previewTone(); return; }
     if (hit(x, y, txModeFreeX_, txModeFreeY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Free); return; }
     if (hit(x, y, txModeEchoX_, txModeEchoY_, txModeW_, txModeH_))   { switchTxMode(TxMode::Echo); return; }
     if (hit(x, y, txModePhraseX_, txModePhraseY_, txModeW_, txModeH_)) { switchTxMode(TxMode::Phrase); return; }
@@ -577,13 +583,15 @@ private:
   bool keyPinsReady_ = false;
   uint8_t keyMode_ = 0;      // 0 iambic B, 1 iambic A, 2 tasto verticale
   bool keySwap_ = false;     // inverte punto/linea (mancini)
-  bool memDit_ = false, memDah_ = false;
-  bool vertKeyDown_ = false;
-  unsigned long vertKeyT0_ = 0;
+  // v2.40: tono e velocita' del keyer impostabili dalla scheda TX (richiesta
+  // dell'utente). toneHz_ vale anche per l'ascolto del Trainer e dei
+  // bersagli TX; keyWpm_ e' solo del paddle (separata dalla velocita'
+  // d'ascolto charWpm_, come su un keyer vero).
+  int toneHz_ = 600;
+  int keyWpm_ = 18;
   bool keying_ = false;              // v2.1x: per l'indicatore "ON AIR" (letto dal frame successivo)
   String txCur_;                     // punti/linee della lettera in corso di invio
   String txBuf_;                     // testo decodificato di questa sessione TX
-  unsigned long txLastElEndMs_ = 0;  // per segmentare lettere/parole dal silenzio
 
   // v2.1x: modalita' TX - PORTATO da runTxSession()/txMakeTarget()/
   // txRegister() della Cardputer (OLR_Suite_v2.8.ino righe ~10682-10940),
@@ -747,6 +755,8 @@ private:
       txModeW_ = 190; txModeFreeX_ = 20; txModeEchoX_ = 224; txModePhraseX_ = 428; txModeQsoX_ = 632;
       txModeFreeY_ = txModeEchoY_ = txModePhraseY_ = txModeQsoY_ = txModeY_;
       txListenY_ = 204; txStatusY_ = 268; txOnAirY_ = 360; txOnAirW_ = 200; txEvalX_ = 240; txEvalW_ = 180; txClearX_ = 440; txClearW_ = 180; txTextY_ = 460;
+      // v2.40: Velocita'/Tono sulla riga di Riascolta, a destra di "Nuovo bersaglio" (finisce a 480)
+      txStepY_ = txListenY_; txSpdX_ = 500; txToneX_ = txSpdX_ + 2 * txStepBtnW_ + txStepValW_ + 16;   // finisce a 952
       catChipW_ = 190; for (int c = 0; c < 4; c++) { catX_[c] = 20 + c * 210; catY_[c] = catRowY_; }
       wpmY_ = 260; effMinusX_ = 400; effPlusX_ = 560; effY_ = wpmY_;
       volRowY_ = 370; durMinusX_ = 400; durPlusX_ = 560; durY_ = volRowY_;
@@ -770,7 +780,9 @@ private:
     txModeW_ = (R - 20 - txModeGap_) / 2;
     txModeFreeX_ = 20; txModeEchoX_ = 20 + txModeW_ + txModeGap_; txModePhraseX_ = 20; txModeQsoX_ = txModeEchoX_;
     txModeFreeY_ = txModeEchoY_ = txModeY_; txModePhraseY_ = txModeQsoY_ = txModeY_ + txModeH_ + 10;
-    txListenY_ = txModePhraseY_ + txModeH_ + 16; txStatusY_ = txListenY_ + 64; txOnAirY_ = txStatusY_ + 92;
+    txListenY_ = txModePhraseY_ + txModeH_ + 16;
+    txStepY_ = txListenY_ + txListenH_ + 14; txSpdX_ = 20; txToneX_ = txSpdX_ + 2 * txStepBtnW_ + txStepValW_ + 16;   // v2.40
+    txStatusY_ = txStepY_ + txStepH_ + 20; txOnAirY_ = txStatusY_ + 92;
     txOnAirW_ = (R - 20 - 20) / 3; txEvalW_ = txClearW_ = txOnAirW_;
     txEvalX_ = 20 + txOnAirW_ + 10; txClearX_ = txEvalX_ + txOnAirW_ + 10; txTextY_ = txOnAirY_ + txOnAirH_ + 40;
     // ---- Impostazioni: categorie 2 per riga, ogni coppia -/+ su una riga propria
@@ -913,6 +925,10 @@ private:
   int txEvalX_ = 240, txEvalW_ = 180;                          // "Valuta", solo se in attesa d'invio
   int txClearX_ = 440, txClearW_ = 180;
   int txTextY_ = 460;
+  // v2.40: regolazioni velocita' keyer / tono nella scheda TX: [-] valore [+]
+  static constexpr int txStepBtnW_ = 44, txStepValW_ = 130, txStepH_ = 44;
+  int txStepY_ = 204;
+  int txSpdX_ = 500, txToneX_ = 760;   // inizio di ciascun gruppo (bottone "-")
 
   bool hit(int x, int y, int bx, int by, int bw, int bh) {
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -1597,44 +1613,149 @@ private:
   }
 
   // ====================================================================
-  // v2.1x: keyer CW per paddle esterno (Grove G53=punto/G54=linea) - nuova
-  // scheda "TX". PORTATO da readPad()/sendEl()/il ciclo iambic di
-  // runTxSession() della Cardputer (OLR_Suite_v2.8.ino righe ~10682-10900),
-  // ma riscritto come macchina a stati non bloccante controllata ad ogni
-  // frame (keyerTick(), chiamato da drawTx()) invece che con waitUntil()/
-  // delay() bloccanti - stesso principio di autoNextPending_ sopra, qui
-  // ancora piu' necessario: un delay() mentre si tiene premuto il paddle
-  // fermerebbe l'intera interfaccia touch per tutta la durata della
-  // pressione, non per i pochi ms di una pausa di feedback.
-  //
-  // *** Approssimazione dichiarata ***: la Cardputer campiona il paddle
-  // "opposto" con una granularita' di pochi ms dentro un ciclo bloccante
-  // dedicato; qui la lettura avviene una volta per frame (al ritmo di
-  // redraw del pannello, tipicamente ogni 30-50 ms). Il comportamento
-  // percepito (iambic A/B, tasto verticale, memoria dell'elemento opposto)
-  // e' lo stesso, ma la precisione del "a che preciso istante" la pressione
-  // opposta viene percepita e' quella della UI, non quella della Cardputer.
+  // v2.40: keyer su task FreeRTOS dedicato ("cwkey", core 0, priorita' 3).
+  // Prima (v2.1x) il paddle era letto una volta per FRAME dentro drawTx():
+  // durata di punti/linee e pause dipendevano dal ritmo di ridisegno e non
+  // dai WPM, e la pausa tra due elementi superava quasi sempre la soglia di
+  // "fine lettera" -> ogni elemento diventava una lettera da solo (solo E e
+  // T, tenendo premuto una serie lenta di E o T: segnalato dall'utente).
+  // Ora il task campiona i contatti ogni 1 ms con antirimbalzo (3 letture
+  // uguali), accende/spegne il tono con tempi esatti e mette ogni elemento
+  // ('.' o '-') in una coda; la UI (keyerTick(), sempre da drawTx()) svuota
+  // la coda e chiude lettere/parole guardando il silenzio misurato dal task.
+  // Il task lavora solo con la scheda TX a schermo (kEnabled_); altrimenti
+  // dorme a passi di 20 ms. Carico: trascurabile (poche letture GPIO al ms).
+  // Le variabili k* sono scritte da un solo lato (UI -> parametri, task ->
+  // stato) e sono parole a 32 bit: niente mutex necessario.
   // ====================================================================
+  volatile bool kEnabled_ = false;      // UI -> task: scheda TX attiva
+  volatile bool kParked_ = true;        // task -> UI: fermo, tono spento
+  volatile int kUnitMs_ = 66;           // UI -> task: durata del punto (1200/WPM)
+  volatile int kToneHz_ = 600;          // UI -> task
+  volatile uint8_t kMode_ = 0;          // UI -> task: 0 iambic B, 1 iambic A, 2 verticale
+  volatile bool kSwap_ = false;         // UI -> task
+  volatile bool kKeying_ = false;       // task -> UI: tono acceso (indicatore)
+  volatile bool kIdle_ = true;          // task -> UI: nessun elemento in corso/in memoria
+  volatile unsigned long kLastElEndMs_ = 0;   // task -> UI: fine dell'ultimo elemento
+  QueueHandle_t kQueue_ = nullptr;
+  TaskHandle_t kTask_ = nullptr;
 
-  enum class KeyerState : uint8_t { Idle, Element, Gap };
-  KeyerState keyerState_ = KeyerState::Idle;
-  unsigned long keyerNextMs_ = 0;
-  bool keyerCurIsDah_ = false;
+  static void keyerTaskEntry(void *arg) { static_cast<CwPanel *>(arg)->keyerTaskLoop(); }
 
-  void keyerSetupPins() {
-    if (keyPinsReady_) return;
+  void keyerEnsureTask() {
+    if (kTask_) return;
+    if (!kQueue_) kQueue_ = xQueueCreate(64, sizeof(char));
     pinMode(keyDitPin_, INPUT_PULLUP);
     pinMode(keyDahPin_, INPUT_PULLUP);
     keyPinsReady_ = true;
+    xTaskCreatePinnedToCore(keyerTaskEntry, "cwkey", 3072, this, 3, &kTask_, 0);
   }
 
-  // contatto chiuso = LOW (INPUT_PULLUP, come sulla Cardputer) - keySwap_
-  // inverte punto/linea per i mancini, PORTATO da readPad()/keySwap.
-  void readPaddle(bool &dit, bool &dah) {
-    bool rawDit = digitalRead(keyDitPin_) == LOW;
-    bool rawDah = digitalRead(keyDahPin_) == LOW;
-    dit = keySwap_ ? rawDah : rawDit;
-    dah = keySwap_ ? rawDit : rawDah;
+  // Ferma il keyer e aspetta (max ~30 ms) che il task abbia spento il tono:
+  // serve prima di suonare un bersaglio (playTxAudio()) per non avere due
+  // "proprietari" dell'altoparlante nello stesso momento.
+  void keyerDisable() {
+    if (!kEnabled_) return;
+    kEnabled_ = false;
+    for (int i = 0; i < 30 && !kParked_; i++) delay(1);
+    keying_ = false;
+  }
+
+  void keyerTaskLoop() {
+    const TickType_t tick1 = pdMS_TO_TICKS(1) > 0 ? pdMS_TO_TICKS(1) : 1;
+    enum : uint8_t { S_IDLE, S_ELEM, S_GAP } st = S_IDLE;
+    bool ditSt = false, dahSt = false;          // stato antirimbalzato
+    uint8_t ditCnt = 0, dahCnt = 0;
+    bool memDit = false, memDah = false, curDah = false;
+    bool vertDown = false, toneOn = false;
+    unsigned long nextMs = 0, vertT0 = 0;
+
+    for (;;) {
+      if (!kEnabled_) {
+        if (toneOn) { M5.Speaker.stop(); toneOn = false; }
+        st = S_IDLE; memDit = memDah = false; vertDown = false;
+        kKeying_ = false; kIdle_ = true; kParked_ = true;
+        vTaskDelay(pdMS_TO_TICKS(20) > 0 ? pdMS_TO_TICKS(20) : 1);
+        continue;
+      }
+      kParked_ = false;
+
+      // ---- lettura con antirimbalzo (contatto chiuso = LOW, INPUT_PULLUP)
+      bool rd = digitalRead(keyDitPin_) == LOW;
+      bool rh = digitalRead(keyDahPin_) == LOW;
+      if (kSwap_) { bool t = rd; rd = rh; rh = t; }
+      if (rd != ditSt) { if (++ditCnt >= 3) { ditSt = rd; ditCnt = 0; } } else ditCnt = 0;
+      if (rh != dahSt) { if (++dahCnt >= 3) { dahSt = rh; dahCnt = 0; } } else dahCnt = 0;
+
+      unsigned long now = millis();
+      int unit = kUnitMs_;
+      if (unit < 20) unit = 20;
+
+      if (kMode_ == 2) {
+        // ---- tasto verticale: tono finche' premuto, < 2 unita' = punto
+        // (contatto su G53; con "inverti" su G54).
+        if (ditSt && !vertDown) {
+          vertDown = true; vertT0 = now;
+          M5.Speaker.tone((float) kToneHz_); toneOn = true;
+          kKeying_ = true; kIdle_ = false;
+        } else if (!ditSt && vertDown) {
+          vertDown = false;
+          M5.Speaker.stop(); toneOn = false;
+          char c = (now - vertT0 < (unsigned long) (2 * unit)) ? '.' : '-';
+          kLastElEndMs_ = now;
+          if (kQueue_) xQueueSend(kQueue_, &c, 0);
+          kKeying_ = false; kIdle_ = true;
+        }
+        vTaskDelay(tick1);
+        continue;
+      }
+
+      // ---- iambic (A=1, B=0) - stessa logica della v2.1x (porting di
+      // runTxSession() della Cardputer), ora con tempi al millisecondo.
+      switch (st) {
+        case S_IDLE: {
+          if (ditSt) memDit = true;
+          if (dahSt) memDah = true;
+          bool wantDah;
+          if (memDit && memDah) wantDah = !curDah;    // squeeze: alterna
+          else if (memDah) wantDah = true;
+          else if (memDit) wantDah = false;
+          else { kIdle_ = true; break; }             // niente premuto
+          curDah = wantDah;
+          memDit = memDah = false;
+          kIdle_ = false;
+          char c = wantDah ? '-' : '.';
+          if (kQueue_) xQueueSend(kQueue_, &c, 0);
+          M5.Speaker.tone((float) kToneHz_); toneOn = true;
+          kKeying_ = true;
+          nextMs = now + (unsigned long) (wantDah ? unit * 3 : unit);
+          st = S_ELEM;
+          break;
+        }
+        case S_ELEM:
+          // Iambic B: la paletta opposta premuta DURANTE l'elemento viene
+          // ricordata (Iambic A no).
+          if (kMode_ == 0) {
+            if (!curDah && dahSt) memDah = true;
+            if (curDah && ditSt) memDit = true;
+          }
+          if ((long) (now - nextMs) >= 0) {
+            M5.Speaker.stop(); toneOn = false;
+            kKeying_ = false;
+            kLastElEndMs_ = now;
+            nextMs = now + (unsigned long) unit;     // pausa tra elementi: 1 unita'
+            st = S_GAP;
+          }
+          break;
+        case S_GAP:
+          // durante la pausa si ricordano entrambe le palette (A e B)
+          if (ditSt) memDit = true;
+          if (dahSt) memDah = true;
+          if ((long) (now - nextMs) >= 0) st = S_IDLE;
+          break;
+      }
+      vTaskDelay(tick1);
+    }
   }
 
   static char decodeMorseChar(const String &pat) {
@@ -1647,104 +1768,44 @@ private:
     return '?';
   }
 
-  // v2.1x: a esercizio concluso (silenzio sopra una soglia) la lettera/
-  // parola in corso viene chiusa e passata al testo decodificato - stesso
-  // ruolo di flushLetter() sulla Cardputer, qui molto semplificato (nessuna
-  // gestione prefissi/parole speciali, solo lettera-per-lettera).
+  // v2.40: chiusura lettera/parola dal silenzio misurato dal task keyer, e
+  // solo a keyer fermo (prima si guardava anche a meta' di una linea e lo
+  // spazio tra parole non veniva mai aggiunto: la lettera si chiudeva gia' a
+  // 2 unita' e a quel punto il controllo delle 5 unita' non scattava piu').
+  // Soglie: fine lettera >= 2 unita' di silenzio, spazio >= 5 unita'.
   void keyerFlushIfSilent(int unit) {
-    if (txCur_.length() == 0) return;
-    unsigned long silence = millis() - txLastElEndMs_;
-    if (silence < (unsigned long) (2 * unit)) return;
-    char c = decodeMorseChar(txCur_);
-    if (c) txBuf_ += c;
-    txCur_ = "";
-    if (silence > (unsigned long) (5 * unit) && txBuf_.length() && !txBuf_.endsWith(" "))
+    if (!kIdle_) return;
+    unsigned long silence = millis() - kLastElEndMs_;
+    if (txCur_.length() && silence >= (unsigned long) (2 * unit)) {
+      char c = decodeMorseChar(txCur_);
+      if (c) txBuf_ += c;
+      txCur_ = "";
+    }
+    if (!txCur_.length() && silence > (unsigned long) (5 * unit) && txBuf_.length() && !txBuf_.endsWith(" "))
       txBuf_ += " ";
     if (txBuf_.length() > ASSIST_TEXT_MAX) txBuf_ = txBuf_.substring(txBuf_.length() - ASSIST_TEXT_MAX);
   }
 
+  // v2.40: lato UI del keyer - passa i parametri al task, raccoglie gli
+  // elementi dalla coda, aggiorna l'indicatore e chiude lettere/parole.
   void keyerTick() {
-    keyerSetupPins();
-    int unit = 1200 / max(5, charWpm_);
-    unsigned long now = millis();
-    bool dit, dah;
-    readPaddle(dit, dah);
-
-    if (keyMode_ == 2) {
-      // ---- tasto verticale (straight key): PORTATO identico dal ramo
-      // keyMode==2 di runTxSession() - durata della pressione < 2 unita' =
-      // punto, altrimenti linea.
-      if (dit && !vertKeyDown_) {
-        vertKeyDown_ = true;
-        vertKeyT0_ = now;
-        keying_ = true;
-        M5.Speaker.tone(600, 150); // ri-innescato ad ogni tick finche' tenuto (vedi sotto)
-      } else if (dit && vertKeyDown_) {
-        M5.Speaker.tone(600, 150); // mantiene il tono acceso senza bloccare (niente delay())
-      } else if (!dit && vertKeyDown_) {
-        vertKeyDown_ = false;
-        keying_ = false;
-        M5.Speaker.stop();
-        unsigned long dur = now - vertKeyT0_;
-        txCur_ += (dur < (unsigned long) (2 * unit)) ? "." : "-";
-        txLastElEndMs_ = now;
-      }
-      keyerFlushIfSilent(unit);
-      return;
+    keyerEnsureTask();
+    kUnitMs_ = 1200 / constrain(keyWpm_, 5, 40);
+    kToneHz_ = toneHz_;
+    kMode_ = keyMode_;
+    kSwap_ = keySwap_;
+    if (!kEnabled_) {
+      M5.Speaker.setVolume(volume_);
+      if (kQueue_) xQueueReset(kQueue_);
+      kEnabled_ = true;
     }
-
-    // ---- iambic (A=1, B=0): PORTATO da sendEl()/dal ciclo while(next) di
-    // runTxSession() - qui come macchina a stati avanzata un passo per
-    // frame invece che con waitUntil() bloccante.
-    switch (keyerState_) {
-      case KeyerState::Idle: {
-        keying_ = false;
-        if (dit) memDit_ = true;
-        if (dah) memDah_ = true;
-        bool wantDah;
-        if (memDit_ && memDah_) wantDah = !keyerCurIsDah_;        // squeeze: alterna
-        else if (memDah_) wantDah = true;
-        else if (memDit_) wantDah = false;
-        else { keyerFlushIfSilent(unit); return; }                // niente premuto: silenzio
-        keyerCurIsDah_ = wantDah;
-        memDit_ = false; memDah_ = false;
-        int dur = wantDah ? unit * 3 : unit;
-        M5.Speaker.tone(600, (uint32_t) (dur + 20)); // +20ms di margine, ri-innescato comunque sotto se serve
-        keying_ = true;
-        txCur_ += wantDah ? "-" : ".";
-        keyerState_ = KeyerState::Element;
-        keyerNextMs_ = now + dur;
-        break;
-      }
-      case KeyerState::Element: {
-        // v2.1x: Iambic B campiona anche DURANTE l'elemento (come
-        // waitUntil(..., keyMode==0) sulla Cardputer) - qui, per
-        // approssimazione dichiarata sopra, la lettura e' comunque solo
-        // una volta per frame, ma gia' copre il caso "tocco rapido durante
-        // il tono" richiesto dalla differenza Iambic A/B.
-        if (keyMode_ == 0) {
-          if (!keyerCurIsDah_ && dah) memDah_ = true;
-          if (keyerCurIsDah_ && dit) memDit_ = true;
-        }
-        if ((long) (now - keyerNextMs_) >= 0) {
-          M5.Speaker.stop();
-          keying_ = false;
-          txLastElEndMs_ = now;
-          keyerState_ = KeyerState::Gap;
-          keyerNextMs_ = now + unit; // pausa tra elementi, sempre 1 unita'
-        }
-        break;
-      }
-      case KeyerState::Gap: {
-        // campionata SEMPRE durante la pausa (Iambic A e B) - PORTATO dal
-        // secondo waitUntil(..., true) sempre presente dopo ogni elemento.
-        if (dit) memDit_ = true;
-        if (dah) memDah_ = true;
-        if ((long) (now - keyerNextMs_) >= 0) keyerState_ = KeyerState::Idle;
-        break;
-      }
+    char c;
+    while (kQueue_ && xQueueReceive(kQueue_, &c, 0) == pdTRUE) {
+      txCur_ += c;
+      if (txCur_.length() > 8) txCur_ = txCur_.substring(txCur_.length() - 8);   // sequenza assurda: non cresce
     }
-    keyerFlushIfSilent(unit);
+    keying_ = kKeying_;
+    keyerFlushIfSilent(kUnitMs_);
   }
 
   // v2.1x: scheda TX - oscillatore di pratica per paddle esterno (Libero,
@@ -1834,6 +1895,10 @@ private:
       Theme::drawFit(canvas, info2, 20, txStatusY_ + (narrow_ ? 62 : 34), lastW_ - 40);   // v2.29
     }
 
+    // v2.40: regolazioni velocita' keyer e tono (sempre visibili, anche in Libero)
+    drawTxStepper(canvas, txSpdX_, String(keyWpm_) + " WPM");
+    drawTxStepper(canvas, txToneX_, String(toneHz_) + " Hz");
+
     canvas.fillRoundRect(txOnAirX_, txOnAirY_, txOnAirW_, txOnAirH_, 10, keying_ ? Theme::COL_ERR : Theme::COL_SIDEBAR_BG);
     canvas.setTextColor(keying_ ? Theme::COL_BG : Theme::COL_TEXT_DIM);
     canvas.setTextSize(Theme::TXT_BODY);
@@ -1855,6 +1920,33 @@ private:
     canvas.setTextSize(Theme::TXT_BODY);
     String shown = txBuf_ + (txCur_.length() ? (" [" + txCur_ + "]") : "");
     drawWrapped(canvas, shown, 20, txTextY_, canvas.width() - 40, 10);
+  }
+
+  // v2.40: breve bip al nuovo tono, per sentirlo subito mentre lo si regola
+  void previewTone() {
+    if (kKeying_) return;   // si sta manipolando: non disturbare
+    M5.Speaker.setVolume(volume_);
+    M5.Speaker.tone((float) toneHz_, 120);
+  }
+
+  // v2.40: gruppo [-] valore [+] della scheda TX
+  void drawTxStepper(M5Canvas &canvas, int x, const String &value) {
+    int y = txStepY_;
+    int px = x + txStepBtnW_ + txStepValW_;
+    canvas.setTextSize(Theme::TXT_BODY);
+    canvas.fillRoundRect(x, y, txStepBtnW_, txStepH_, 8, Theme::COL_ACCENT_DIM);
+    canvas.fillRoundRect(px, y, txStepBtnW_, txStepH_, 8, Theme::COL_ACCENT_DIM);
+    KeyNav::add(x, y, txStepBtnW_, txStepH_);
+    KeyNav::add(px, y, txStepBtnW_, txStepH_);
+    canvas.setTextColor(Theme::COL_ACCENT);
+    canvas.drawString("-", x + txStepBtnW_ / 2 - canvas.textWidth("-") / 2, y + 10);
+    canvas.drawString("+", px + txStepBtnW_ / 2 - canvas.textWidth("+") / 2, y + 10);
+    canvas.drawRoundRect(x + txStepBtnW_ + 4, y, txStepValW_ - 8, txStepH_, 8, Theme::COL_TEXT_DIM);
+    canvas.setTextColor(Theme::COL_TEXT);
+    int tw = canvas.textWidth(value);
+    int vx = x + txStepBtnW_ + (txStepValW_ - tw) / 2;
+    if (tw > txStepValW_ - 16) vx = x + txStepBtnW_ + 8;
+    Theme::drawFit(canvas, value, vx, y + 10, txStepValW_ - 16);
   }
 
   void drawTxModeBtn(M5Canvas &canvas, int x, int y, const char *label, bool active) {
@@ -1969,6 +2061,7 @@ private:
   // bersagli Echo) con una pausa di 7 unita' (convenzione PARIS).
   void playTxAudio(const String &msg) {
     if (msg.length() == 0) return;
+    keyerDisable();   // v2.40: il keyer riparte da solo al prossimo drawTx()
     int chUsed = curTxChar();
     int effUsed = curTxEff();
     if (mode_ == CwMode::Koch) {
@@ -1990,7 +2083,7 @@ private:
       if (!pattern) continue;
       for (int k = 0; pattern[k] != '\0'; k++) {
         int dur = (pattern[k] == '.') ? (int) dit : (int) (dit * 3);
-        M5.Speaker.tone(600, (uint32_t) dur);
+        M5.Speaker.tone((float) toneHz_, (uint32_t) dur);   // v2.40: tono impostabile
         delay(dur + (int) dit);
       }
       delay(letterGap);
@@ -2358,7 +2451,7 @@ private:
     int unit = unitMs();
     for (int i = 0; pattern[i] != '\0'; i++) {
       int dur = (pattern[i] == '.') ? unit : unit * 3;
-      M5.Speaker.tone(600, (uint32_t) dur);
+      M5.Speaker.tone((float) toneHz_, (uint32_t) dur);   // v2.40: tono impostabile
       delay(dur + unit); // tono + pausa tra elementi (sempre 1 unita', mai allargata dal Farnsworth)
     }
   }
@@ -2476,6 +2569,8 @@ private:
     autoSpeed_ = cfg_.cwAutoSpeed;
     keyMode_ = (uint8_t) constrain((int) cfg_.cwKeyMode, 0, 2);
     keySwap_ = cfg_.cwKeySwap;
+    toneHz_ = constrain(cfg_.cwToneHz, 300, 1200);   // v2.40
+    keyWpm_ = constrain(cfg_.cwKeyWpm, 5, 40);       // v2.40
   }
 
   // v2.04: riporta lo stato corrente in OlrConfig e salva su SD - chiamato
@@ -2496,6 +2591,8 @@ private:
     cfg_.cwAutoSpeed = autoSpeed_;        // v2.1x
     cfg_.cwKeyMode = keyMode_;            // v2.1x
     cfg_.cwKeySwap = keySwap_;            // v2.1x
+    cfg_.cwToneHz = toneHz_;              // v2.40
+    cfg_.cwKeyWpm = keyWpm_;              // v2.40
     configSave(cfg_);
   }
 };
